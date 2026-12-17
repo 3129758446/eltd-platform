@@ -24,7 +24,7 @@ export const eltdApi = createApi({
           url: '/api/v1/auth/login', method: 'POST', data: credentials, skipRefresh: true,
         });
         const session = result.data as LoginSession | undefined;
-        eltdSession.endTransition(session?.accessToken);
+        eltdSession.endTransition(session);
         return result.error ? { error: result.error } : { data: session! };
       },
       invalidatesTags: (_result, error) => error ? [] : ['CurrentUser'],

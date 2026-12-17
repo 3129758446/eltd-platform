@@ -26,6 +26,14 @@ export function conflict(message: string): never {
   throw apiError(409, 'STATE_CONFLICT', message, 40902);
 }
 
+export async function isBootstrapAdmin(tx: EntityManager, userId: string) {
+  const [role] = await tx.query(
+    "SELECT r.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? AND r.code = 'admin'",
+    [userId],
+  );
+  return Boolean(role);
+}
+
 export function validate(condition: unknown, message: string): asserts condition {
   if (!condition) throw apiError(422, 'VALIDATION_FAILED', message);
 }
@@ -77,6 +85,25 @@ export class OrganizationAccess {
     if (!(await this.scopes(permission)).some((scope) => scope.scopeType === 'ALL')) forbidden();
   }
 
+  async userPermissions(userId: string) {
+    const rows: { code: string }[] = await this.tx.query(
+      `SELECT DISTINCT p.code FROM user_roles ur JOIN role_permissions rp ON rp.role_id = ur.role_id
+       JOIN permissions p ON p.id = rp.permission_id WHERE ur.user_id = ?`, [userId],
+    );
+    return rows.map(({ code }) => code);
+  }
+
+  async requireDelegable(permissionCodes: string[]) {
+    for (const permission of new Set(permissionCodes)) await this.requireAll(permission);
+  }
+
+  async requireAccountControl(userId: string) {
+    if (userId === this.actorId || await isBootstrapAdmin(this.tx, userId)) forbidden();
+    const permissions = await this.userPermissions(userId);
+    if (permissions.length) await this.requireAll('system:users');
+    await this.requireDelegable(permissions);
+  }
+
   async departments(permission: string, tree?: Department[]) {
     const scopes = await this.scopes(permission);
     if (scopes.some((scope) => scope.scopeType === 'ALL')) return null;
@@ -97,10 +124,11 @@ export class OrganizationTransactions {
 
   async run<T>(authorization: string | undefined, write: boolean, action: (access: OrganizationAccess) => Promise<T>) {
     const db = await this.database.initialize();
+    if (write) await this.auth.authenticatedUserId(authorization, db.manager);
     return db.transaction(write ? 'READ COMMITTED' : 'REPEATABLE READ', async (tx) => {
       if (write) await tx.query('SELECT id FROM organization_write_lock WHERE id = 1 FOR UPDATE');
-      const actor = await this.auth.me(authorization, tx);
-      return action(new OrganizationAccess(tx, actor.id));
+      const actorId = await this.auth.authenticatedUserId(authorization, tx);
+      return action(new OrganizationAccess(tx, actorId));
     });
   }
 }

@@ -8,7 +8,6 @@ import {
   CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, EmployeeListDto, ListDto, Status,
   UpdateDepartmentDto, UpdateEmployeeDto, UpdatePositionDto,
 } from './organization.dto';
-import { isBootstrapAdmin } from './organization-system.service';
 
 type DepartmentNode = Department & { children: DepartmentNode[] };
 type Position = { id: string; code: string; name: string; status: Status };
@@ -166,8 +165,9 @@ export class OrganizationService {
     if (employee.status === 'ACTIVE' || dto.deptId !== undefined || dto.positionId !== undefined) {
       await this.assertActiveAssignment(access.tx, employee.deptId, employee.positionId);
     }
-    if (employee.userId && current.status === 'ACTIVE' && employee.status === 'INACTIVE') {
-      await revokeAccountSessions(access.tx, employee.userId);
+    if (employee.userId && current.status !== employee.status) {
+      await access.requireAccountControl(employee.userId);
+      if (employee.status === 'INACTIVE') await revokeAccountSessions(access.tx, employee.userId);
     }
     await access.tx.query('UPDATE employees SET display_name = ?, dept_id = ?, position_id = ?, status = ? WHERE id = ?',
       [employee.displayName, employee.deptId, employee.positionId, employee.status, id]);
@@ -179,12 +179,13 @@ export class OrganizationService {
     await access.requireAll('employee:manage');
     const employee = await this.findEmployee(access.tx, id);
     if (employee.userId === userId) return employee;
+    if (employee.userId) await access.requireAccountControl(employee.userId);
     if (userId) {
-      if (await isBootstrapAdmin(access.tx, userId)) forbidden();
       if (employee.status !== 'ACTIVE') conflict('停用员工不能绑定新账号');
       const [account]: { status: Status }[] = await access.tx.query('SELECT status FROM users WHERE id = ? FOR UPDATE', [userId]);
       if (!account) notFound();
       if (account.status !== 'ACTIVE') conflict('只能绑定在用账号');
+      await access.requireAccountControl(userId);
     }
     await unique(() => access.tx.query('UPDATE employees SET user_id = ? WHERE id = ?', [userId, id]), '账号已绑定其他员工');
     return { ...employee, userId };

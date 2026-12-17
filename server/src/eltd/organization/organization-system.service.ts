@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
-import { hashPassword } from '../auth/password';
-import { ListFilter, OrganizationAccess, conflict, forbidden, notFound, revokeAccountSessions, unique, validate } from './organization-access';
+import { apiError } from '../auth/auth.errors';
+import { ListFilter, OrganizationAccess, conflict, forbidden, isBootstrapAdmin, notFound, revokeAccountSessions, unique, validate } from './organization-access';
 import { CreateRoleDto, CreateUserDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto, UpdateUserDto } from './organization.dto';
 
 type SystemUser = { id: string; username: string; displayName: string; status: Status };
@@ -11,14 +11,6 @@ type Permission = { id: string; code: string; name: string };
 const userFields = 'id, username, display_name AS displayName, status';
 const roleFields = 'id, code, name, status';
 
-export async function isBootstrapAdmin(tx: EntityManager, userId: string) {
-  const [role] = await tx.query(
-    "SELECT r.id FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = ? AND r.code = 'admin'",
-    [userId],
-  );
-  return Boolean(role);
-}
-
 @Injectable()
 export class OrganizationSystemService {
   async users(access: OrganizationAccess, query: ListDto) {
@@ -26,12 +18,11 @@ export class OrganizationSystemService {
     return new ListFilter(query, ['username', 'display_name']).page<SystemUser>(access.tx, userFields, 'users', 'username', query);
   }
 
-  async createUser(access: OrganizationAccess, dto: CreateUserDto) {
+  async createUser(access: OrganizationAccess, dto: CreateUserDto, passwordHash: string) {
     await access.requireAll('system:users');
     const id = randomUUID();
-    const password = await hashPassword(dto.initialPassword);
     await unique(() => access.tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
-      [id, dto.username, password, dto.displayName]), '账号已存在');
+      [id, dto.username, passwordHash, dto.displayName]), '账号已存在');
     return { id, username: dto.username, displayName: dto.displayName, status: 'ACTIVE' as const };
   }
 
@@ -39,11 +30,12 @@ export class OrganizationSystemService {
     await access.requireAll('system:users');
     validate(dto.displayName !== undefined || dto.status !== undefined, '至少提供一个修改字段');
     const user = await this.findUser(access.tx, id);
-    await this.requireDelegable(access, await this.userPermissions(access.tx, id));
     const updated = { ...user, displayName: dto.displayName ?? user.displayName, status: dto.status ?? user.status };
     if (updated.status !== user.status) {
-      if (id === access.actorId || await isBootstrapAdmin(access.tx, id)) forbidden();
+      await access.requireAccountControl(id);
       await revokeAccountSessions(access.tx, id);
+    } else {
+      await access.requireDelegable(await access.userPermissions(id));
     }
     await access.tx.query('UPDATE users SET display_name = ?, status = ? WHERE id = ?', [updated.displayName, updated.status, id]);
     return updated;
@@ -77,7 +69,7 @@ export class OrganizationSystemService {
     const role = await this.findRole(access.tx, id);
     if (role.code === 'admin') forbidden();
     const currentPermissions = (await this.rolePermissions(access.tx, [id])).get(id) ?? [];
-    await this.requireDelegable(access, currentPermissions);
+    await access.requireDelegable(currentPermissions);
     if (dto.permissionCodes) {
       await this.replacePermissions(access.tx, id, await this.resolvePermissions(access, dto.permissionCodes));
     }
@@ -89,7 +81,10 @@ export class OrganizationSystemService {
 
   async grants(access: OrganizationAccess, id: string) {
     await access.requireAll('system:roles');
-    await this.findUser(access.tx, id);
+    const [{ revision } = {}]: { revision?: number }[] = await access.tx.query(
+      'SELECT authz_revision AS revision FROM users WHERE id = ?', [id],
+    );
+    if (revision === undefined) notFound();
     const rows: (ScopeDto & { roleId: string })[] = await access.tx.query(
       `SELECT ur.role_id AS roleId, s.scope_type AS scopeType, s.department_id AS departmentId
        FROM user_roles ur JOIN role_scopes s ON s.user_role_id = ur.id
@@ -101,14 +96,14 @@ export class OrganizationSystemService {
       if (current) current.push(scope);
       else grants.set(roleId, [scope]);
     }
-    return { grants: [...grants].map(([roleId, scopes]) => ({ roleId, scopes })) };
+    return { revision, grants: [...grants].map(([roleId, scopes]) => ({ roleId, scopes })) };
   }
 
   async replaceGrants(access: OrganizationAccess, id: string, dto: RoleGrantsDto) {
     await access.requireAll('system:roles');
     if (id === access.actorId || await isBootstrapAdmin(access.tx, id)) forbidden();
     await this.findUser(access.tx, id);
-    await this.requireDelegable(access, await this.userPermissions(access.tx, id));
+    await access.requireDelegable(await access.userPermissions(id));
     const roleIds = dto.grants.map(({ roleId }) => roleId);
     validate(new Set(roleIds).size === roleIds.length, '同一角色只能提交一次');
     const permissions = await this.rolePermissions(access.tx, roleIds);
@@ -117,7 +112,7 @@ export class OrganizationSystemService {
       const role = await this.findRole(access.tx, roleId);
       if (role.code === 'admin') forbidden();
       if (role.status !== 'ACTIVE') conflict('只能授予在用角色');
-      await this.requireDelegable(access, permissions.get(roleId) ?? []);
+      await access.requireDelegable(permissions.get(roleId) ?? []);
       const keys = new Set<string>();
       for (const scope of scopes) {
         validate((scope.scopeType === 'ALL') === (scope.departmentId === null), '范围类型与部门不匹配');
@@ -130,7 +125,12 @@ export class OrganizationSystemService {
         }
       }
     }
-    await access.tx.query('UPDATE users SET authz_revision = authz_revision + 1 WHERE id = ?', [id]);
+    const result: { affectedRows: number } = await access.tx.query(
+      'UPDATE users SET authz_revision = authz_revision + 1 WHERE id = ? AND authz_revision = ?', [id, dto.revision],
+    );
+    if (result.affectedRows !== 1) {
+      throw apiError(409, 'VERSION_CONFLICT', '账号授权版本已变化，请重新打开授权表单');
+    }
     await access.tx.query('DELETE FROM user_roles WHERE user_id = ?', [id]);
     for (const { roleId, scopes } of dto.grants) {
       const grantId = randomUUID();
@@ -138,7 +138,7 @@ export class OrganizationSystemService {
       await access.tx.query('INSERT INTO role_scopes (id, user_role_id, scope_type, department_id) VALUES ?',
         [scopes.map(({ scopeType, departmentId }) => [randomUUID(), grantId, scopeType, departmentId])]);
     }
-    return { grants: dto.grants };
+    return { revision: dto.revision + 1, grants: dto.grants };
   }
 
   private async findUser(tx: EntityManager, id: string) {
@@ -154,20 +154,11 @@ export class OrganizationSystemService {
   }
 
   private async resolvePermissions(access: OrganizationAccess, codes: string[]) {
-    await this.requireDelegable(access, codes);
+    await access.requireDelegable(codes);
     if (!codes.length) return [];
     const rows: Permission[] = await access.tx.query('SELECT id, code, name FROM permissions WHERE code IN (?)', [codes]);
     validate(rows.length === codes.length && rows.every(({ code }) => codes.includes(code)), '权限编码无效');
     return rows.map(({ id }) => id);
-  }
-
-  private async requireDelegable(access: OrganizationAccess, permissionCodes: string[]) {
-    for (const permission of new Set(permissionCodes)) await access.requireAll(permission);
-  }
-
-  private async userPermissions(tx: EntityManager, userId: string) {
-    const roles: { id: string }[] = await tx.query('SELECT role_id AS id FROM user_roles WHERE user_id = ?', [userId]);
-    return [...(await this.rolePermissions(tx, roles.map(({ id }) => id))).values()].flat();
   }
 
   private async rolePermissions(tx: EntityManager, roleIds: string[]) {

@@ -90,3 +90,35 @@ test('等待刷新时取消的请求不会重放', async () => {
   assert.equal(result.error?.status, 'CANCELLED');
   assert.equal(sent, 1);
 });
+
+test('令牌过期时并发写入共享预刷新，每条写请求只发送一次', async () => {
+  let token = 'expired';
+  let refreshes = 0;
+  const sent = [];
+  const query = createAxiosBaseQuery(axios.create({
+    adapter: async (config) => {
+      assert.equal(config.headers.get('Authorization'), 'Bearer renewed');
+      sent.push(config.url);
+      if (config.method === 'put') throw deny(config);
+      return { data: envelope(null) };
+    },
+  }), {
+    getAccessToken: () => token,
+    needsRefresh: () => token === 'expired',
+    refresh: async () => {
+      refreshes += 1;
+      await new Promise((resolve) => setImmediate(resolve));
+      token = 'renewed';
+      return token;
+    },
+  });
+
+  const [created, rejected] = await Promise.all([
+    query({ url: '/api/v1/employees', method: 'POST' }, context(), {}),
+    query({ url: '/api/v1/employees/1/account', method: 'PUT' }, context(), {}),
+  ]);
+  assert.deepEqual(created, { data: null });
+  assert.equal(rejected.error?.status, 401);
+  assert.equal(refreshes, 1);
+  assert.deepEqual(sent, ['/api/v1/employees', '/api/v1/employees/1/account']);
+});

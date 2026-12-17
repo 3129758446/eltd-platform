@@ -9,6 +9,7 @@ import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
 import { hashPassword } from '../../src/eltd/auth/password';
 import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdAuth1797501000000 } from '../../src/eltd/database/migrations/1797501000000-create-eltd-auth';
+import { CreateEltdOrganization1797502000000 } from '../../src/eltd/database/migrations/1797502000000-create-eltd-organization';
 import { EltdModule } from '../../src/eltd/eltd.module';
 
 const origin = 'http://127.0.0.1:5174';
@@ -53,6 +54,22 @@ describe('ELTD M1.2 organization with MySQL', () => {
   const account = async (username: string) => (await post('/system/users')
     .send({ username, displayName: username, initialPassword: password }).expect(201)).body.data.id as string;
 
+  async function interruptMigrationAfter(match: string) {
+    const runner = db!.createQueryRunner();
+    const original = runner.query.bind(runner);
+    const spy = jest.spyOn(runner, 'query').mockImplementation(async (sql, ...args) => {
+      const result = await original(sql, ...args);
+      if (sql.startsWith(match)) throw new Error('simulated migration interruption');
+      return result;
+    });
+    try {
+      await expect(new CreateEltdOrganization1797502000000().up(runner)).rejects.toThrow('simulated migration interruption');
+    } finally {
+      spy.mockRestore();
+      await runner.release();
+    }
+  }
+
   beforeAll(async () => {
     owner = await mysql.createConnection(mysqlConfig);
     await owner.query(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4`);
@@ -77,6 +94,8 @@ describe('ELTD M1.2 organization with MySQL', () => {
       await baseline.destroy();
     }
     db = await createEltdDataSource(config).initialize();
+    await interruptMigrationAfter('CREATE TABLE positions');
+    await interruptMigrationAfter('INSERT INTO role_scopes');
     expect(await db.runMigrations()).toHaveLength(1);
     expect(await db.runMigrations()).toHaveLength(0);
     const module = await Test.createTestingModule({ imports: [EltdModule] })
@@ -103,7 +122,10 @@ describe('ELTD M1.2 organization with MySQL', () => {
     const unrelatedRole = (await post('/system/roles').send({
       code: 'global-navigation', name: '全局入口', permissionCodes: ['workspace:admin'],
     }).expect(201)).body.data.id;
-    await put(`/system/users/${supervisorId}/role-grants`).send({
+    const target = `/system/users/${supervisorId}/role-grants`;
+    const { revision } = (await get(target).expect(200)).body.data;
+    await put(target).send({
+      revision,
       grants: [
         { roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT_TREE', departmentId: east }] },
         { roleId: unrelatedRole, scopes: [{ scopeType: 'ALL', departmentId: null }] },
@@ -120,7 +142,7 @@ describe('ELTD M1.2 organization with MySQL', () => {
     }
   });
 
-  it('applies the upgrade with an existing administrator and validates DTOs and unique codes', async () => {
+  it('recovers an interrupted upgrade with an existing administrator and validates DTOs and unique codes', async () => {
     await http().get(api + '/employees').expect(401);
     await get('/employees').query({ page: '1e2' }).expect(422);
     await post('/departments').send({ name: '缺失父级字段' }).expect(422);
@@ -165,19 +187,64 @@ describe('ELTD M1.2 organization with MySQL', () => {
 
   it('applies exact department grants to an existing session and rejects malformed replacement atomically', async () => {
     const target = `/system/users/${supervisorId}/role-grants`;
-    await put(target, scoped).send({ grants: [] }).expect(403);
+    const before = await get(target).expect(200);
+    const { revision } = before.body.data;
+    await put(target, scoped).send({ revision, grants: [] }).expect(403);
+    await put(target).send({ grants: [] }).expect(422);
     await put(target).send({
+      revision,
       grants: [{ roleId: supervisorRole, scopes: [{ scopeType: 'ALL', departmentId: east }] }],
     }).expect(422);
-    const before = await get(target).expect(200);
     expect(before.body.data.grants).toHaveLength(2);
     const grants = [{ roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT', departmentId: branch }] }];
-    await put(target).send({ grants }).expect(200);
+    await put(target).send({ revision, grants }).expect(200);
     expect((await get(target).expect(200)).body.data.grants).toEqual(grants);
     expect((await get('/departments/tree', scoped).expect(200)).body.data)
       .toMatchObject([{ id: east, children: [{ id: branch }] }]);
     await get(`/employees/${eastEmployee}`, scoped).expect(403);
     await get(`/employees/${branchEmployee}`, scoped).expect(200);
+  });
+
+  it('applies one of two replacements from the same authorization revision', async () => {
+    const userId = await account('parallel-grants');
+    const target = `/system/users/${userId}/role-grants`;
+    const { revision } = (await get(target).expect(200)).body.data;
+    const responses = await Promise.all([east, west].map((departmentId) => put(target).send({
+      revision, grants: [{ roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT', departmentId }] }],
+    })));
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(responses.find(({ status }) => status === 409)?.body).toMatchObject({ code: 40901, data: { reason: 'VERSION_CONFLICT' } });
+    expect((await get(target).expect(200)).body.data).toEqual(responses.find(({ status }) => status === 200)?.body.data);
+  });
+
+  it('keeps privileged account status outside a department manager’s permissions', async () => {
+    const username = 'account-operator';
+    const userId = await account(username);
+    const target = `/system/users/${userId}/role-grants`;
+    const { revision } = (await get(target).expect(200)).body.data;
+    const { id: roleId } = (await post('/system/roles').send({
+      code: 'account-operator', name: '账号操作员', permissionCodes: ['system:users'],
+    }).expect(201)).body.data;
+    await put(target).send({ revision, grants: [{ roleId, scopes: [{ scopeType: 'ALL', departmentId: null }] }] }).expect(200);
+    await put(`/employees/${branchEmployee}/account`).send({ userId }).expect(200);
+    const operator = bearer(await login(username).expect(200));
+    await patch(`/employees/${branchEmployee}`, scoped).send({ status: 'INACTIVE' }).expect(403);
+    expect((await get('/auth/me', operator).expect(200)).body.data.employeeId).toBe(branchEmployee);
+    await patch(`/employees/${branchEmployee}`).send({ status: 'INACTIVE' }).expect(200);
+    await get('/auth/me', operator).expect(401);
+  });
+
+  it('rejects unauthenticated writes before waiting on the organization lock', async () => {
+    const runner = db!.createQueryRunner();
+    await runner.connect();
+    await runner.startTransaction();
+    try {
+      await runner.query('SELECT id FROM organization_write_lock WHERE id = 1 FOR UPDATE');
+      await http().post(api + '/departments').send({ name: '未经认证', parentId: null }).timeout({ response: 3_000 }).expect(401);
+    } finally {
+      await runner.rollbackTransaction();
+      await runner.release();
+    }
   });
 
   it('enforces one employee per account and derives employee identity from the binding', async () => {

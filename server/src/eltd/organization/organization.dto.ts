@@ -110,6 +110,8 @@ export class RoleGrantDto {
 }
 
 export class RoleGrantsDto {
+  @IsInt() @Min(1) @Max(4294967295) revision!: number;
+
   @IsArray() @ArrayMaxSize(100) @IsObject({ each: true })
   @ValidateNested({ each: true }) @Type(() => RoleGrantDto)
   grants!: RoleGrantDto[];

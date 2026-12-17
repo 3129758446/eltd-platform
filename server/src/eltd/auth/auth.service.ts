@@ -99,6 +99,14 @@ export class EltdAuthService {
   async me(authorization?: string, manager?: EntityManager) {
     const actor = this.accessClaims(authorization);
     const tx = manager ?? (await this.database.initialize()).manager;
+    return this.publicUser(tx, await this.activeAccount(actor, tx));
+  }
+
+  async authenticatedUserId(authorization: string | undefined, manager: EntityManager) {
+    return (await this.activeAccount(this.accessClaims(authorization), manager)).id;
+  }
+
+  private async activeAccount(actor: { userId: string; familyId: string }, tx: EntityManager) {
     const [account]: Account[] = await tx.query(
       `SELECT u.* FROM users u
        WHERE u.id = ? AND u.status = 'ACTIVE'
@@ -108,7 +116,7 @@ export class EltdAuthService {
       [actor.userId, actor.familyId],
     );
     if (!account) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
-    return this.publicUser(tx, account);
+    return account;
   }
 
   async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string) {

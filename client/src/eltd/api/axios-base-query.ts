@@ -16,6 +16,7 @@ export type EltdApiError = {
 
 type Session = {
   getAccessToken: () => string | null;
+  needsRefresh?: () => boolean;
   refresh: () => Promise<string | null>;
 };
 
@@ -50,12 +51,17 @@ export function createAxiosBaseQuery(
   session?: Session,
 ): BaseQueryFn<Request, unknown, EltdApiError> {
   let refreshing: Promise<string | null> | undefined;
+  const refreshOnce = (activeSession: Session) => {
+    refreshing ??= activeSession.refresh().finally(() => { refreshing = undefined; });
+    return refreshing;
+  };
 
   return async ({ skipRefresh, ...request }, { signal }) => {
     const headers = new AxiosHeaders(request.headers);
     const method = (request.method ?? 'GET').toUpperCase();
-    const canReplay = method === 'GET' || method === 'HEAD' || headers.has('Idempotency-Key');
-    const token = session?.getAccessToken();
+    const read = method === 'GET' || method === 'HEAD';
+    const canReplay = read || headers.has('Idempotency-Key');
+    let token = session?.getAccessToken();
     const send = async (accessToken?: string | null) => {
       if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
       const { data } = await http.request<unknown>({ ...request, headers, signal });
@@ -64,6 +70,18 @@ export function createAxiosBaseQuery(
       }
       return { data: data.data };
     };
+
+    if (!read && !skipRefresh && session?.needsRefresh?.()) {
+      try {
+        token = await refreshOnce(session);
+      } catch (error) {
+        return { error: normalizeError(error, signal) };
+      }
+      if (signal.aborted) return { error: { status: 'CANCELLED', message: '请求已取消' } };
+      if (!token || token !== session.getAccessToken()) {
+        return { error: { status: 401, reason: 'SESSION_REVOKED', message: '请重新登录' } };
+      }
+    }
 
     try {
       return await send(token);
@@ -77,10 +95,7 @@ export function createAxiosBaseQuery(
         // 刷新请求与单个页面的 AbortSignal 解耦；取消的请求不会重放。
         const currentToken = session.getAccessToken();
         let nextToken = currentToken && currentToken !== token ? currentToken : null;
-        if (!nextToken) {
-          refreshing ??= session.refresh().finally(() => { refreshing = undefined; });
-          nextToken = await refreshing;
-        }
+        if (!nextToken) nextToken = await refreshOnce(session);
         if (signal.aborted) return { error: normalizeError(error, signal) };
         return nextToken ? await send(nextToken) : { error: original };
       } catch (retryError) {

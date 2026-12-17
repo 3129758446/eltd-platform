@@ -4,7 +4,7 @@ import {
   useDepartmentTreeQuery, usePermissionsQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery,
   useSaveRoleMutation, useSaveSystemUserMutation, useSystemUsersQuery,
 } from '../api/organization';
-import type { ListQuery, Role, RoleGrant, SystemUser } from '../api/organization';
+import type { ListQuery, Role, RoleGrants, SystemUser } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
 import { departmentOptions, statusLabel, statusOptions } from './options';
 
@@ -25,15 +25,17 @@ function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) 
     value: role.id, label: role.name, disabled: role.code === 'admin' || role.status === 'INACTIVE',
   }));
   const ready = currentData && !isFetching && !error;
-  return <Editor<{ grants: RoleGrant[] }> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${user.displayName}`}
+  return <Editor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${user.displayName}`}
     initial={ready ? currentData : { grants: [] }} close={close} disabled={!ready}
-    save={({ grants }) => replace({
+    save={({ revision, grants }) => replace({
       id: user.id,
+      revision,
       grants: grants.map(({ roleId, scopes }) => ({
         roleId, scopes: scopes.map((scope) => ({ ...scope, departmentId: scope.scopeType === 'ALL' ? null : scope.departmentId })),
       })),
     }).unwrap()}>
     <QueryError error={error ?? treeError ?? rolesError} />
+    <Form.Item name="revision" hidden><Input type="hidden" /></Form.Item>
     {isFetching && <Spin />}
     {ready && <Form.List name="grants">
       {(fields, { add, remove }) => <Space orientation="vertical" style={{ width: '100%' }}>

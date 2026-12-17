@@ -17,13 +17,22 @@ export interface LoginSession {
 
 export const eltdHttp = axios.create({ baseURL: '/', allowAbsoluteUrls: false, timeout: 5_000 });
 
+type Access = Pick<LoginSession, 'accessToken' | 'expiresIn'>;
+
 let accessToken: string | null = null;
+let expiresAt = 0;
 let pendingRefresh: Promise<string | null> | undefined;
 let generation = 0;
 let transitioning = false;
 
+function setAccess(session: Access | null) {
+  accessToken = session?.accessToken ?? null;
+  expiresAt = session ? Date.now() + session.expiresIn * 1000 : 0;
+}
+
 export const eltdSession = {
-  getAccessToken: () => accessToken,
+  getAccessToken: () => transitioning ? null : accessToken,
+  needsRefresh: () => transitioning || !accessToken || expiresAt - Date.now() <= 30_000,
 
   refresh() {
     if (transitioning) return Promise.resolve(null);
@@ -31,13 +40,14 @@ export const eltdSession = {
     pendingRefresh ??= eltdHttp.post('/api/v1/auth/refresh')
       .then(({ data }) => {
         if (previousGeneration !== generation) return null;
-        accessToken = data?.code === 0 && typeof data.data?.accessToken === 'string'
-          ? data.data.accessToken : null;
+        const session = data?.data;
+        setAccess(data?.code === 0 && typeof session?.accessToken === 'string'
+          && Number.isFinite(session.expiresIn) && session.expiresIn > 0 ? session : null);
         return accessToken;
       })
       .catch((error: unknown) => {
         if (axios.isAxiosError(error) && error.response?.status === 401 && previousGeneration === generation) {
-          accessToken = null;
+          setAccess(null);
         }
         throw error;
       })
@@ -51,8 +61,8 @@ export const eltdSession = {
     await pendingRefresh?.catch(() => undefined);
   },
 
-  endTransition(nextToken?: string | null) {
-    if (nextToken !== undefined) accessToken = nextToken;
+  endTransition(session?: Access | null) {
+    if (session !== undefined) setAccess(session);
     transitioning = false;
   },
 };

@@ -1,5 +1,6 @@
 import { ArgumentMetadata, Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, Query, UsePipes, ValidationPipe } from '@nestjs/common';
 import { apiError, success } from '../auth/auth.errors';
+import { hashPassword } from '../auth/password';
 import { OrganizationTransactions } from './organization-access';
 import { OrganizationService } from './organization.service';
 import { OrganizationSystemService } from './organization-system.service';
@@ -92,7 +93,9 @@ export class OrganizationController {
 
   @Post('system/users')
   async createUser(@Headers('authorization') auth: string | undefined, @Body() dto: CreateUserDto) {
-    return success(await this.work.run(auth, true, (access) => this.system.createUser(access, dto)));
+    await this.work.run(auth, false, (access) => access.requireAll('system:users'));
+    const passwordHash = await hashPassword(dto.initialPassword);
+    return success(await this.work.run(auth, true, (access) => this.system.createUser(access, dto, passwordHash)));
   }
 
   @Patch('system/users/:id')

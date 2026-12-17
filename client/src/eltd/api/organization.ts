@@ -15,6 +15,7 @@ export type Role = Position & { permissionCodes: string[] };
 export type Permission = { code: string; name: string };
 export type Scope = { scopeType: 'ALL' | 'DEPARTMENT' | 'DEPARTMENT_TREE'; departmentId: string | null };
 export type RoleGrant = { roleId: string; scopes: Scope[] };
+export type RoleGrants = { revision: number; grants: RoleGrant[] };
 
 const root = '/api/v1';
 export const organizationApi = eltdApi.injectEndpoints({
@@ -93,12 +94,12 @@ export const organizationApi = eltdApi.injectEndpoints({
     permissions: builder.query<Permission[], void>({
       query: () => ({ url: root + '/system/permissions' }),
     }),
-    roleGrants: builder.query<{ grants: RoleGrant[] }, string>({
+    roleGrants: builder.query<RoleGrants, string>({
       query: (id) => ({ url: root + '/system/users/' + id + '/role-grants' }),
       providesTags: (_result, _error, id) => [{ type: 'RoleGrants', id }],
     }),
-    replaceRoleGrants: builder.mutation<{ grants: RoleGrant[] }, { id: string; grants: RoleGrant[] }>({
-      query: ({ id, grants }) => ({ url: root + '/system/users/' + id + '/role-grants', method: 'PUT', data: { grants } }),
+    replaceRoleGrants: builder.mutation<RoleGrants, RoleGrants & { id: string }>({
+      query: ({ id, ...data }) => ({ url: root + '/system/users/' + id + '/role-grants', method: 'PUT', data }),
       invalidatesTags: (_result, error, { id }) => error ? [] : [{ type: 'RoleGrants', id }, 'CurrentUser'],
     }),
   }),
