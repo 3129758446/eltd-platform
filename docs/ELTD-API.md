@@ -55,6 +55,8 @@
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 发布需 revision，普通下架记录理由与操作者 | 已发布正文不可变，下架与新冻结互斥 |
 | POST `/files` · GET `/files/:id/download` | 上传 multipart，返回 `fileId,status`；授权下载 | 用途、内容、大小、资源归属和状态校验；下载再次鉴权 |
 
+M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。每次刷新轮换 7 天有效的刷新凭据，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
+
 ## 3. M2 计划与学习主线
 
 ### 3.1 模板和选人

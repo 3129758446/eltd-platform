@@ -64,7 +64,11 @@ M0 完成需有两个可解析的版本、独立开发数据库、复用清单�
 
 现有 EduFlow 启动命令、旧迁移与运行库继续作为回归入口。M1.0 由启动与请求基础设施闭环验收。
 
-本地用 `server/.env.eltd.example` 准备 `server/.env.eltd`，填写有权访问 `eltd_platform_db` 的账号。分别在 `server`、`client` 执行 `npm run dev:eltd`。API 默认监听 `127.0.0.1:3001`，Vite 默认监听 `127.0.0.1:5174`。后端 `npm run build` 后可运行 `npm run start:eltd`、`npm run db:eltd:migrate`，前端 `npm run build:eltd` 产物位于 `client/eltd/dist`。业务迁移从 M1.1 开始纳入。
+本地用 `server/.env.eltd.example` 准备 `server/.env.eltd`，填写有权访问 `eltd_platform_db` 的数据库账号，设置至少 32 字节的独立随机 `ELTD_AUTH_SECRET`。`ELTD_WEB_ORIGIN` 默认是 `http://127.0.0.1:5174`，与实际浏览器访问的 Origin 一致且无尾部斜杠。
+
+1. 在 `server` 执行 `npm run build`，再执行 `npm run db:eltd:migrate` 安装认证表。
+2. 通过当前终端的环境变量设置 `ELTD_BOOTSTRAP_USERNAME` 和 `ELTD_BOOTSTRAP_PASSWORD`，执行 `npm run auth:eltd:bootstrap` 创建第一个管理员，随后从终端环境移除这两个变量。已有同名用户时命令失败，保留原账号。
+3. 分别在 `server`、`client` 执行 `npm run dev:eltd`。API 默认监听 `127.0.0.1:3001`，Vite 默认监听 `127.0.0.1:5174`。打开 `/login` 登录。后端也可运行 `npm run start:eltd`，前端 `npm run build:eltd` 产物位于 `client/eltd/dist`。
 
 ### M2 核心切片与首次部署
 

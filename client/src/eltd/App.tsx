@@ -1,21 +1,78 @@
-import { Alert, Button, ConfigProvider, Layout, Space, Spin, Typography } from 'antd';
+import { Alert, Button, Card, ConfigProvider, Form, Input, Layout, Space, Spin, Typography } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes } from 'react-router-dom';
-import { useGetReadinessQuery } from './api';
+import { useDispatch } from 'react-redux';
+import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { eltdApi, useGetCurrentUserQuery, useGetReadinessQuery, useLoginMutation, useLogoutMutation } from './api';
+import type { CurrentUser } from './api/session';
 
-function Workspace({ title }: { title: string }) {
+function canManage(user: CurrentUser) {
+  return user.permissionCodes.includes('workspace:admin');
+}
+
+function Workspace({ title, learning = false }: { title: string; learning?: boolean }) {
+  const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
+  const [logout, logoutState] = useLogoutMutation();
+  const dispatch = useDispatch();
+  const navigate = useNavigate();
+
+  if (isFetching && !user) return <Spin />;
+  if (error && 'status' in error && error.status === 401) return <Navigate to="/login" replace />;
+  if (error || !user) {
+    return <Alert type="error" showIcon title="无法读取登录状态" action={<Button onClick={refetch}>重试</Button>} />;
+  }
+  const allowed = learning ? Boolean(user.employeeId) : canManage(user);
+
+  const signOut = async () => {
+    const result = await logout();
+    if ('error' in result) return;
+    navigate('/login', { replace: true });
+    dispatch(eltdApi.util.resetApiState());
+  };
+
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Layout.Content style={{ padding: 24 }}>
         <Space orientation="vertical" size="middle">
           <Space>
-            <Link to="/admin">管理端</Link>
-            <Link to="/learning">员工端</Link>
+            {canManage(user) && <Link to="/admin">管理端</Link>}
+            {user.employeeId && <Link to="/learning">员工端</Link>}
+            <Typography.Text>{user.displayName}</Typography.Text>
+            <Button loading={logoutState.isLoading} onClick={signOut}>退出登录</Button>
           </Space>
           <Typography.Title level={2}>{title}</Typography.Title>
-          <Outlet />
+          {logoutState.isError && <Alert type="error" showIcon title="退出失败，请重试" />}
+          {allowed ? <Outlet /> : <Alert type="warning" showIcon title="没有此工作台的访问权限" />}
         </Space>
       </Layout.Content>
+    </Layout>
+  );
+}
+
+function Login() {
+  const [login, state] = useLoginMutation();
+  const navigate = useNavigate();
+  const submit = async (credentials: { username: string; password: string }) => {
+    const result = await login(credentials);
+    if ('data' in result && result.data) {
+      navigate(canManage(result.data.user) ? '/admin' : '/learning', { replace: true });
+    }
+  };
+  const message = state.error && 'message' in state.error ? state.error.message : '登录失败';
+
+  return (
+    <Layout style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
+      <Card title="登录 ELTD" style={{ width: 'min(100%, 400px)' }}>
+        <Form layout="vertical" onFinish={submit}>
+          <Form.Item label="用户名" name="username" rules={[{ required: true }]}>
+            <Input autoComplete="username" maxLength={64} />
+          </Form.Item>
+          <Form.Item label="密码" name="password" rules={[{ required: true }]}>
+            <Input.Password autoComplete="current-password" maxLength={128} />
+          </Form.Item>
+          {state.isError && <Alert type="error" showIcon title={message} style={{ marginBottom: 16 }} />}
+          <Button type="primary" htmlType="submit" loading={state.isLoading} block>登录</Button>
+        </Form>
+      </Card>
     </Layout>
   );
 }
@@ -38,10 +95,11 @@ export function EltdApp() {
     <ConfigProvider locale={zhCN}>
       <BrowserRouter>
         <Routes>
+          <Route path="/login" element={<Login />} />
           <Route path="/admin" element={<Workspace title="培训管理端" />}>
             <Route index element={<ServiceStatus />} />
           </Route>
-          <Route path="/learning" element={<Workspace title="员工学习端" />}>
+          <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
             <Route index element={<ServiceStatus />} />
           </Route>
           <Route path="*" element={<Navigate replace to="/admin" />} />

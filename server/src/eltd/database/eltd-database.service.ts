@@ -8,7 +8,7 @@ export class EltdDatabaseService implements OnModuleDestroy {
 
   constructor(private readonly source: DataSource) {}
 
-  private initialize() {
+  initialize() {
     if (this.initialization) return this.initialization;
     if (this.source.isInitialized) return Promise.resolve(this.source);
 

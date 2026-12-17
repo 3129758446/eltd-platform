@@ -1,17 +1,43 @@
 import { createApi } from '@reduxjs/toolkit/query/react';
-import axios from 'axios';
 import { createAxiosBaseQuery } from './axios-base-query';
+import { eltdHttp, eltdSession } from './session';
+import type { CurrentUser, LoginSession } from './session';
 
 type Health = { status: 'UP' | 'DEGRADED' | 'DOWN' };
 
 export const eltdApi = createApi({
   reducerPath: 'eltdApi',
-  baseQuery: createAxiosBaseQuery(axios.create({ baseURL: '/', allowAbsoluteUrls: false, timeout: 5_000 })),
+  baseQuery: createAxiosBaseQuery(eltdHttp, eltdSession),
+  tagTypes: ['CurrentUser'],
   endpoints: (builder) => ({
     getReadiness: builder.query<Health, void>({
       query: () => ({ url: '/health/ready', skipRefresh: true }),
     }),
+    getCurrentUser: builder.query<CurrentUser, void>({
+      query: () => ({ url: '/api/v1/auth/me' }),
+      providesTags: ['CurrentUser'],
+    }),
+    login: builder.mutation<LoginSession, { username: string; password: string }>({
+      async queryFn(credentials, _api, _extra, request) {
+        await eltdSession.beginTransition();
+        const result = await request({
+          url: '/api/v1/auth/login', method: 'POST', data: credentials, skipRefresh: true,
+        });
+        const session = result.data as LoginSession | undefined;
+        eltdSession.endTransition(session?.accessToken);
+        return result.error ? { error: result.error } : { data: session! };
+      },
+      invalidatesTags: (_result, error) => error ? [] : ['CurrentUser'],
+    }),
+    logout: builder.mutation<null, void>({
+      async queryFn(_arg, _api, _extra, request) {
+        await eltdSession.beginTransition();
+        const result = await request({ url: '/api/v1/auth/logout', method: 'POST', skipRefresh: true });
+        eltdSession.endTransition(result.error ? undefined : null);
+        return result.error ? { error: result.error } : { data: null };
+      },
+    }),
   }),
 });
 
-export const { useGetReadinessQuery } = eltdApi;
+export const { useGetReadinessQuery, useGetCurrentUserQuery, useLoginMutation, useLogoutMutation } = eltdApi;

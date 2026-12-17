@@ -5,6 +5,7 @@ import { DataSource } from 'typeorm';
 import { createEltdDataSource } from '../../src/eltd/database/config';
 import { EltdDatabaseService } from '../../src/eltd/database/eltd-database.service';
 import { EltdModule } from '../../src/eltd/eltd.module';
+import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
 
 const config = {
   ELTD_MYSQL_HOST: '127.0.0.1',
@@ -23,6 +24,8 @@ describe('ELTD M1.0 database isolation and probes', () => {
     const module = await Test.createTestingModule({ imports: [EltdModule] })
       .overrideProvider(DataSource)
       .useValue(source)
+      .overrideProvider(ELTD_AUTH_CONFIG)
+      .useValue({ secret: 'test-secret-for-eltd-probe-00000000', webOrigin: 'http://127.0.0.1:5174', secureCookies: false })
       .compile();
     app = module.createNestApplication();
     await app.init();

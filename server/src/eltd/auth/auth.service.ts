@@ -1,0 +1,199 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { EntityManager } from 'typeorm';
+import { EltdDatabaseService } from '../database/eltd-database.service';
+import { ACCESS_TTL, ELTD_AUTH_CONFIG, EltdAuthConfig, REFRESH_TTL_MS } from './auth.config';
+import { apiError } from './auth.errors';
+import { digest, hashPassword, matchesPassword } from './password';
+
+interface Account {
+  id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  status: 'ACTIVE' | 'INACTIVE';
+}
+
+interface RefreshRow {
+  id: string;
+  user_id: string;
+  family_id: string;
+  status: 'ACTIVE' | 'ROTATED' | 'REVOKED';
+  expires_at: Date;
+}
+
+const dummyHash = '$2a$12$C6UzMDM.H6dfI/f/IKcEe.bQj9BVMJzGQpnRD5sF5ChAJCI7Y2v9a';
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const accessIssuer = 'eltd';
+const accessAudience = 'eltd-api';
+
+@Injectable()
+export class EltdAuthService {
+  constructor(
+    private readonly database: EltdDatabaseService,
+    @Inject(ELTD_AUTH_CONFIG) private readonly config: EltdAuthConfig,
+  ) {}
+
+  async login(username: string, password: string) {
+    const db = await this.database.initialize();
+    const [candidate]: Account[] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
+    const matches = await matchesPassword(password, candidate?.password_hash ?? dummyHash);
+    if (!candidate || !matches || candidate.status !== 'ACTIVE') {
+      throw apiError(401, 'UNAUTHENTICATED', '用户名或密码错误');
+    }
+
+    const session = await db.transaction(async (tx) => {
+      const account = await this.lockAccount(tx, candidate.id);
+      if (!account || account.status !== 'ACTIVE' || account.password_hash !== candidate.password_hash) return null;
+      const familyId = randomUUID();
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + REFRESH_TTL_MS);
+      const refresh = await this.createRefresh(tx, account.id, familyId, now, expiresAt);
+      return this.session(tx, account, familyId, refresh.token, expiresAt);
+    });
+    if (!session) throw apiError(401, 'UNAUTHENTICATED', '账号状态已变化，请重新登录');
+    return session;
+  }
+
+  async refresh(token: string) {
+    const db = await this.database.initialize();
+    const tokenHash = tokenPattern.test(token) ? digest(token) : null;
+    const [reference]: Pick<RefreshRow, 'user_id'>[] = tokenHash
+      ? await db.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [tokenHash]) : [];
+    if (!reference) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+
+    const result = await db.transaction(async (tx) => {
+      // 认证写入按账号行串行化，轮换、登出及改密使用相同锁顺序。
+      const account = await this.lockAccount(tx, reference.user_id);
+      const [current]: RefreshRow[] = await tx.query(
+        'SELECT * FROM refresh_tokens WHERE token_hash = ? FOR UPDATE', [tokenHash],
+      );
+      if (!account || !current) return null;
+      const now = new Date();
+      if (current.status === 'ROTATED' || account.status !== 'ACTIVE') {
+        await this.revokeFamily(tx, current.family_id, now);
+        return null;
+      }
+      if (current.status !== 'ACTIVE' || current.expires_at <= now) return null;
+      const next = await this.createRefresh(tx, account.id, current.family_id, now, current.expires_at);
+      await tx.query("UPDATE refresh_tokens SET status = 'ROTATED', replaced_by_id = ? WHERE id = ?", [next.id, current.id]);
+      return this.session(tx, account, current.family_id, next.token, current.expires_at);
+    });
+    if (!result) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    return result;
+  }
+
+  async logout(token: string) {
+    if (!tokenPattern.test(token)) return;
+    const db = await this.database.initialize();
+    const [current]: RefreshRow[] = await db.query('SELECT * FROM refresh_tokens WHERE token_hash = ?', [digest(token)]);
+    if (!current) return;
+    await db.transaction(async (tx) => {
+      await this.lockAccount(tx, current.user_id);
+      await this.revokeFamily(tx, current.family_id, new Date());
+    });
+  }
+
+  async me(authorization?: string) {
+    const actor = this.accessClaims(authorization);
+    const db = await this.database.initialize();
+    const [account]: Account[] = await db.query(
+      `SELECT u.* FROM users u
+       WHERE u.id = ? AND u.status = 'ACTIVE'
+       AND EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.user_id = u.id AND t.family_id = ?
+                   AND t.status = 'ACTIVE' AND t.expires_at > UTC_TIMESTAMP(3))`,
+      [actor.userId, actor.familyId],
+    );
+    if (!account) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    return this.publicUser(db.manager, account);
+  }
+
+  async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string) {
+    const actor = this.accessClaims(authorization);
+    const db = await this.database.initialize();
+    const passwordHash = await hashPassword(newPassword);
+    await db.transaction(async (tx) => {
+      const account = await this.lockAccount(tx, actor.userId);
+      const [session]: { id: string }[] = await tx.query(
+        "SELECT id FROM refresh_tokens WHERE user_id = ? AND family_id = ? AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(3)",
+        [actor.userId, actor.familyId],
+      );
+      if (!account || account.status !== 'ACTIVE' || !session) {
+        throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+      }
+      if (!await matchesPassword(oldPassword, account.password_hash)) {
+        throw apiError(422, 'VALIDATION_FAILED', '原密码不正确');
+      }
+      await tx.query('UPDATE users SET password_hash = ?, authz_revision = authz_revision + 1 WHERE id = ?', [passwordHash, account.id]);
+      await tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE user_id = ? AND status = 'ACTIVE'", [new Date(), account.id]);
+    });
+  }
+
+  private accessClaims(authorization?: string) {
+    const token = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
+    if (token) {
+      try {
+        const payload = jwt.verify(token, this.config.secret, {
+          algorithms: ['HS256'], issuer: accessIssuer, audience: accessAudience,
+        });
+        if (typeof payload === 'object' && typeof payload.sub === 'string' && typeof payload.sid === 'string') {
+          return { userId: payload.sub, familyId: payload.sid as string };
+        }
+      } catch {
+        // 统一返回未认证；无需向客户端返回签名或时钟细节。
+      }
+    }
+    throw apiError(401, 'UNAUTHENTICATED', '请重新登录');
+  }
+
+  private async lockAccount(tx: EntityManager, id: string) {
+    const [account]: Account[] = await tx.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [id]);
+    return account;
+  }
+
+  private revokeFamily(tx: EntityManager, familyId: string, now: Date) {
+    return tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE family_id = ? AND status = 'ACTIVE'", [now, familyId]);
+  }
+
+  private async createRefresh(tx: EntityManager, userId: string, familyId: string, now: Date, expiresAt: Date) {
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    await tx.query(
+      "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, status, issued_at, expires_at) VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)",
+      [id, userId, familyId, digest(token), now, expiresAt],
+    );
+    return { id, token };
+  }
+
+  private async session(tx: EntityManager, account: Account, familyId: string, refreshToken: string, expiresAt: Date) {
+    return {
+      accessToken: jwt.sign({ sid: familyId }, this.config.secret, {
+        algorithm: 'HS256', expiresIn: ACCESS_TTL, subject: account.id, issuer: accessIssuer, audience: accessAudience,
+      }),
+      expiresIn: ACCESS_TTL,
+      user: await this.publicUser(tx, account),
+      refreshToken,
+      expiresAt,
+    };
+  }
+
+  private async publicUser(tx: EntityManager, account: Account) {
+    const grants: { roleCode: string; permissionCode: string | null }[] = await tx.query(
+      `SELECT r.code AS roleCode, p.code AS permissionCode
+       FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+       LEFT JOIN role_permissions rp ON rp.role_id = r.id
+       LEFT JOIN permissions p ON p.id = rp.permission_id
+       WHERE ur.user_id = ? ORDER BY r.code, p.code`,
+      [account.id],
+    );
+    return {
+      id: account.id,
+      username: account.username,
+      displayName: account.display_name,
+      employeeId: null,
+      roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
+      permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
+    };
+  }
+}

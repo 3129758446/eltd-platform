@@ -9,6 +9,7 @@
     "dev:eltd": "nest start --watch --entryFile eltd/main",
     "start:eltd": "node dist/eltd/main.js",
     "db:eltd:migrate": "typeorm migration:run -d dist/eltd/database/data-source.js",
+    "auth:eltd:bootstrap": "node dist/eltd/auth/bootstrap-admin.js",
     "build": "nest build",
     "db:verify": "node scripts/verify-db.mjs",
     "test": "jest --runInBand",
