@@ -45,7 +45,8 @@ export class EltdAuthService {
 
     const session = await db.transaction(async (tx) => {
       const account = await this.lockAccount(tx, candidate.id);
-      if (!account || account.status !== 'ACTIVE' || account.password_hash !== candidate.password_hash) return null;
+      if (!account || account.status !== 'ACTIVE' || account.password_hash !== candidate.password_hash
+        || await this.hasInactiveEmployee(tx, account.id)) return null;
       const familyId = randomUUID();
       const now = new Date();
       const expiresAt = new Date(now.getTime() + REFRESH_TTL_MS);
@@ -71,7 +72,7 @@ export class EltdAuthService {
       );
       if (!account || !current) return null;
       const now = new Date();
-      if (current.status === 'ROTATED' || account.status !== 'ACTIVE') {
+      if (current.status === 'ROTATED' || account.status !== 'ACTIVE' || await this.hasInactiveEmployee(tx, account.id)) {
         await this.revokeFamily(tx, current.family_id, now);
         return null;
       }
@@ -95,18 +96,19 @@ export class EltdAuthService {
     });
   }
 
-  async me(authorization?: string) {
+  async me(authorization?: string, manager?: EntityManager) {
     const actor = this.accessClaims(authorization);
-    const db = await this.database.initialize();
-    const [account]: Account[] = await db.query(
+    const tx = manager ?? (await this.database.initialize()).manager;
+    const [account]: Account[] = await tx.query(
       `SELECT u.* FROM users u
        WHERE u.id = ? AND u.status = 'ACTIVE'
+       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id AND e.status = 'INACTIVE')
        AND EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.user_id = u.id AND t.family_id = ?
                    AND t.status = 'ACTIVE' AND t.expires_at > UTC_TIMESTAMP(3))`,
       [actor.userId, actor.familyId],
     );
     if (!account) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
-    return this.publicUser(db.manager, account);
+    return this.publicUser(tx, account);
   }
 
   async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string) {
@@ -119,7 +121,7 @@ export class EltdAuthService {
         "SELECT id FROM refresh_tokens WHERE user_id = ? AND family_id = ? AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(3)",
         [actor.userId, actor.familyId],
       );
-      if (!account || account.status !== 'ACTIVE' || !session) {
+      if (!account || account.status !== 'ACTIVE' || !session || await this.hasInactiveEmployee(tx, actor.userId)) {
         throw apiError(401, 'SESSION_REVOKED', '请重新登录');
       }
       if (!await matchesPassword(oldPassword, account.password_hash)) {
@@ -156,6 +158,11 @@ export class EltdAuthService {
     return tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE family_id = ? AND status = 'ACTIVE'", [now, familyId]);
   }
 
+  private async hasInactiveEmployee(tx: EntityManager, userId: string) {
+    const [employee] = await tx.query("SELECT id FROM employees WHERE user_id = ? AND status = 'INACTIVE'", [userId]);
+    return Boolean(employee);
+  }
+
   private async createRefresh(tx: EntityManager, userId: string, familyId: string, now: Date, expiresAt: Date) {
     const id = randomUUID();
     const token = randomBytes(32).toString('base64url');
@@ -187,11 +194,14 @@ export class EltdAuthService {
        WHERE ur.user_id = ? ORDER BY r.code, p.code`,
       [account.id],
     );
+    const [employee]: { id: string }[] = await tx.query(
+      "SELECT id FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [account.id],
+    );
     return {
       id: account.id,
       username: account.username,
       displayName: account.display_name,
-      employeeId: null,
+      employeeId: employee?.id ?? null,
       roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
       permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
     };

@@ -1,0 +1,150 @@
+import { useState } from 'react';
+import { Button, Card, Form, Input, Select, Space, Spin, Table } from 'antd';
+import {
+  useDepartmentTreeQuery, usePermissionsQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery,
+  useSaveRoleMutation, useSaveSystemUserMutation, useSystemUsersQuery,
+} from '../api/organization';
+import type { ListQuery, Role, RoleGrant, SystemUser } from '../api/organization';
+import { Editor, ListFilters, QueryError } from './fields';
+import { departmentOptions, statusLabel, statusOptions } from './options';
+
+const scopeOptions = [
+  { value: 'ALL', label: '全组织' },
+  { value: 'DEPARTMENT', label: '指定部门' },
+  { value: 'DEPARTMENT_TREE', label: '部门及下级' },
+];
+
+function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) {
+  const { currentData, isFetching, error } = useRoleGrantsQuery(user.id, { refetchOnMountOrArgChange: true });
+  const { data: tree, error: treeError } = useDepartmentTreeQuery();
+  const [keyword, setKeyword] = useState('');
+  const { currentData: roles, isFetching: rolesLoading, error: rolesError } = useRolesQuery({ keyword: keyword.trim() || undefined, pageSize: 100 });
+  const [replace] = useReplaceRoleGrantsMutation();
+  const departments = departmentOptions(tree ?? []);
+  const roleOptions = (roles?.items ?? []).map((role) => ({
+    value: role.id, label: role.name, disabled: role.code === 'admin' || role.status === 'INACTIVE',
+  }));
+  const ready = currentData && !isFetching && !error;
+  return <Editor<{ grants: RoleGrant[] }> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${user.displayName}`}
+    initial={ready ? currentData : { grants: [] }} close={close} disabled={!ready}
+    save={({ grants }) => replace({
+      id: user.id,
+      grants: grants.map(({ roleId, scopes }) => ({
+        roleId, scopes: scopes.map((scope) => ({ ...scope, departmentId: scope.scopeType === 'ALL' ? null : scope.departmentId })),
+      })),
+    }).unwrap()}>
+    <QueryError error={error ?? treeError ?? rolesError} />
+    {isFetching && <Spin />}
+    {ready && <Form.List name="grants">
+      {(fields, { add, remove }) => <Space orientation="vertical" style={{ width: '100%' }}>
+        {fields.map((field) => <Card key={field.key} size="small"
+          extra={<Button type="link" danger onClick={() => remove(field.name)}>删除角色授权</Button>}>
+          <Form.Item name={[field.name, 'roleId']} label="角色" rules={[{ required: true }]}>
+            <Select showSearch filterOption={false} onSearch={setKeyword} loading={rolesLoading} options={roleOptions} />
+          </Form.Item>
+          <Form.List name={[field.name, 'scopes']} rules={[{
+            validator: (_, scopes) => scopes?.length ? Promise.resolve() : Promise.reject(new Error('至少添加一个范围')),
+          }]}>
+            {(scopes, operations, { errors }) => <>
+              {scopes.map((scope) => <Space key={scope.key} wrap align="baseline">
+                <Form.Item name={[scope.name, 'scopeType']} label="范围" rules={[{ required: true }]}>
+                  <Select options={scopeOptions} style={{ width: 145 }} />
+                </Form.Item>
+                <Form.Item noStyle shouldUpdate>
+                  {({ getFieldValue }) => getFieldValue(['grants', field.name, 'scopes', scope.name, 'scopeType']) !== 'ALL'
+                    ? <Form.Item name={[scope.name, 'departmentId']} label="部门" rules={[{ required: true }]}>
+                      <Select showSearch optionFilterProp="label" options={departments} style={{ width: 150 }} />
+                    </Form.Item> : null}
+                </Form.Item>
+                <Button type="link" danger onClick={() => operations.remove(scope.name)}>删除范围</Button>
+              </Space>)}
+              <Button onClick={() => operations.add({ scopeType: 'DEPARTMENT', departmentId: null })}>添加范围</Button>
+              <Form.ErrorList errors={errors} />
+            </>}
+          </Form.List>
+        </Card>)}
+        <Button onClick={() => add({ scopes: [{ scopeType: 'DEPARTMENT', departmentId: null }] })}>添加角色</Button>
+      </Space>}
+    </Form.List>}
+  </Editor>;
+}
+
+export function Users({ canGrant, currentUserId }: { canGrant: boolean; currentUserId: string }) {
+  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
+  const { currentData, isFetching, error } = useSystemUsersQuery(query);
+  const [save] = useSaveSystemUserMutation();
+  const [editing, setEditing] = useState<SystemUser | 'create'>();
+  const [granting, setGranting] = useState<SystemUser>();
+  const current = editing === 'create' ? undefined : editing;
+
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space wrap>
+      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <Button type="primary" onClick={() => setEditing('create')}>新增账号</Button>
+    </Space>
+    <QueryError error={error} />
+    <Table<SystemUser> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+      pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
+        onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
+      columns={[
+        { title: '用户名', dataIndex: 'username' }, { title: '显示名称', dataIndex: 'displayName' },
+        { title: '状态', dataIndex: 'status', render: statusLabel },
+        { title: '操作', render: (_, row) => <Space>
+          <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
+          {canGrant && row.id !== currentUserId && <Button type="link" onClick={() => setGranting(row)}>角色授权</Button>}
+        </Space> },
+      ]} />
+    {editing && <Editor<SystemUser & { initialPassword?: string }> title={current ? '编辑账号' : '新增账号'}
+      initial={current ?? {}} close={() => setEditing(undefined)}
+      save={(value) => save({ ...value, id: current?.id }).unwrap()}>
+      <Form.Item name="username" label="用户名" rules={[{ required: true, whitespace: true }]}>
+        <Input maxLength={64} disabled={Boolean(current)} />
+      </Form.Item>
+      <Form.Item name="displayName" label="显示名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
+      {current
+        ? <Form.Item name="status" label="状态"><Select options={statusOptions} disabled={current.id === currentUserId} /></Form.Item>
+        : <Form.Item name="initialPassword" label="初始密码" rules={[{ required: true, min: 8 }]}>
+          <Input.Password autoComplete="new-password" maxLength={128} />
+        </Form.Item>}
+    </Editor>}
+    {granting && <GrantsEditor user={granting} close={() => setGranting(undefined)} />}
+  </Space>;
+}
+
+export function Roles() {
+  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
+  const { currentData, isFetching, error } = useRolesQuery(query);
+  const { data: permissions, isFetching: permissionsLoading, error: permissionsError } = usePermissionsQuery();
+  const [save] = useSaveRoleMutation();
+  const [editing, setEditing] = useState<Role | 'create'>();
+  const current = editing === 'create' ? undefined : editing;
+  const permissionNames = new Map(permissions?.map(({ code, name }) => [code, name]));
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space wrap>
+      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <Button type="primary" onClick={() => setEditing('create')}>新增角色</Button>
+    </Space>
+    <QueryError error={error ?? permissionsError} />
+    <Table<Role> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+      pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
+        onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
+      columns={[
+        { title: '编码', dataIndex: 'code' }, { title: '角色', dataIndex: 'name' },
+        { title: '状态', dataIndex: 'status', render: statusLabel },
+        { title: '权限', dataIndex: 'permissionCodes', render: (codes: string[]) => codes.map((code) => permissionNames.get(code) ?? code).join('、') },
+        { title: '操作', render: (_, row) => row.code !== 'admin' && <Button type="link" onClick={() => setEditing(row)}>编辑</Button> },
+      ]} />
+    {editing && <Editor<Role> title={current ? '编辑角色' : '新增角色'} initial={current ?? { permissionCodes: [] }}
+      close={() => setEditing(undefined)} disabled={!permissions} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
+      <Form.Item name="code" label="角色编码" rules={[{ required: true, whitespace: true }]}>
+        <Input maxLength={64} disabled={Boolean(current)} />
+      </Form.Item>
+      <Form.Item name="name" label="角色名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
+      <Form.Item name="permissionCodes" label="权限">
+        <Select mode="multiple" loading={permissionsLoading} optionFilterProp="label"
+          options={permissions?.map(({ code, name }) => ({ value: code, label: name }))} />
+      </Form.Item>
+      {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
+    </Editor>}
+  </Space>;
+}

@@ -26,9 +26,15 @@ async function bootstrapAdmin() {
       const [role]: { id: string; status: string }[] = await tx.query("SELECT id, status FROM roles WHERE code = 'admin'");
       if (role.status !== 'ACTIVE') throw new Error('管理员角色已停用');
       const [permission]: { id: string }[] = await tx.query('SELECT id FROM permissions WHERE code = ?', [ADMIN_WORKSPACE_PERMISSION]);
-      await tx.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)', [randomUUID(), userId, role.id]);
+      const grantId = randomUUID();
+      await tx.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)', [grantId, userId, role.id]);
+      await tx.query("INSERT INTO role_scopes (id, user_role_id, scope_type) VALUES (?, ?, 'ALL')", [randomUUID(), grantId]);
       await tx.query('INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE role_id = role_id',
         [role.id, permission.id]);
+      await tx.query(`INSERT INTO role_permissions (role_id, permission_id)
+        SELECT ?, p.id FROM permissions p WHERE p.code IN (
+          'org:read','org:manage','employee:read','employee:manage','employee:bind','system:users','system:roles'
+        ) ON DUPLICATE KEY UPDATE role_id = role_id`, [role.id]);
     });
     console.log('ELTD 初始管理员已创建');
   } finally {

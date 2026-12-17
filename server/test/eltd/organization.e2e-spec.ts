@@ -1,0 +1,207 @@
+import '../../src/config/load-env';
+import { randomUUID } from 'node:crypto';
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import mysql from 'mysql2/promise';
+import request from 'supertest';
+import { DataSource } from 'typeorm';
+import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
+import { hashPassword } from '../../src/eltd/auth/password';
+import { createEltdDataSource } from '../../src/eltd/database/config';
+import { CreateEltdAuth1797501000000 } from '../../src/eltd/database/migrations/1797501000000-create-eltd-auth';
+import { EltdModule } from '../../src/eltd/eltd.module';
+
+const origin = 'http://127.0.0.1:5174';
+const password = 'organization-fixture-2026';
+const schema = `eltd_platform_db_test_${randomUUID().replaceAll('-', '')}`;
+const mysqlConfig = {
+  host: process.env.MYSQL_HOST || '127.0.0.1',
+  port: Number(process.env.MYSQL_PORT || 3306),
+  user: process.env.MYSQL_USER || 'root',
+  password: process.env.MYSQL_PASSWORD || '',
+};
+const api = '/api/v1';
+
+describe('ELTD M1.2 organization with MySQL', () => {
+  let owner: mysql.Connection | undefined;
+  let db: DataSource | undefined;
+  let app: INestApplication | undefined;
+  let admin: string;
+  let east: string;
+  let west: string;
+  let branch: string;
+  let position: string;
+  let eastEmployee: string;
+  let westEmployee: string;
+  let branchEmployee: string;
+  let supervisorId: string;
+  let supervisorUsername: string;
+  let supervisorRole: string;
+  let scoped: string;
+
+  const http = () => request(app!.getHttpServer());
+  const get = (path: string, token = admin) => http().get(api + path).set('Authorization', token);
+  const post = (path: string, token = admin) => http().post(api + path).set('Authorization', token);
+  const patch = (path: string, token = admin) => http().patch(api + path).set('Authorization', token);
+  const put = (path: string, token = admin) => http().put(api + path).set('Authorization', token);
+  const login = (username: string) => http().post(api + '/auth/login').set('Origin', origin).send({ username, password });
+  const bearer = (response: request.Response) => `Bearer ${response.body.data.accessToken}`;
+  const dept = async (name: string, parentId: string | null = null) =>
+    (await post('/departments').send({ name, parentId }).expect(201)).body.data.id as string;
+  const employee = async (employeeNo: string, deptId: string, displayName: string) =>
+    (await post('/employees').send({ employeeNo, deptId, displayName, positionId: position }).expect(201)).body.data.id as string;
+  const account = async (username: string) => (await post('/system/users')
+    .send({ username, displayName: username, initialPassword: password }).expect(201)).body.data.id as string;
+
+  beforeAll(async () => {
+    owner = await mysql.createConnection(mysqlConfig);
+    await owner.query(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4`);
+    const config = {
+      ELTD_MYSQL_HOST: mysqlConfig.host, ELTD_MYSQL_PORT: String(mysqlConfig.port), ELTD_MYSQL_USER: mysqlConfig.user,
+      ELTD_MYSQL_PASSWORD: mysqlConfig.password, ELTD_MYSQL_DATABASE: schema,
+    };
+    const baseline = createEltdDataSource(config).setOptions({ migrations: [CreateEltdAuth1797501000000] });
+    await baseline.initialize();
+    try {
+      await baseline.runMigrations();
+      const userId = randomUUID();
+      const roleId = randomUUID();
+      const permissionId = randomUUID();
+      await baseline.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
+        [userId, 'administrator', await hashPassword(password), '系统管理员']);
+      await baseline.query("INSERT INTO roles (id, code, name) VALUES (?, 'admin', '系统管理员')", [roleId]);
+      await baseline.query("INSERT INTO permissions (id, code, name) VALUES (?, 'workspace:admin', '管理端')", [permissionId]);
+      await baseline.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)', [randomUUID(), userId, roleId]);
+      await baseline.query('INSERT INTO role_permissions (role_id, permission_id) VALUES (?, ?)', [roleId, permissionId]);
+    } finally {
+      await baseline.destroy();
+    }
+    db = await createEltdDataSource(config).initialize();
+    expect(await db.runMigrations()).toHaveLength(1);
+    expect(await db.runMigrations()).toHaveLength(0);
+    const module = await Test.createTestingModule({ imports: [EltdModule] })
+      .overrideProvider(DataSource).useValue(db)
+      .overrideProvider(ELTD_AUTH_CONFIG).useValue({ secret: 'eltd-organization-integration-32-bytes', webOrigin: origin, secureCookies: false })
+      .compile();
+    app = module.createNestApplication();
+    await app.init();
+
+    admin = bearer(await login('administrator').expect(200));
+    east = await dept('东区');
+    west = await dept('西区');
+    branch = await dept('东区支持部', east);
+    position = (await post('/positions').send({ code: 'ENG', name: '工程师' }).expect(201)).body.data.id;
+    eastEmployee = await employee('E-01', east, '东区员工');
+    westEmployee = await employee('W-01', west, '西区员工');
+    branchEmployee = await employee('E-02', branch, '东区支持员工');
+    supervisorUsername = 'east-supervisor';
+    supervisorId = await account(supervisorUsername);
+    supervisorRole = (await post('/system/roles').send({
+      code: 'east-supervisor', name: '区域主管', permissionCodes: ['workspace:admin', 'org:read', 'employee:read', 'employee:manage'],
+    }).expect(201)).body.data.id;
+    // 全组织的其他角色不能把员工权限的部门范围扩大。
+    const unrelatedRole = (await post('/system/roles').send({
+      code: 'global-navigation', name: '全局入口', permissionCodes: ['workspace:admin'],
+    }).expect(201)).body.data.id;
+    await put(`/system/users/${supervisorId}/role-grants`).send({
+      grants: [
+        { roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT_TREE', departmentId: east }] },
+        { roleId: unrelatedRole, scopes: [{ scopeType: 'ALL', departmentId: null }] },
+      ],
+    }).expect(200);
+    scoped = bearer(await login(supervisorUsername).expect(200));
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.close();
+    if (db?.isInitialized) await db.destroy();
+    if (owner) {
+      try { await owner.query(`DROP DATABASE IF EXISTS \`${schema}\``); } finally { await owner.end(); }
+    }
+  });
+
+  it('applies the upgrade with an existing administrator and validates DTOs and unique codes', async () => {
+    await http().get(api + '/employees').expect(401);
+    await get('/employees').query({ page: '1e2' }).expect(422);
+    await post('/departments').send({ name: '缺失父级字段' }).expect(422);
+    await patch(`/departments/${west}`).send({}).expect(422);
+    await post('/positions').send({ code: 'eng', name: '重复岗位' }).expect(409);
+    await post('/employees').send({ employeeNo: 'e-01', displayName: '重复工号', deptId: west, positionId: position }).expect(409);
+    const result = await get('/employees').query({ keyword: '东区', page: 2, pageSize: 1, sort: 'employeeNo' }).expect(200);
+    expect(result.body.data).toMatchObject({ total: 2, page: 2, pageSize: 1, items: [{ id: branchEmployee }] });
+    const canonical = await get('/employees').query({ deptId: east.toUpperCase() }).expect(200);
+    expect(canonical.body.data.items).toMatchObject([{ id: eastEmployee }]);
+    const literal = await get('/employees').query({ keyword: '%' }).expect(200);
+    expect(literal.body.data.total).toBe(0);
+  });
+
+  it('rejects department cycles during concurrent moves and blocks disabling an occupied department or position', async () => {
+    const a = await dept('竞态 A');
+    const b = await dept('竞态 B');
+    const results = await Promise.all([
+      patch(`/departments/${a}`).send({ parentId: b }),
+      patch(`/departments/${b}`).send({ parentId: a }),
+    ]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    await patch(`/departments/${east}`).send({ parentId: branch }).expect(409);
+    await patch(`/departments/${east}`).send({ status: 'INACTIVE' }).expect(409);
+    await patch(`/positions/${position}`).send({ status: 'INACTIVE' }).expect(409);
+  });
+
+  it('uses the scope of the specific permission for lists, trees, detail and both sides of employee transfers', async () => {
+    const { body } = await get('/employees', scoped).expect(200);
+    expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([eastEmployee, branchEmployee]);
+    const filtered = await get('/employees', scoped).query({ deptId: west }).expect(200);
+    expect(filtered.body.data.total).toBe(0);
+    const tree = await get('/departments/tree', scoped).expect(200);
+    expect(tree.body.data).toMatchObject([{ id: east, children: [{ id: branch }] }]);
+    expect(tree.body.data).toHaveLength(1);
+    await get(`/employees/${westEmployee}`, scoped).expect(403);
+    await patch(`/employees/${westEmployee}`, scoped).send({ displayName: '越权' }).expect(403);
+    await patch(`/employees/${eastEmployee}`, scoped).send({ deptId: west }).expect(403);
+    await put(`/employees/${eastEmployee}/account`, scoped).send({ userId: null }).expect(403);
+    await get(`/employees/${branchEmployee.toUpperCase()}`, scoped).expect(200);
+  });
+
+  it('applies exact department grants to an existing session and rejects malformed replacement atomically', async () => {
+    const target = `/system/users/${supervisorId}/role-grants`;
+    await put(target, scoped).send({ grants: [] }).expect(403);
+    await put(target).send({
+      grants: [{ roleId: supervisorRole, scopes: [{ scopeType: 'ALL', departmentId: east }] }],
+    }).expect(422);
+    const before = await get(target).expect(200);
+    expect(before.body.data.grants).toHaveLength(2);
+    const grants = [{ roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT', departmentId: branch }] }];
+    await put(target).send({ grants }).expect(200);
+    expect((await get(target).expect(200)).body.data.grants).toEqual(grants);
+    expect((await get('/departments/tree', scoped).expect(200)).body.data)
+      .toMatchObject([{ id: east, children: [{ id: branch }] }]);
+    await get(`/employees/${eastEmployee}`, scoped).expect(403);
+    await get(`/employees/${branchEmployee}`, scoped).expect(200);
+  });
+
+  it('enforces one employee per account and derives employee identity from the binding', async () => {
+    const username = 'employee-account';
+    const id = await account(username);
+    const token = bearer(await login(username).expect(200));
+    await put(`/employees/${eastEmployee}/account`).send({}).expect(422);
+    await put(`/employees/${eastEmployee}/account`).send({ userId: id }).expect(200);
+    await put(`/employees/${westEmployee}/account`).send({ userId: id }).expect(409);
+    expect((await get('/auth/me', token).expect(200)).body.data.employeeId).toBe(eastEmployee);
+    await put(`/employees/${eastEmployee}/account`).send({ userId: null }).expect(200);
+    expect((await get('/auth/me', token).expect(200)).body.data.employeeId).toBeNull();
+  });
+
+  it('revokes a bound account session when an employee is disabled and does not revive it on reactivation', async () => {
+    const username = 'employee-to-disable';
+    const id = await account(username);
+    await put(`/employees/${eastEmployee}/account`).send({ userId: id }).expect(200);
+    const token = bearer(await login(username).expect(200));
+    await patch(`/employees/${eastEmployee}`).send({ status: 'INACTIVE' }).expect(200);
+    await get('/auth/me', token).expect(401);
+    await login(username).expect(401);
+    await patch(`/employees/${eastEmployee}`).send({ status: 'ACTIVE' }).expect(200);
+    await get('/auth/me', token).expect(401);
+    await login(username).expect(200);
+  });
+});

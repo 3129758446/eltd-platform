@@ -1,0 +1,141 @@
+import { Injectable } from '@nestjs/common';
+import { EntityManager } from 'typeorm';
+import { apiError } from '../auth/auth.errors';
+import { EltdAuthService } from '../auth/auth.service';
+import { EltdDatabaseService } from '../database/eltd-database.service';
+import { ListDto, ScopeDto, Status } from './organization.dto';
+
+export interface Department {
+  id: string;
+  parentId: string | null;
+  name: string;
+  status: Status;
+}
+
+export const departmentSql = 'SELECT id, parent_id AS parentId, name, status FROM departments';
+
+export function forbidden(): never {
+  throw apiError(403, 'FORBIDDEN', '没有该操作或数据范围的权限');
+}
+
+export function notFound(): never {
+  throw apiError(404, 'NOT_FOUND', '记录不存在');
+}
+
+export function conflict(message: string): never {
+  throw apiError(409, 'STATE_CONFLICT', message, 40902);
+}
+
+export function validate(condition: unknown, message: string): asserts condition {
+  if (!condition) throw apiError(422, 'VALIDATION_FAILED', message);
+}
+
+export async function unique<T>(operation: () => Promise<T>, message: string) {
+  try {
+    return await operation();
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ER_DUP_ENTRY') conflict(message);
+    throw error;
+  }
+}
+
+export function descendants(departments: Department[], root: string) {
+  const children = new Map<string, string[]>();
+  for (const { id, parentId } of departments) {
+    if (!parentId) continue;
+    const siblings = children.get(parentId);
+    if (siblings) siblings.push(id);
+    else children.set(parentId, [id]);
+  }
+  const found = new Set<string>();
+  const stack = [root];
+  while (stack.length) {
+    const id = stack.pop()!;
+    if (found.has(id)) continue;
+    found.add(id);
+    for (const child of children.get(id) ?? []) stack.push(child);
+  }
+  return found;
+}
+
+export class OrganizationAccess {
+  constructor(readonly tx: EntityManager, readonly actorId: string) {}
+
+  async scopes(permission: string): Promise<ScopeDto[]> {
+    const scopes: ScopeDto[] = await this.tx.query(
+      `SELECT s.scope_type AS scopeType, s.department_id AS departmentId
+       FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+       JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id
+       JOIN role_scopes s ON s.user_role_id = ur.id
+       WHERE ur.user_id = ? AND p.code = ?`, [this.actorId, permission],
+    );
+    if (!scopes.length) forbidden();
+    return scopes;
+  }
+
+  async requireAll(permission: string) {
+    if (!(await this.scopes(permission)).some((scope) => scope.scopeType === 'ALL')) forbidden();
+  }
+
+  async departments(permission: string, tree?: Department[]) {
+    const scopes = await this.scopes(permission);
+    if (scopes.some((scope) => scope.scopeType === 'ALL')) return null;
+    const departments: Department[] = tree ?? await this.tx.query(departmentSql);
+    const ids = new Set<string>();
+    for (const { scopeType, departmentId } of scopes) {
+      if (!departmentId) continue;
+      if (scopeType === 'DEPARTMENT') ids.add(departmentId);
+      else for (const id of descendants(departments, departmentId)) ids.add(id);
+    }
+    return ids;
+  }
+}
+
+@Injectable()
+export class OrganizationTransactions {
+  constructor(private readonly database: EltdDatabaseService, private readonly auth: EltdAuthService) {}
+
+  async run<T>(authorization: string | undefined, write: boolean, action: (access: OrganizationAccess) => Promise<T>) {
+    const db = await this.database.initialize();
+    return db.transaction(write ? 'READ COMMITTED' : 'REPEATABLE READ', async (tx) => {
+      if (write) await tx.query('SELECT id FROM organization_write_lock WHERE id = 1 FOR UPDATE');
+      const actor = await this.auth.me(authorization, tx);
+      return action(new OrganizationAccess(tx, actor.id));
+    });
+  }
+}
+
+export class ListFilter {
+  private readonly predicates: string[] = [];
+  private readonly values: (string | number)[] = [];
+
+  constructor(query: ListDto, keywordColumns: string[]) {
+    if (query.status) this.add('status = ?', query.status);
+    if (query.keyword) this.add(
+      '(' + keywordColumns.map((column) => `LOCATE(?, ${column}) > 0`).join(' OR ') + ')',
+      ...keywordColumns.map(() => query.keyword!),
+    );
+  }
+
+  add(predicate: string, ...values: (string | number)[]) {
+    this.predicates.push(predicate);
+    this.values.push(...values);
+  }
+
+  async page<T>(tx: EntityManager, fields: string, table: string, order: string, query: ListDto) {
+    const page = query.page ?? 1;
+    const pageSize = query.pageSize ?? 20;
+    const where = this.predicates.length ? ' WHERE ' + this.predicates.join(' AND ') : '';
+    const [[{ total }], items] = await Promise.all([
+      tx.query(`SELECT COUNT(*) AS total FROM ${table}${where}`, this.values),
+      tx.query(`SELECT ${fields} FROM ${table}${where} ORDER BY ${order}, id LIMIT ? OFFSET ?`,
+        [...this.values, pageSize, (page - 1) * pageSize]),
+    ]);
+    return { items: items as T[], total: Number(total), page, pageSize };
+  }
+}
+
+export async function revokeAccountSessions(tx: EntityManager, userId: string) {
+  await tx.query('UPDATE users SET authz_revision = authz_revision + 1 WHERE id = ?', [userId]);
+  await tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND status = 'ACTIVE'", [userId]);
+}

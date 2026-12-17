@@ -1,9 +1,11 @@
 import { Alert, Button, Card, ConfigProvider, Form, Input, Layout, Space, Spin, Typography } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
+import { lazy, Suspense } from 'react';
 import { useDispatch } from 'react-redux';
 import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
 import { eltdApi, useGetCurrentUserQuery, useGetReadinessQuery, useLoginMutation, useLogoutMutation } from './api';
 import type { CurrentUser } from './api/session';
+const Organization = lazy(() => import('./organization/Organization'));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
@@ -32,9 +34,11 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
   return (
     <Layout style={{ minHeight: '100vh' }}>
       <Layout.Content style={{ padding: 24 }}>
-        <Space orientation="vertical" size="middle">
+        <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Space>
             {canManage(user) && <Link to="/admin">管理端</Link>}
+            {canManage(user) && user.permissionCodes.some((code) => ['org:read', 'employee:read', 'system:users', 'system:roles'].includes(code))
+              && <Link to="/admin/organization">组织人员</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
             <Button loading={logoutState.isLoading} onClick={signOut}>退出登录</Button>
@@ -98,6 +102,7 @@ export function EltdApp() {
           <Route path="/login" element={<Login />} />
           <Route path="/admin" element={<Workspace title="培训管理端" />}>
             <Route index element={<ServiceStatus />} />
+            <Route path="organization" element={<Suspense fallback={<Spin />}><Organization /></Suspense>} />
           </Route>
           <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
             <Route index element={<ServiceStatus />} />

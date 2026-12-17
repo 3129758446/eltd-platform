@@ -66,9 +66,13 @@ M0 完成需有两个可解析的版本、独立开发数据库、复用清单�
 
 本地用 `server/.env.eltd.example` 准备 `server/.env.eltd`，填写有权访问 `eltd_platform_db` 的数据库账号，设置至少 32 字节的独立随机 `ELTD_AUTH_SECRET`。`ELTD_WEB_ORIGIN` 默认是 `http://127.0.0.1:5174`，与实际浏览器访问的 Origin 一致且无尾部斜杠。
 
-1. 在 `server` 执行 `npm run build`，再执行 `npm run db:eltd:migrate` 安装认证表。
+1. 在 `server` 执行 `npm run build`，再执行 `npm run db:eltd:migrate` 安装或升级认证和组织人员表。
 2. 通过当前终端的环境变量设置 `ELTD_BOOTSTRAP_USERNAME` 和 `ELTD_BOOTSTRAP_PASSWORD`，执行 `npm run auth:eltd:bootstrap` 创建第一个管理员，随后从终端环境移除这两个变量。已有同名用户时命令失败，保留原账号。
 3. 分别在 `server`、`client` 执行 `npm run dev:eltd`。API 默认监听 `127.0.0.1:3001`，Vite 默认监听 `127.0.0.1:5174`。打开 `/login` 登录。后端也可运行 `npm run start:eltd`，前端 `npm run build:eltd` 产物位于 `client/eltd/dist`。
+
+#### M1.2 本地验收入口
+
+用初始化管理员登录，打开 `/admin/organization`。新增两个部门和一个岗位，分别创建两名员工。创建普通账号和角色，角色分配进入管理端、读取组织和查看员工权限，再向该账号授予其中一个部门。用普通账号登录，检查员工列表只包含授权部门。将该账号绑定到对应员工，验证学习端入口。后端通过 `npm test -- --testPathPattern=organization.e2e-spec` 运行真实 MySQL 回归，测试使用独立临时库。
 
 ### M2 核心切片与首次部署
 
