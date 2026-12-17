@@ -1,0 +1,12 @@
+node_modules
+dist
+test
+coverage
+.tmp
+.env
+.env.*
+data
+docs
+npm-debug.log
+Dockerfile
+docker-compose.nest.yml

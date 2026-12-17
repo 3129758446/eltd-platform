@@ -1,0 +1,149 @@
+# ELTD API 设计
+
+依据 [PRD v0.3](ELTD-PRDv0.3.md) 和 [TDD v0.3 §6](ELTD-TDDv0.3.md)。接口按 [开发阶段](ELTD-DEV-PLAN.md) 交付。完整的路径、查询、请求头、请求体、响应、错误与枚举 DTO 见 [OpenAPI 3.1](ELTD-OPENAPI.json)。本页补充鉴权、时间、事务和跨层映射。数据库证据见 [数据库设计](ELTD-DATABASE.md)。
+
+## 1. 公共规范
+
+| 项目 | 约定 |
+| --- | --- |
+| 路径与字段 | 业务统一 `/api/v1`。以下表格省略此前缀。JSON 字段采用 camelCase，ID 为 UUID 字符串，日期为 UTC ISO 8601，状态为大写枚举 |
+| 响应 | JSON 为 `{code,msg,data,requestId}`，成功 `code: 0`。创建返回 HTTP 201，异步受理返回 202，查询和其他成功命令返回 200。文件成功下载返回二进制及 `Content-Disposition`，失败使用统一 JSON |
+| 授权 | Bearer Access Token。刷新和登出按认证设计使用 HttpOnly Cookie。后端逐次检查当前权限和范围，敏感命令还需校验归属、状态和时间。列表、详情、导出使用一致授权 |
+| 列表 | `page=1&pageSize=20` 为实施默认值，最大 100。返回 `{items,total,page,pageSize}`。使用排序白名单和 ID 兜底排序，空集返回空数组 |
+| 冲突 | 编辑和状态命令携带 `revision`，服务端以锁或条件更新核对版本。UI 使用返回的 `allowedCommands` 控制按钮，提交时重新授权。冲突保留用户输入并刷新相关状态 |
+| 重放 | 要求幂等标识的命令通过 `Idempotency-Key` 传入。相同调用者、命令、资源和键复用已提交结果，同键不同 payload 返回 409。先重新校验调用者访问权。已受理发布另按计划业务唯一键查找原作业 |
+| 时间 | 将时区输入转成 UTC。客户端只用 `serverNow` 和 `nextBoundaryAt` 安排刷新，服务端以当前时间判定执行权。统计 `asOf` 由服务端产生 |
+| OpenAPI | 每阶段由 Nest Swagger DTO 生成 OpenAPI，契约测试验证响应与错误，前端根据规范生成类型并由 RTK Query 管理请求 |
+
+```json
+{
+  "code": 40901,
+  "msg": "计划版本已变化，请刷新后重试",
+  "data": {"reason": "VERSION_CONFLICT", "currentRevision": 7},
+  "requestId": "req-789"
+}
+```
+
+| HTTP | 稳定 reason 示例 | 客户端动作 |
+| --- | --- | --- |
+| 401 | `UNAUTHENTICATED`, `SESSION_REVOKED` | 按认证策略刷新或退出，写请求重放须具备幂等或明确未执行保障 |
+| 403 / 404 | `FORBIDDEN`, `NOT_FOUND` | 无操作权限 403，需隐藏存在性的越权资源与不存在统一 404 |
+| 409 | `VERSION_CONFLICT`, `STATE_CONFLICT`, `SELECTION_CHANGED`, `PREVIEW_EXPIRED`, `RESOURCE_UNAVAILABLE`, `OWNER_STILL_ELIGIBLE`, `REVIEW_WINDOW_CLOSED`, `TRAINING_WINDOW_CLOSED`, `PUBLISH_DEADLINE_EXCEEDED`, `IDEMPOTENCY_KEY_REUSED` | 按原因刷新、重新预览、替换资源或停止过期操作 |
+| 422 | `VALIDATION_FAILED`, `INVALID_NEW_OWNER`, `APPROVER_OWNER_CONFLICT` | 提示字段或目标人员，保留输入 |
+| 429 / 500 / 503 | `RATE_LIMITED`, `INTERNAL_ERROR`, `DEPENDENCY_UNAVAILABLE` | 展示可追踪错误，按接口幂等规则重试 |
+
+数值错误码由服务端注册表管理，40901 保留给 `VERSION_CONFLICT`。业务枚举变动同步 OpenAPI 和契约测试。
+
+## 2. M1 认证、组织和培训资源
+
+| 方法与路径 | 请求与响应要点 | 授权或业务限制 |
+| --- | --- | --- |
+| POST `/auth/login` | `username,password` → `accessToken,user` + Refresh Cookie | 限流，停用账户无法取得有效会话 |
+| POST `/auth/refresh` | Cookie → 新 `accessToken,user` 和轮换 Cookie | 同源策略和当前会话校验 |
+| GET `/auth/me` · POST `/auth/logout` · PATCH `/auth/password` | 读取当前用户、撤销会话、更改密码 | 当前有效会话，注销时清 Cookie |
+| GET `/departments/tree` · POST `/departments` · PATCH `/departments/:id` | 树、创建、更新 `name,parentId,status` | 部门管理权限，禁止构环，受限制时拒绝停用 |
+| GET / POST `/positions` · PATCH `/positions/:id` | 分页、创建、修改岗位字典 | 组织权限，编码唯一 |
+| GET / POST `/employees` · GET / PATCH `/employees/:id` | `deptId,positionId,status,keyword`、员工信息维护及停用 | 当前数据范围，工号唯一 |
+| PUT `/employees/:id/account` | `userId` 或显式 `null` 解除绑定 | 当前员工管理与绑定权限，一账号最多绑定一员工 |
+| GET / POST `/system/users` · PATCH `/system/users/:id` | 读取、建账号或管理账号状态 | 系统权限，限制岗位权限委派 |
+| GET / POST `/system/roles` · PATCH `/system/roles/:id` · GET `/system/permissions` | 角色及权限字典；角色更新指定 `permissionCodes` | 受授权操作，变更后重新计算有效权限 |
+| PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 每项角色授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围 |
+| GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类查询、创建、修改与停用 | 资源管理权限 |
+| GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 资源视图或管理权限 |
+| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 历史版本和正文受资源授权 |
+| PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑 |
+| POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 发布需 revision，普通下架记录理由与操作者 | 已发布正文不可变，下架与新冻结互斥 |
+| POST `/files` · GET `/files/:id/download` | 上传 multipart，返回 `fileId,status`；授权下载 | 用途、内容、大小、资源归属和状态校验；下载再次鉴权 |
+
+## 3. M2 计划与学习主线
+
+### 3.1 模板和选人
+
+| 方法与路径 | 请求与响应要点 |
+| --- | --- |
+| GET / POST `/templates` | 按岗位、状态过滤。列表返回 `usableForNewPlan` 和授权范围内的不可用原因。创建返回模板和草稿版本 ID |
+| GET `/template-versions/:id` | 返回结构、revision、状态和可执行命令；私有定义通过相关计划授权读取 |
+| PUT `/template-versions/:id/draft` | `revision`、完整基本信息与 `stages[]`，每阶段含稳定 ID、顺序、标题与 `tasks[]`，任务按 READ/PRACTICE 校验字段 |
+| POST `/template-versions/:id/publish` | `revision`，检查任务结构与资源可用性并冻结 |
+| POST `/templates/:id/versions` | `sourceVersionId`，复制为新草稿，重建阶段与任务 ID |
+| POST `/employees/selection-preview` | `planId,revision,selection` → `previewId,count,expiresAt,sample`，样本只包含授权可见字段 |
+
+`selection` 使用 `{mode:"EXPLICIT",ids:[]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。M2 首先实现 `EXPLICIT`、服务端预览以及提交时校验 `previewId`。M3 保持同一端点，扩展跨页选择、筛选全选及排除项。预览和名单接口统一使用 `deptId`。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数，不使用客户端估计。
+
+### 3.2 计划查询与命令
+
+| 方法与路径 | 请求 | 结果和限制 |
+| --- | --- | --- |
+| GET / POST `/training-plans` | 列表按模式、状态与负责范围筛选；创建传 `name,mode` | 列表受范围约束；创建返回 `id,mode,status,revision` |
+| PUT `/training-plans/:id/draft` | `revision,name,startAt,dueAt,selection`，再按落库 mode 使用 `QuickPlanDraft` 或 `PhasedPlanDraft` | 仅 DRAFT 可完整替换。未填写的字段用 `null`，空课程列表用 `[]`。冻结后禁止编辑 |
+| GET `/training-plans/:id` · GET `/training-plans/:id/members` | 查询计划、审批时间线、成员和进度 | 返回 `ownerId,status,revision,allowedCommands`，成员分页和摘要均受当前授权约束 |
+| POST `/training-plans/:id/submit` | `revision,previewId` | PHASED DRAFT → PENDING，事务校验资源、冻结配置和人员、写入提交事实 |
+| GET `/plan-approvals` | `status` 和可选计划过滤 | 审核人的可操作待审及授权审批历史 |
+| POST `/training-plans/:id/approve` · `/training-plans/:id/reject` · `/training-plans/:id/withdraw` | `revision`，拒绝和撤回另需 `reason` | 通过为 APPROVED，否则按允许状态回 DRAFT。拒绝原提交人和当前负责人的自审 |
+| POST `/training-plans/:id/publish` | `revision`、幂等标识 | 仅 PHASED APPROVED。校验当前范围、员工及导师可用性，保留受普通下架影响之前已冻结的版本 |
+| POST `/training-plans/:id/direct-publish` | `revision,previewId`、幂等标识 | 仅 QUICK DRAFT，独立直接发布权限，1–10 个有效版本，原子写入私有定义、名单和作业 |
+| POST `/training-plans/:id/close` | `revision` | ACTIVE 且全员完成或审核窗口已结束，原子归档未达标者后关闭 |
+
+新发布返回 HTTP 202 和 `data: {id,status:"PUBLISHING",revision,jobId,jobStatus}`。授权重放返回 HTTP 200、原 jobId 及当前计划和作业状态。员工只可访问 ACTIVE/CLOSED 的本人计划，ACTIVE 在开放前只展示安排。
+
+#### 草稿保存与冻结
+
+- `POST /training-plans` 只接收必填 `name,mode`，返回 `PlanDetail`。服务端生成 `id,createdBy,ownerId,status=DRAFT,revision=1`。日期、选择、模板、审核人、导师均可为空，QUICK 的 `courseVersionIds` 初始为空数组。创建阶段无需人员、日期和资源齐备。
+- `PUT /training-plans/:id/draft` 是完整替换。两种 mode 都必传 `revision,name,startAt,dueAt,selection`，后三项允许显式 `null`。QUICK 额外必传 `courseVersionIds`，可暂存 0–10 项。PHASED 额外必传 `templateVersionId,approverId,mentorId,reviewGraceDays`，均可显式 `null`。拒绝提交 `mode` 或另一模式专用字段。两个日期都具备时必须 `startAt < dueAt`。覆盖或清空配置均递增 revision 并使旧预览失效。草稿保存可保留下架引用供用户修正。
+- 预览请求带当前 revision，`selection` 必须与该版已保存的选择表达式等价。PHASED 提交与 QUICK 直接发布都要求配置齐备，重算当前授权名单，并校验资源有效性、时间和所需审核人/导师。纯阅读宽限为 0；实践默认 3 天，可在草稿指定天数，冻结事务计算并固定 `reviewUntil`。PHASED 发布沿用已冻结字段。
+
+#### 发布截止时间处理
+
+| 场景 | API 与页面行为 |
+| --- | --- |
+| 未受理，当前时间达到 `dueAt` | 发布或直接发布返回 409 `PUBLISH_DEADLINE_EXCEEDED`，留在原 APPROVED/DRAFT，响应含 `dueAt`。页面提示撤回修改或修正草稿 |
+| 已受理，排队、执行批次或完成校验时到期 | 作业终态 `FAILED`，计划 `PUBLISH_FAILED`，`failureReason=PUBLISH_DEADLINE_EXCEEDED`，`retryable=false`。保留进度和失败证据，仅显示符合权限的取消入口，员工不可见 |
+| 截止前已激活 | 仍为 `ACTIVE`，到期关闭员工执行窗口；已提交实践按审核宽限规则处理 |
+| 到期后重放或重试 | 对已受理且可见的同一发布请求返回原作业及当前状态。独立的重试请求返回 409，含 `dueAt,jobId`，不得创建新 attempt |
+
+服务端锁内按 UTC 时间判定，`now == dueAt` 即到期。最终激活使用同事务最后一次带时间条件的计划更新，以落库 `activatedAt` 作为激活时间。作业超时收敛及域状态变化见 [数据库设计](ELTD-DATABASE.md#publish-deadline-and-recovery)。
+
+### 3.3 员工学习、导师审核与基础作业
+
+| 方法与路径 | 请求与响应要点 |
+| --- | --- |
+| GET `/me/training-plans` · GET `/me/training-plans/:id` | 从登录用户推导员工，计划列表/详情、阶段及任务进度 |
+| GET `/me/learning-tasks/:id` | 任务、授权内容或锁定原因，含 `status,displayStatus,revision,allowedCommands,serverNow,nextBoundaryAt` |
+| POST `/me/learning-tasks/:id/start` · `/me/learning-tasks/:id/complete` | 携带 revision；完成 READ 携带幂等标识。仅在员工窗口，返回任务和实例进度 |
+| POST `/me/learning-tasks/:id/submissions` | `revision,content,attachmentId?` + 幂等标识，创建实践提交；REWORK 可在截止前重提 |
+| GET `/reviews` · GET `/submissions/:id` | 按计划和分组读取和当前导师相关的待审、到期、通过、退回、历史及详情 |
+| POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`，退回必填 `reason`。仅最新合法提交可审 |
+| GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度；普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED，返回 202、原 jobId 和新 attempt |
+
+## 4. M3 专项完善
+
+M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用草稿 PUT，客户端仅允许一个保存请求在途。保存响应返回服务器 revision，冲突后暂停、保留本地内容。发布时携带最新已保存的 revision。
+
+| M3-B 端点 | 请求与业务约束 |
+| --- | --- |
+| POST `/training-plans/:id/transfer-owner` | `revision,newOwnerId,reason`。独立接管权限，旧负责人失权，当前操作者及目标负责人覆盖全部目标人员，拒绝本轮审核人/有效批准人作为目标。仅更新 owner、revision、审计，返回 `allowedCommands` |
+| POST `/training-plans/:id/cancel` | `revision,reason`。仅 DRAFT/PENDING/APPROVED 或已确认无运行作业的终态发布失败。取消后禁止重试或生成结果 |
+| POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。ACTIVE、未结业、在审核窗口结束前，重新鉴权；历史审核人不变 |
+| GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |
+| GET `/workbench/todos` · GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |
+| GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |
+| POST `/jobs/employee-import` | `fileId` + 幂等标识，202。逐行校验，允许部分成功，修正永久错误使用新上传文件 |
+| POST `/jobs/result-export` | 规范化筛选条件 + 幂等标识，202。Worker 执行及文件下载时重新授权 |
+
+计划发布作业按当前计划归属和作业权限访问。接管后，有资格的新负责人可查看和重试原作业。导入导出按当前授权和原请求归属判定。失联作业通过 [受控运维 CLI](ELTD-DATABASE.md#publish-deadline-and-recovery) 处理，页面重试只处理终态失败。
+
+审核到期后，历史 API 仍返回原 SUBMITTED 及证据，活动计划的展示状态为 `REVIEW_EXPIRED_PENDING_ARCHIVE`，可操作待审查询排除它。审核命令返回 409 `REVIEW_WINDOW_CLOSED`。待关闭仍计入 ACTIVE 统计，只有关闭后才读取未结业结果。
+
+## 5. 契约验收
+
+| 契约场景 | 预期 |
+| --- | --- |
+| 新冻结、普通下架与旧计划使用 | 下架先完成则冻结返回 409；冻结先完成则后续 PHASED 审核和发布继续 |
+| 部门越权、负责人接管、旧导师在途审核 | 路由、详情、写命令、作业与导出均按当前授权复验。接管或替换只改变允许的责任关系 |
+| 发布、重试、Worker 中断 | 202 后只指向一个持久作业，旧 attempt 无写入权限，激活前员工不可见 |
+| 时间边界 | `now == dueAt` 禁止员工执行；`now == reviewUntil` 禁止审核。到期待归档、导师待办和统计口径一致 |
+| 异常输入与冲突 | DTO 字段校验、版本冲突、同键异内容、预览过期和取消后重试均返回可测试的稳定原因 |
+| M4 公开演示 | 公开只读用户拒绝写入，受控四角色使用相同 v1 契约完成真实写入，验证数据隔离及恢复 |
+
+健康检查使用独立的 `/health/live` 和 `/health/ready` 运维路由。前端生成类型同步与线上契约冒烟分别在 CI 和受控环境验收。
+

@@ -1,0 +1,1690 @@
+{
+  "openapi": "3.1.0",
+  "info": {"title":"ELTD API","version":"1.0.0-draft","description":"DTO design based on PRD/TDD v0.3. See ELTD-API.md for authorization, transactions, and operations CLI."},
+  "security": [{"bearerAuth":[]}],
+  "paths": {
+    "/api/v1/auth/login": {
+      "post": {
+        "operationId": "login",
+        "security": [],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/LoginRequest"}}}},
+        "responses": {
+          "200": {"description":"Success","headers":{"Set-Cookie":{"schema":{"type":"string"},"description":"Refresh cookie rotation or clearing, HttpOnly"}},"content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Session"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "operationId": "refreshSession",
+        "security": [{"refreshCookie":[]}],
+        "responses": {
+          "200": {"description":"Success","headers":{"Set-Cookie":{"schema":{"type":"string"},"description":"Refresh cookie rotation or clearing, HttpOnly"}},"content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Session"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/auth/me": {
+      "get": {
+        "operationId": "getMe",
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CurrentUser"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "operationId": "logout",
+        "security": [{"refreshCookie":[]}],
+        "responses": {
+          "200": {"description":"Success","headers":{"Set-Cookie":{"schema":{"type":"string"},"description":"Refresh cookie rotation or clearing, HttpOnly"}},"content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Null"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "patch": {
+        "operationId": "changePassword",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ChangePassword"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Null"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/departments/tree": {
+      "get": {
+        "operationId": "getDepartmentTree",
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"type":"array","items":{"$ref":"#/components/schemas/DepartmentNode"}},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/departments": {
+      "post": {
+        "operationId": "createDepartment",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateDepartment"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Department"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/departments/{id}": {
+      "patch": {
+        "operationId": "updateDepartment",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateDepartment"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Department"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/positions": {
+      "get": {
+        "operationId": "listPosition",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PositionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createPosition",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreatePosition"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Position"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/positions/{id}": {
+      "patch": {
+        "operationId": "updatePosition",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdatePosition"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Position"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees": {
+      "get": {
+        "operationId": "listEmployee",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"positionId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"sort","in":"query","required":false,"schema":{"type":"string","enum":["employeeNo","displayName","createdAt"]}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/EmployeePage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createEmployee",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateEmployee"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/{id}": {
+      "patch": {
+        "operationId": "updateEmployee",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateEmployee"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "get": {
+        "operationId": "getEmployee",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/{id}/account": {
+      "put": {
+        "operationId": "bindEmployeeAccount",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BindAccount"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/users": {
+      "get": {
+        "operationId": "listUser",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUserPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateSystemUser"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUser"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/users/{id}": {
+      "patch": {
+        "operationId": "updateUser",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateSystemUser"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUser"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/roles": {
+      "get": {
+        "operationId": "listRole",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/RolePage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createRole",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateRole"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Role"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/roles/{id}": {
+      "patch": {
+        "operationId": "updateRole",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateRole"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Role"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/permissions": {
+      "get": {
+        "operationId": "listPermissions",
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"type":"array","items":{"$ref":"#/components/schemas/Permission"}},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/users/{id}/role-grants": {
+      "put": {
+        "operationId": "replaceRoleGrants",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RoleGrants"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/RoleGrants"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/system/audit-logs": {
+      "get": {
+        "operationId": "listAuditLogs",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"action","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"actorId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"resourceType","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"resourceId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"from","in":"query","required":false,"schema":{"type":"string","format":"date-time"}},{"name":"to","in":"query","required":false,"schema":{"type":"string","format":"date-time"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/AuditLogPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-categories": {
+      "get": {
+        "operationId": "listCourseCategory",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CategoryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createCourseCategory",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateCategory"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Category"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-categories/{id}": {
+      "patch": {
+        "operationId": "updateCourseCategory",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateCategory"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Category"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/courses": {
+      "get": {
+        "operationId": "listCourse",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"categoryId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CoursePage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createCourse",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateCourse"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Course"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/courses/{id}": {
+      "patch": {
+        "operationId": "updateCourse",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateCourse"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Course"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "get": {
+        "operationId": "getCourse",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Course"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/courses/{id}/versions": {
+      "get": {
+        "operationId": "listCourseVersions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersionSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createCourseVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CourseVersionCreate"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-versions/{id}": {
+      "get": {
+        "operationId": "getCourseVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-versions/{id}/draft": {
+      "put": {
+        "operationId": "saveCourseDraft",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CourseVersionDraft"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-versions/{id}/publish": {
+      "post": {
+        "operationId": "publishCourseVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/course-versions/{id}/unpublish": {
+      "post": {
+        "operationId": "unpublishCourseVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RevisionReason"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/CourseVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/files": {
+      "post": {
+        "operationId": "uploadFile",
+        "requestBody": {"required":true,"content":{"multipart/form-data":{"schema":{"$ref":"#/components/schemas/FileUpload"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/File"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/files/{id}/download": {
+      "get": {
+        "operationId": "downloadFile",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","headers":{"Content-Disposition":{"schema":{"type":"string"},"description":"Attachment file name"}},"content":{"application/octet-stream":{"schema":{"type":"string","format":"binary"}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/templates": {
+      "get": {
+        "operationId": "listTemplates",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"positionId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createTemplate",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TemplateCreate"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateCreated"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/template-versions/{id}": {
+      "get": {
+        "operationId": "getTemplateVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/template-versions/{id}/draft": {
+      "put": {
+        "operationId": "saveTemplateDraft",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TemplateDraft"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/template-versions/{id}/publish": {
+      "post": {
+        "operationId": "publishTemplate",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateVersion"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/templates/{id}/versions": {
+      "post": {
+        "operationId": "copyTemplateVersion",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TemplateCopy"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateCreated"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/selection-preview": {
+      "post": {
+        "operationId": "previewEmployees",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/SelectionPreviewRequest"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SelectionPreview"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans": {
+      "get": {
+        "operationId": "listPlans",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"mode","in":"query","required":false,"schema":{"$ref":"#/components/schemas/PlanMode"}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/PlanStatus"}},{"name":"ownerId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
+      "post": {
+        "operationId": "createPlan",
+        "description": "Creates DRAFT at revision 1 with null dates and draft selection. Server derives owner and creator.",
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PlanCreate"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/draft": {
+      "put": {
+        "operationId": "replacePlanDraft",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PlanDraft"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}": {
+      "get": {
+        "operationId": "getPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/members": {
+      "get": {
+        "operationId": "listPlanMembers",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"outcome","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ResultOutcome"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanMemberPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/submit": {
+      "post": {
+        "operationId": "submitPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PlanFreeze"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/plan-approvals": {
+      "get": {
+        "operationId": "listPlanApprovals",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"group","in":"query","required":false,"schema":{"type":"string","enum":["PENDING","HISTORY"]}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/approve": {
+      "post": {
+        "operationId": "approvePlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/reject": {
+      "post": {
+        "operationId": "rejectPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RevisionReason"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/withdraw": {
+      "post": {
+        "operationId": "withdrawPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RevisionReason"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/close": {
+      "post": {
+        "operationId": "closePlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/cancel": {
+      "post": {
+        "operationId": "cancelPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/RevisionReason"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/transfer-owner": {
+      "post": {
+        "operationId": "transferOwnerPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/TransferOwner"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/members/{memberId}/reassign-mentor": {
+      "post": {
+        "operationId": "reassignMentor",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"memberId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ReassignMentor"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/publish": {
+      "post": {
+        "operationId": "publishPlan",
+        "description": "202 on first acceptance, 200 returns the original job and current state on authorized replay.",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PublishAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "202": {"description":"Accepted for asynchronous execution","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PublishAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/direct-publish": {
+      "post": {
+        "operationId": "directPublishPlan",
+        "description": "202 on first acceptance, 200 returns the original job and current state on authorized replay.",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PlanFreeze"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PublishAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "202": {"description":"Accepted for asynchronous execution","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PublishAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/training-plans": {
+      "get": {
+        "operationId": "listMyPlans",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"type":"string","enum":["ACTIVE","CLOSED"]}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/LearnerPlanPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/training-plans/{id}": {
+      "get": {
+        "operationId": "getMyPlan",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/LearnerPlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/learning-tasks/{id}": {
+      "get": {
+        "operationId": "getMyTask",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/LearningTask"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/learning-tasks/{id}/start": {
+      "post": {
+        "operationId": "startTask",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/LearningTask"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/learning-tasks/{id}/complete": {
+      "post": {
+        "operationId": "completeTask",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/Revision"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/LearningTask"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/learning-tasks/{id}/submissions": {
+      "post": {
+        "operationId": "submitPractice",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PracticeSubmissionCreate"}}}},
+        "responses": {
+          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/reviews": {
+      "get": {
+        "operationId": "listReviews",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"group","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ReviewGroup","default":"PENDING"}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReviewQueueItemPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/submissions/{id}": {
+      "get": {
+        "operationId": "getSubmission",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/review": {
+      "post": {
+        "operationId": "reviewSubmission",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ReviewRequest"}}}},
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/training-profile": {
+      "get": {
+        "operationId": "getMyProfile",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfile"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/{id}/training-profile": {
+      "get": {
+        "operationId": "getEmployeeProfile",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfile"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/workbench/todos": {
+      "get": {
+        "operationId": "getWorkbench",
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Workbench"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/analytics/training": {
+      "get": {
+        "operationId": "getAnalytics",
+        "parameters": [{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Analytics"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/analytics/training/members": {
+      "get": {
+        "operationId": "listAnalyticsMembers",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanMemberPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"type","in":"query","required":false,"schema":{"$ref":"#/components/schemas/JobType"}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/JobStatus"}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/JobPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "get": {
+        "operationId": "getJob",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Job"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/items": {
+      "get": {
+        "operationId": "listJobItems",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"type":"string","enum":["SUCCEEDED","FAILED"]}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/JobItemPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/retry": {
+      "post": {
+        "operationId": "retryFailedJob",
+        "description": "Application retry of an eligible terminal FAILED job. Operations recovery of an orphaned RUNNING job uses the offline CLI.",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/JobRetry"}}}},
+        "responses": {
+          "202": {"description":"Accepted for asynchronous execution","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/JobAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs/employee-import": {
+      "post": {
+        "operationId": "createEmployeeImport",
+        "parameters": [{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/EmployeeImport"}}}},
+        "responses": {
+          "202": {"description":"Accepted for asynchronous execution","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/JobAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/jobs/result-export": {
+      "post": {
+        "operationId": "createResultExport",
+        "parameters": [{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
+        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ResultExport"}}}},
+        "responses": {
+          "202": {"description":"Accepted for asynchronous execution","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/JobAccepted"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/health/live": {
+      "get": {
+        "operationId": "getLiveness",
+        "security": [],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Health"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "operationId": "getReadiness",
+        "security": [],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Health"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {"bearerAuth":{"type":"http","scheme":"bearer","bearerFormat":"JWT"},"refreshCookie":{"type":"apiKey","in":"cookie","name":"eltd_refresh"}},
+    "schemas": {
+      "Empty": {"type":"object","properties":{},"required":[],"additionalProperties":false},
+      "Null": {"type":"null"},
+      "ActiveStatus": {"type":"string","enum":["ACTIVE","INACTIVE"]},
+      "PlanMode": {"type":"string","enum":["QUICK","PHASED"]},
+      "PlanStatus": {"type":"string","enum":["DRAFT","PENDING","APPROVED","PUBLISHING","PUBLISH_FAILED","ACTIVE","CLOSED","CANCELLED"]},
+      "TaskStatus": {"type":"string","enum":["LOCKED","READY","IN_PROGRESS","SUBMITTED","REWORK","DONE"]},
+      "JobStatus": {"type":"string","enum":["QUEUED","RETRY_PENDING","RUNNING","SUCCEEDED","PARTIAL_SUCCESS","FAILED"]},
+      "JobType": {"type":"string","enum":["PLAN_PUBLISH","EMPLOYEE_IMPORT","RESULT_EXPORT"]},
+      "ResultOutcome": {"type":"string","enum":["GRADUATED","NOT_GRADUATED"]},
+      "CourseVersionStatus": {"type":"string","enum":["DRAFT","PUBLISHED","UNPUBLISHED"]},
+      "TemplateVersionStatus": {"type":"string","enum":["DRAFT","PUBLISHED"]},
+      "ReviewDecision": {"type":"string","enum":["APPROVE","RETURN"]},
+      "PlanCommand": {"type":"string","enum":["EDIT","SUBMIT","APPROVE","REJECT","WITHDRAW","PUBLISH","DIRECT_PUBLISH","TRANSFER_OWNER","CANCEL","REASSIGN_MENTOR","CLOSE","RETRY_PUBLISH"]},
+      "TaskCommand": {"type":"string","enum":["START","COMPLETE","SUBMIT_PRACTICE","REVIEW"]},
+      "JobCommand": {"type":"string","enum":["RETRY","DOWNLOAD_RESULT","DOWNLOAD_ERRORS"]},
+      "ErrorReason": {"type":"string","enum":["UNAUTHENTICATED","SESSION_REVOKED","FORBIDDEN","NOT_FOUND","VERSION_CONFLICT","STATE_CONFLICT","SELECTION_CHANGED","PREVIEW_EXPIRED","RESOURCE_UNAVAILABLE","OWNER_STILL_ELIGIBLE","REVIEW_WINDOW_CLOSED","TRAINING_WINDOW_CLOSED","PUBLISH_DEADLINE_EXCEEDED","IDEMPOTENCY_KEY_REUSED","VALIDATION_FAILED","INVALID_NEW_OWNER","APPROVER_OWNER_CONFLICT","RATE_LIMITED","INTERNAL_ERROR","DEPENDENCY_UNAVAILABLE"]},
+      "ErrorDetails": {"type":"object","properties":{"reason":{"$ref":"#/components/schemas/ErrorReason"},"currentRevision":{"type":"integer","minimum":1,"maximum":4294967295},"resourceVersionIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true},"fields":{"type":"array","items":{"type":"object","properties":{"path":{"type":"string","minLength":1,"maxLength":200},"message":{"type":"string","minLength":1,"maxLength":500}},"required":["path","message"],"additionalProperties":false},"maxItems":100},"dueAt":{"type":"string","format":"date-time"},"jobId":{"type":"string","format":"uuid"}},"required":["reason"],"additionalProperties":false,"examples":[{"reason":"PUBLISH_DEADLINE_EXCEEDED","dueAt":"2027-01-09T08:00:00Z","jobId":"18f9d2a0-61bd-4a49-87b5-a50dca688d80"}]},
+      "ErrorEnvelope": {"type":"object","properties":{"code":{"type":"integer","minimum":1},"msg":{"type":"string","minLength":1,"maxLength":500},"data":{"$ref":"#/components/schemas/ErrorDetails"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false},
+      "Revision": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["revision"],"additionalProperties":false},
+      "RevisionReason": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","reason"],"additionalProperties":false},
+      "LoginRequest": {"type":"object","properties":{"username":{"type":"string","minLength":1,"maxLength":64},"password":{"type":"string","minLength":1,"maxLength":128}},"required":["username","password"],"additionalProperties":false},
+      "ChangePassword": {"type":"object","properties":{"oldPassword":{"type":"string","minLength":1,"maxLength":128},"newPassword":{"type":"string","minLength":8,"maxLength":128}},"required":["oldPassword","newPassword"],"additionalProperties":false},
+      "CurrentUser": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"username":{"type":"string","minLength":1,"maxLength":64},"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"roleCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":["id","username","displayName","employeeId","roleCodes","permissionCodes"],"additionalProperties":false},
+      "Session": {"type":"object","properties":{"accessToken":{"type":"string","minLength":1,"maxLength":8192},"expiresIn":{"type":"integer","minimum":1},"user":{"$ref":"#/components/schemas/CurrentUser"}},"required":["accessToken","expiresIn","user"],"additionalProperties":false},
+      "Department": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","parentId","status"],"additionalProperties":false},
+      "DepartmentNode": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"},"children":{"type":"array","items":{"$ref":"#/components/schemas/DepartmentNode"}}},"required":["id","name","parentId","status","children"],"additionalProperties":false,"description":"Ancestor nodes used for navigation expose no employee records."},
+      "CreateDepartment": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["name","parentId"],"additionalProperties":false},
+      "UpdateDepartment": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "Position": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","code","status"],"additionalProperties":false},
+      "CreatePosition": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64}},"required":["name","code"],"additionalProperties":false},
+      "UpdatePosition": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "Category": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","status"],"additionalProperties":false},
+      "CreateCategory": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120}},"required":["name"],"additionalProperties":false},
+      "UpdateCategory": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "Course": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"categoryId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","title","categoryId","status"],"additionalProperties":false},
+      "CreateCourse": {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"categoryId":{"type":"string","format":"uuid"}},"required":["title","categoryId"],"additionalProperties":false},
+      "UpdateCourse": {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"categoryId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "Employee": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"},"userId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["id","displayName","employeeNo","deptId","positionId","status","userId"],"additionalProperties":false},
+      "CreateEmployee": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"}},"required":["displayName","employeeNo","deptId","positionId"],"additionalProperties":false},
+      "UpdateEmployee": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "SystemUser": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"username":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","displayName","username","status"],"additionalProperties":false},
+      "CreateSystemUser": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"username":{"type":"string","minLength":1,"maxLength":64},"initialPassword":{"type":"string","minLength":8,"maxLength":128}},"required":["displayName","username","initialPassword"],"additionalProperties":false},
+      "UpdateSystemUser": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
+      "Role": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":["id","name","code","status","permissionCodes"],"additionalProperties":false},
+      "CreateRole": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":["name","code","permissionCodes"],"additionalProperties":false},
+      "UpdateRole": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":[],"additionalProperties":false,"minProperties":1},
+      "BindAccount": {"type":"object","properties":{"userId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["userId"],"additionalProperties":false},
+      "Permission": {"type":"object","properties":{"code":{"type":"string","minLength":1,"maxLength":64},"name":{"type":"string","minLength":1,"maxLength":120}},"required":["code","name"],"additionalProperties":false},
+      "Scope": {"oneOf":[{"type":"object","properties":{"scopeType":{"const":"ALL"},"departmentId":{"type":"null"}},"required":["scopeType","departmentId"],"additionalProperties":false},{"type":"object","properties":{"scopeType":{"type":"string","enum":["DEPARTMENT","DEPARTMENT_TREE"]},"departmentId":{"type":"string","format":"uuid"}},"required":["scopeType","departmentId"],"additionalProperties":false}]},
+      "RoleGrant": {"type":"object","properties":{"roleId":{"type":"string","format":"uuid"},"scopes":{"type":"array","items":{"$ref":"#/components/schemas/Scope"},"maxItems":100,"minItems":1}},"required":["roleId","scopes"],"additionalProperties":false},
+      "RoleGrants": {"type":"object","properties":{"grants":{"type":"array","items":{"$ref":"#/components/schemas/RoleGrant"},"maxItems":100}},"required":["grants"],"additionalProperties":false},
+      "AuditLog": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"actorId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"action":{"type":"string","minLength":1,"maxLength":64},"resourceType":{"type":"string","minLength":1,"maxLength":64},"resourceId":{"type":"string","format":"uuid"},"requestId":{"type":"string","minLength":1,"maxLength":100},"createdAt":{"type":"string","format":"date-time"}},"required":["id","actorId","action","resourceType","resourceId","requestId","createdAt"],"additionalProperties":false},
+      "FilePurpose": {"type":"string","enum":["COURSE_RESOURCE","PRACTICE_ATTACHMENT","EMPLOYEE_IMPORT","RESULT_EXPORT","ERROR_REPORT"]},
+      "File": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"originalName":{"type":"string","minLength":1,"maxLength":255},"mime":{"type":"string","minLength":1,"maxLength":128},"sizeBytes":{"type":"integer","minimum":0},"purpose":{"$ref":"#/components/schemas/FilePurpose"},"status":{"type":"string","enum":["AVAILABLE","BLOCKED","EXPIRED"]}},"required":["id","originalName","mime","sizeBytes","purpose","status"],"additionalProperties":false},
+      "FileUpload": {"type":"object","properties":{"file":{"type":"string","format":"binary"},"purpose":{"type":"string","enum":["COURSE_RESOURCE","PRACTICE_ATTACHMENT","EMPLOYEE_IMPORT"]}},"required":["file","purpose"],"additionalProperties":false},
+      "CourseVersionCreate": {"type":"object","properties":{"sourceVersionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":[],"additionalProperties":false},
+      "CourseVersionDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"title":{"type":"string","minLength":1,"maxLength":120},"summary":{"type":"string","minLength":0,"maxLength":1000},"content":{"type":"string","minLength":0,"maxLength":200000},"estimatedMinutes":{"type":"integer","minimum":0,"maximum":1440},"fileIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":20,"uniqueItems":true}},"required":["revision","title","summary","content","estimatedMinutes","fileIds"],"additionalProperties":false},
+      "CourseVersionSummary": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"courseId":{"type":"string","format":"uuid"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"title":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/CourseVersionStatus"},"publishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"unpublishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","courseId","versionNo","revision","title","status","publishedAt","unpublishedAt"],"additionalProperties":false},
+      "CourseVersion": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"courseId":{"type":"string","format":"uuid"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"title":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/CourseVersionStatus"},"publishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"unpublishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"summary":{"type":"string","minLength":0,"maxLength":1000},"content":{"type":"string","minLength":0,"maxLength":200000},"estimatedMinutes":{"type":"integer","minimum":0,"maximum":1440},"fileIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":20,"uniqueItems":true},"contentBlockedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","courseId","versionNo","revision","title","status","publishedAt","unpublishedAt","summary","content","estimatedMinutes","fileIds","contentBlockedAt"],"additionalProperties":false},
+      "TemplateCreate": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000}},"required":["name","positionId","description"],"additionalProperties":false},
+      "TemplateCopy": {"type":"object","properties":{"sourceVersionId":{"type":"string","format":"uuid"}},"required":["sourceVersionId"],"additionalProperties":false},
+      "TemplateCreated": {"type":"object","properties":{"templateId":{"type":"string","format":"uuid"},"versionId":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["templateId","versionId","revision"],"additionalProperties":false},
+      "TemplateSummary": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"},"usableForNewPlan":{"type":"boolean"},"unavailableResourceVersionIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true}},"required":["id","name","positionId","status","usableForNewPlan","unavailableResourceVersionIds"],"additionalProperties":false},
+      "TemplateTaskDefinition": {"oneOf":[{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"sortOrder":{"type":"integer","minimum":1,"maximum":100},"type":{"const":"READ"},"courseVersionId":{"type":"string","format":"uuid"}},"required":["id","title","sortOrder","type","courseVersionId"],"additionalProperties":false},{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"sortOrder":{"type":"integer","minimum":1,"maximum":100},"type":{"const":"PRACTICE"},"instructions":{"type":"string","minLength":1,"maxLength":5000},"acceptanceCriteria":{"type":"string","minLength":1,"maxLength":5000}},"required":["id","title","sortOrder","type","instructions","acceptanceCriteria"],"additionalProperties":false}]},
+      "TemplateStage": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"sortOrder":{"type":"integer","minimum":1,"maximum":10},"suggestedDays":{"anyOf":[{"type":"integer","minimum":1,"maximum":365},{"type":"null"}]},"tasks":{"type":"array","items":{"$ref":"#/components/schemas/TemplateTaskDefinition"},"maxItems":100,"minItems":1}},"required":["id","title","sortOrder","suggestedDays","tasks"],"additionalProperties":false},
+      "TemplateDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000},"stages":{"type":"array","items":{"$ref":"#/components/schemas/TemplateStage"},"maxItems":10}},"required":["revision","name","positionId","description","stages"],"additionalProperties":false},
+      "TemplateVersion": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"templateId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/TemplateVersionStatus"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000},"stages":{"type":"array","items":{"$ref":"#/components/schemas/TemplateStage"},"maxItems":10}},"required":["id","templateId","status","versionNo","revision","name","positionId","description","stages"],"additionalProperties":false},
+      "EmployeeFilter": {"type":"object","properties":{"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"},"keyword":{"type":"string","minLength":1,"maxLength":100}},"required":[],"additionalProperties":false},
+      "Selection": {"oneOf":[{"type":"object","properties":{"mode":{"const":"EXPLICIT"},"ids":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":1000,"minItems":1,"uniqueItems":true}},"required":["mode","ids"],"additionalProperties":false},{"type":"object","properties":{"mode":{"const":"ALL_MATCHING"},"filter":{"$ref":"#/components/schemas/EmployeeFilter"},"excludedIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":1000,"uniqueItems":true}},"required":["mode","filter","excludedIds"],"additionalProperties":false}]},
+      "PlanCreate": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"mode":{"$ref":"#/components/schemas/PlanMode"}},"required":["name","mode"],"additionalProperties":false,"examples":[{"name":"New hires","mode":"QUICK"},{"name":"New hires practice","mode":"PHASED"}]},
+      "QuickPlanDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"selection":{"anyOf":[{"$ref":"#/components/schemas/Selection"},{"type":"null"}]},"courseVersionIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":10,"uniqueItems":true}},"required":["revision","name","startAt","dueAt","selection","courseVersionIds"],"additionalProperties":false,"examples":[{"revision":1,"name":"Quick training","startAt":null,"dueAt":null,"selection":null,"courseVersionIds":[]},{"revision":3,"name":"Quick training","startAt":"2027-01-08T08:00:00Z","dueAt":"2027-01-09T08:00:00Z","selection":{"mode":"EXPLICIT","ids":["18f9d2a0-61bd-4a49-87b5-a50dca688d80"]},"courseVersionIds":["87ec5c5a-075b-4b1c-8b4e-f30b2a14e9de"]}]},
+      "PhasedPlanDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"selection":{"anyOf":[{"$ref":"#/components/schemas/Selection"},{"type":"null"}]},"templateVersionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"approverId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"mentorId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"reviewGraceDays":{"anyOf":[{"type":"integer","minimum":0,"maximum":4294967295},{"type":"null"}]}},"required":["revision","name","startAt","dueAt","selection","templateVersionId","approverId","mentorId","reviewGraceDays"],"additionalProperties":false,"examples":[{"revision":5,"name":"Phased training","startAt":"2027-01-08T08:00:00Z","dueAt":"2027-02-08T08:00:00Z","selection":{"mode":"EXPLICIT","ids":["18f9d2a0-61bd-4a49-87b5-a50dca688d80"]},"templateVersionId":"87ec5c5a-075b-4b1c-8b4e-f30b2a14e9de","approverId":"18f9d2a0-61bd-4a49-87b5-a50dca688d80","mentorId":null,"reviewGraceDays":null}]},
+      "PlanDraft": {"oneOf":[{"$ref":"#/components/schemas/QuickPlanDraft"},{"$ref":"#/components/schemas/PhasedPlanDraft"}],"description":"Select the schema using the plan's persisted mode. mode is immutable."},
+      "SelectionPreviewRequest": {"type":"object","properties":{"planId":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"selection":{"$ref":"#/components/schemas/Selection"}},"required":["planId","revision","selection"],"additionalProperties":false},
+      "SelectionPreview": {"type":"object","properties":{"previewId":{"type":"string","format":"uuid"},"count":{"type":"integer","minimum":1,"maximum":1000},"expiresAt":{"type":"string","format":"date-time"},"sample":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"deptId":{"type":"string","format":"uuid"}},"required":["id","displayName","deptId"],"additionalProperties":false},"maxItems":20}},"required":["previewId","count","expiresAt","sample"],"additionalProperties":false},
+      "PlanFreeze": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"previewId":{"type":"string","format":"uuid"}},"required":["revision","previewId"],"additionalProperties":false},
+      "PlanSummary": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"mode":{"$ref":"#/components/schemas/PlanMode"},"status":{"$ref":"#/components/schemas/PlanStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"ownerId":{"type":"string","format":"uuid"},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"reviewUntil":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/PlanCommand"}}},"required":["id","name","mode","status","revision","ownerId","startAt","dueAt","reviewUntil","allowedCommands"],"additionalProperties":false},
+      "Approval": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"actorId":{"type":"string","format":"uuid"},"submissionRevision":{"type":"integer","minimum":1,"maximum":4294967295},"action":{"type":"string","enum":["SUBMIT","APPROVE","REJECT","WITHDRAW"]},"reason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]},"createdAt":{"type":"string","format":"date-time"}},"required":["id","actorId","submissionRevision","action","reason","createdAt"],"additionalProperties":false},
+      "PlanDetail": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"mode":{"$ref":"#/components/schemas/PlanMode"},"status":{"$ref":"#/components/schemas/PlanStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"ownerId":{"type":"string","format":"uuid"},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"reviewUntil":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/PlanCommand"}},"createdBy":{"type":"string","format":"uuid"},"templateVersionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"approverId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"mentorId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"activatedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"closedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"draft":{"anyOf":[{"$ref":"#/components/schemas/PlanDraft"},{"type":"null"}]},"memberCount":{"type":"integer","minimum":0},"approvals":{"type":"array","items":{"$ref":"#/components/schemas/Approval"}},"jobId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["id","name","mode","status","revision","ownerId","startAt","dueAt","reviewUntil","allowedCommands","createdBy","templateVersionId","approverId","mentorId","activatedAt","closedAt","draft","memberCount","approvals","jobId"],"additionalProperties":false},
+      "PublishAccepted": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/PlanStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"jobId":{"type":"string","format":"uuid"},"jobStatus":{"$ref":"#/components/schemas/JobStatus"}},"required":["id","status","revision","jobId","jobStatus"],"additionalProperties":false},
+      "TransferOwner": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"newOwnerId":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","newOwnerId","reason"],"additionalProperties":false},
+      "ReassignMentor": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"mentorUserId":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","mentorUserId","reason"],"additionalProperties":false},
+      "PlanMember": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"employeeId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"deptSnapshotId":{"type":"string","format":"uuid"},"deptSnapshotName":{"type":"string","minLength":1,"maxLength":120},"mentorUserId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"outcome":{"anyOf":[{"$ref":"#/components/schemas/ResultOutcome"},{"type":"null"}]}},"required":["id","employeeId","employeeName","deptSnapshotId","deptSnapshotName","mentorUserId","completedCount","totalCount","outcome"],"additionalProperties":false},
+      "LearnerPlan": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"type":"string","enum":["ACTIVE","CLOSED"]},"startAt":{"type":"string","format":"date-time"},"dueAt":{"type":"string","format":"date-time"},"reviewUntil":{"type":"string","format":"date-time"},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"outcome":{"anyOf":[{"$ref":"#/components/schemas/ResultOutcome"},{"type":"null"}]}},"required":["id","name","status","startAt","dueAt","reviewUntil","completedCount","totalCount","outcome"],"additionalProperties":false},
+      "TaskDisplayStatus": {"type":"string","enum":["LOCKED","READY","IN_PROGRESS","SUBMITTED","REWORK","DONE","REVIEW_EXPIRED_PENDING_ARCHIVE","NOT_GRADUATED"]},
+      "LearningTaskSummary": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"type":{"type":"string","enum":["READ","PRACTICE"]},"title":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/TaskStatus"},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}}},"required":["id","type","title","status","displayStatus","revision","allowedCommands"],"additionalProperties":false},
+      "LearnerPlanDetail": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"type":"string","enum":["ACTIVE","CLOSED"]},"startAt":{"type":"string","format":"date-time"},"dueAt":{"type":"string","format":"date-time"},"reviewUntil":{"type":"string","format":"date-time"},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"outcome":{"anyOf":[{"$ref":"#/components/schemas/ResultOutcome"},{"type":"null"}]},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"stages":{"type":"array","items":{"type":"object","properties":{"order":{"type":"integer","minimum":1,"maximum":10},"title":{"type":"string","minLength":1,"maxLength":120},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"tasks":{"type":"array","items":{"$ref":"#/components/schemas/LearningTaskSummary"},"maxItems":100}},"required":["order","title","completedCount","totalCount","tasks"],"additionalProperties":false},"maxItems":10}},"required":["id","name","status","startAt","dueAt","reviewUntil","completedCount","totalCount","outcome","serverNow","nextBoundaryAt","stages"],"additionalProperties":false},
+      "LearningTask": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"type":{"type":"string","enum":["READ","PRACTICE"]},"title":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/TaskStatus"},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"planId":{"type":"string","format":"uuid"},"lockedReason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]},"resource":{"anyOf":[{"type":"object","properties":{"versionId":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"content":{"type":"string","minLength":0,"maxLength":200000},"files":{"type":"array","items":{"$ref":"#/components/schemas/File"},"maxItems":20}},"required":["versionId","title","content","files"],"additionalProperties":false},{"type":"null"}]},"practice":{"anyOf":[{"type":"object","properties":{"instructions":{"type":"string","minLength":1,"maxLength":5000},"acceptanceCriteria":{"type":"string","minLength":1,"maxLength":5000}},"required":["instructions","acceptanceCriteria"],"additionalProperties":false},{"type":"null"}]},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0}},"required":["id","type","title","status","displayStatus","revision","allowedCommands","serverNow","nextBoundaryAt","planId","lockedReason","resource","practice","completedCount","totalCount"],"additionalProperties":false},
+      "PracticeSubmissionCreate": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"content":{"type":"string","minLength":1,"maxLength":10000},"attachmentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["revision","content"],"additionalProperties":false},
+      "ReviewRequest": {"oneOf":[{"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"decision":{"const":"APPROVE"},"reason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]}},"required":["revision","decision"],"additionalProperties":false},{"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"decision":{"const":"RETURN"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","decision","reason"],"additionalProperties":false}]},
+      "ReviewGroup": {"type":"string","enum":["PENDING","EXPIRED","APPROVED","RETURNED","HISTORY"]},
+      "PracticeReview": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"reviewerId":{"type":"string","format":"uuid"},"decision":{"$ref":"#/components/schemas/ReviewDecision"},"reason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]},"reviewedAt":{"type":"string","format":"date-time"}},"required":["id","reviewerId","decision","reason","reviewedAt"],"additionalProperties":false},
+      "Submission": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"attemptNo":{"type":"integer","minimum":1,"maximum":4294967295},"content":{"type":"string","minLength":1,"maxLength":10000},"attachment":{"anyOf":[{"$ref":"#/components/schemas/File"},{"type":"null"}]},"submittedAt":{"type":"string","format":"date-time"},"review":{"anyOf":[{"$ref":"#/components/schemas/PracticeReview"},{"type":"null"}]},"taskRevision":{"type":"integer","minimum":1,"maximum":4294967295},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","taskId","attemptNo","content","attachment","submittedAt","review","taskRevision","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
+      "ReviewQueueItem": {"type":"object","properties":{"submissionId":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"planId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"submittedAt":{"type":"string","format":"date-time"},"group":{"$ref":"#/components/schemas/ReviewGroup"},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["submissionId","taskId","planId","employeeName","taskTitle","submittedAt","group","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
+      "TrainingProfileItem": {"type":"object","properties":{"plan":{"$ref":"#/components/schemas/LearnerPlan"},"completedTags":{"type":"array","items":{"type":"string","minLength":1,"maxLength":120},"maxItems":100},"evidenceTaskIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true},"recordedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["plan","completedTags","evidenceTaskIds","recordedAt"],"additionalProperties":false},
+      "TrainingProfile": {"type":"object","properties":{"employeeId":{"type":"string","format":"uuid"},"items":{"type":"array","items":{"$ref":"#/components/schemas/TrainingProfileItem"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["employeeId","items","total","page","pageSize"],"additionalProperties":false},
+      "AnalyticsFilter": {"type":"object","properties":{"planId":{"type":"string","format":"uuid"},"deptId":{"type":"string","format":"uuid"}},"required":[],"additionalProperties":false},
+      "Analytics": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"rows":{"type":"array","items":{"type":"object","properties":{"deptSnapshotId":{"type":"string","format":"uuid"},"deptSnapshotName":{"type":"string","minLength":1,"maxLength":120},"memberCount":{"type":"integer","minimum":0},"graduatedCount":{"type":"integer","minimum":0},"completionRate":{"anyOf":[{"type":"number","minimum":0,"maximum":1},{"type":"null"}]},"overdueCount":{"type":"integer","minimum":0},"notGraduatedCount":{"type":"integer","minimum":0}},"required":["deptSnapshotId","deptSnapshotName","memberCount","graduatedCount","completionRate","overdueCount","notGraduatedCount"],"additionalProperties":false}}},"required":["asOf","rows"],"additionalProperties":false},
+      "Workbench": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"pendingApprovals":{"type":"integer","minimum":0},"pendingReviews":{"type":"integer","minimum":0},"expiredReviews":{"type":"integer","minimum":0},"pendingClosures":{"type":"integer","minimum":0}},"required":["asOf","pendingApprovals","pendingReviews","expiredReviews","pendingClosures"],"additionalProperties":false},
+      "JobAccepted": {"type":"object","properties":{"jobId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/JobStatus"},"attempt":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["jobId","status","attempt"],"additionalProperties":false},
+      "Job": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"type":{"$ref":"#/components/schemas/JobType"},"status":{"$ref":"#/components/schemas/JobStatus"},"attempt":{"type":"integer","minimum":1,"maximum":4294967295},"planId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"expectedCount":{"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},"successCount":{"type":"integer","minimum":0},"failedCount":{"type":"integer","minimum":0},"failureReason":{"anyOf":[{"$ref":"#/components/schemas/JobFailureReason"},{"type":"null"}]},"retryable":{"type":"boolean"},"resultFileId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"errorFileId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/JobCommand"}},"startedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"finishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"createdAt":{"type":"string","format":"date-time"},"requesterId":{"type":"string","format":"uuid"}},"required":["id","type","status","attempt","planId","expectedCount","successCount","failedCount","failureReason","retryable","resultFileId","errorFileId","allowedCommands","startedAt","finishedAt","createdAt","requesterId"],"additionalProperties":false},
+      "JobItem": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"itemKey":{"type":"string","minLength":1,"maxLength":128},"status":{"type":"string","enum":["SUCCEEDED","FAILED"]},"errorCode":{"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},"updatedAt":{"type":"string","format":"date-time"}},"required":["id","itemKey","status","errorCode","updatedAt"],"additionalProperties":false},
+      "JobRetry": {"type":"object","properties":{"expectedAttempt":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["expectedAttempt"],"additionalProperties":false},
+      "EmployeeImport": {"type":"object","properties":{"fileId":{"type":"string","format":"uuid"}},"required":["fileId"],"additionalProperties":false},
+      "ResultExport": {"type":"object","properties":{"filter":{"$ref":"#/components/schemas/AnalyticsFilter"}},"required":["filter"],"additionalProperties":false},
+      "Health": {"type":"object","properties":{"status":{"type":"string","enum":["UP","DEGRADED","DOWN"]}},"required":["status"],"additionalProperties":false},
+      "PositionPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Position"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "EmployeePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Employee"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "SystemUserPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/SystemUser"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "RolePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Role"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "AuditLogPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/AuditLog"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "CategoryPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Category"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "CoursePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Course"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "CourseVersionSummaryPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/CourseVersionSummary"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "TemplateSummaryPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/TemplateSummary"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "PlanSummaryPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/PlanSummary"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "PlanMemberPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/PlanMember"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "LearnerPlanPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/LearnerPlan"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "ReviewQueueItemPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/ReviewQueueItem"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "JobPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Job"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "JobItemPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/JobItem"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "JobFailureReason": {"type":"string","enum":["PUBLISH_DEADLINE_EXCEEDED","OPERATOR_TERMINATED","DISPATCH_EXHAUSTED","TRANSIENT_DEPENDENCY_FAILURE","INVALID_INPUT","RESOURCE_UNAVAILABLE","PROCESSING_FAILED","INTEGRITY_MISMATCH"]}
+    },
+    "responses": {
+      "Http400": {"description":"Malformed request","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http401": {"description":"Authentication required or session rejected","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http403": {"description":"Operation forbidden","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http404": {"description":"Resource unavailable or outside visibility","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http409": {"description":"Revision, state, deadline or idempotency conflict","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http422": {"description":"Field or business validation failure","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http429": {"description":"Rate limited","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http500": {"description":"Unexpected server error","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}},
+      "Http503": {"description":"Dependency unavailable","content":{"application/json":{"schema":{"$ref":"#/components/schemas/ErrorEnvelope"}}}}
+    }
+  }
+}

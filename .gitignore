@@ -1,0 +1,26 @@
+# Ignore local study/interview notes.
+# *.md
+
+# Keep the public project README in the remote repository.
+# !README.md
+# !CLAUDE.md
+# !server/docs/Client 与 NestJS 接口协议文档.md
+
+
+
+# AI agent tool configs (personal)
+.agents/
+.claude/
+
+dist/
+server/node_modules/
+server/dist/
+server/test/.tmp/
+server/.env
+server/.env.eltd
+
+*.db
+*.sqlite
+*.sqlite3
+server/data/
+面试问答手册.md

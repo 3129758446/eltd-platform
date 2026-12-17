@@ -1,0 +1,88 @@
+/* Layout rules for responsive pages and content without an Ant Design layout primitive. */
+.full-height {
+  min-height: 100vh;
+}
+
+.login-card {
+  width: min(100%, 420px);
+  margin: 16px;
+}
+
+.app-content {
+  min-width: 0;
+  padding: 24px;
+}
+
+.page-header,
+.page-toolbar {
+  margin-bottom: 16px;
+}
+
+.page-toolbar .filter-search {
+  width: min(100%, 240px);
+}
+
+.page-toolbar .filter-select {
+  min-width: 144px;
+}
+
+.form-grid,
+.checkbox-grid,
+.dashboard-stats,
+.dashboard-charts {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.form-grid {
+  column-gap: 16px;
+  row-gap: 0;
+}
+
+.full-row {
+  grid-column: 1 / -1;
+}
+
+.dashboard-charts {
+  margin-top: 16px;
+}
+
+@media (min-width: 768px) {
+  .form-grid,
+  .checkbox-grid,
+  .dashboard-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1200px) {
+  .dashboard-stats {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .dashboard-charts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.markdown-body {
+  overflow-x: auto;
+  overflow-wrap: anywhere;
+}
+
+.markdown-body img {
+  max-width: 100%;
+  height: auto;
+}
+
+.markdown-body pre {
+  overflow-x: auto;
+}
+
+.table-ellipsis {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -1,0 +1,74 @@
+name: ELTD CI
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  eltd-contract:
+    name: ELTD design contract
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test tests/eltd-contract.test.mjs
+      - run: npm ci --legacy-peer-deps
+        working-directory: client
+      - run: node --test test/axios-base-query.test.mjs
+        working-directory: client
+      - run: npm run build:eltd
+        working-directory: client
+      - run: npm ci --legacy-peer-deps
+        working-directory: server
+      - run: npm test -- --runTestsByPath test/eltd/health.e2e-spec.ts
+        working-directory: server
+
+  eduflow-baseline:
+    name: EduFlow baseline regression
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      mysql:
+        image: mysql:8.0.45
+        env:
+          MYSQL_ROOT_PASSWORD: eltd-ci-local-only
+          MYSQL_ROOT_HOST: '%'
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=24
+    env:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: '3306'
+      MYSQL_USER: root
+      MYSQL_PASSWORD: eltd-ci-local-only
+      TYPEORM_MIGRATIONS_RUN: 'true'
+      REDIS_URL: ''
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci --legacy-peer-deps
+        working-directory: client
+      - run: npm run lint
+        working-directory: client
+      - run: npm run build
+        working-directory: client
+      - run: npm ci --legacy-peer-deps
+        working-directory: server
+      - run: npm run build
+        working-directory: server
+      - run: npm test -- --testPathIgnorePatterns=/test/eltd/
+        working-directory: server
