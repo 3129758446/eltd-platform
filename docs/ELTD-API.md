@@ -50,8 +50,8 @@
 | GET / PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 读取或替换 `{revision,grants}`，每项授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围。旧版本返回 `40901 / VERSION_CONFLICT` |
 | GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类分页、名称搜索、状态筛选、创建、修改与启停 | 查询需 `resource:read`，维护需全组织 `resource:category:manage` |
 | GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 查询需 `resource:read`，维护需全组织 `resource:course:manage` |
-| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 草稿只对拥有全组织课程维护权限的资源查看者可见。新建和复制需全组织课程维护权限 |
-| PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑 |
+| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 草稿查看、新建和复制均需 `resource:read` 和全组织 `resource:course:manage` |
+| PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑，需 `resource:read` 和全组织 `resource:course:manage` |
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 发布需 revision，普通下架记录理由与操作者 | 已发布正文不可变，下架与新冻结互斥 |
 | POST `/files` · GET `/files/:id/download` | 上传 multipart，返回 `fileId,status`；授权下载 | 用途、内容、大小、资源归属和状态校验；下载再次鉴权 |
 

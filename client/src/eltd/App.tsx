@@ -1,10 +1,11 @@
-import { Alert, Button, Card, ConfigProvider, Form, Input, Layout, Space, Spin, Typography } from 'antd';
+import { Alert, Button, Card, ConfigProvider, Form, Input, Layout, Modal, Space, Spin, Typography } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
-import { BrowserRouter, Link, Navigate, Outlet, Route, Routes, useNavigate } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Link, Navigate, Outlet, Route, RouterProvider, useNavigate } from 'react-router-dom';
 import { eltdApi, useGetCurrentUserQuery, useGetReadinessQuery, useLoginMutation, useLogoutMutation } from './api';
 import type { CurrentUser } from './api/session';
+import { WorkspaceDraftContext } from './workspace-draft';
 const Organization = lazy(() => import('./organization/Organization'));
 const CourseCategories = lazy(() => import('./resources/CourseCategories'));
 const Courses = lazy(() => import('./resources/Courses'));
@@ -18,6 +19,12 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
   const [logout, logoutState] = useLogoutMutation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const draftChanged = useRef(false);
+  const draftState = useMemo(() => ({
+    isDirty: () => draftChanged.current,
+    setDirty: (value: boolean) => { draftChanged.current = value; },
+  }), []);
+  const [confirmLogout, setConfirmLogout] = useState(false);
 
   if (isFetching && !user) return <Spin />;
   if (error && 'status' in error && error.status === 401) return <Navigate to="/login" replace />;
@@ -28,7 +35,9 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
 
   const signOut = async () => {
     const result = await logout();
+    setConfirmLogout(false);
     if ('error' in result) return;
+    draftChanged.current = false;
     navigate('/login', { replace: true });
     dispatch(eltdApi.util.resetApiState());
   };
@@ -47,11 +56,20 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
               && <Link to="/admin/resources/courses">课程管理</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
-            <Button loading={logoutState.isLoading} onClick={signOut}>退出登录</Button>
+            <Button loading={logoutState.isLoading} onClick={() => {
+              if (draftChanged.current) setConfirmLogout(true);
+              else void signOut();
+            }}>退出登录</Button>
           </Space>
           <Typography.Title level={2}>{title}</Typography.Title>
           {logoutState.isError && <Alert type="error" showIcon title="退出失败，请重试" />}
-          {allowed ? <Outlet /> : <Alert type="warning" showIcon title="没有此工作台的访问权限" />}
+          {allowed ? <WorkspaceDraftContext.Provider value={draftState}><Outlet /></WorkspaceDraftContext.Provider>
+            : <Alert type="warning" showIcon title="没有此工作台的访问权限" />}
+          <Modal open={confirmLogout} title="退出前有未保存的草稿" okText="放弃修改并退出" cancelText="继续编辑"
+            okButtonProps={{ danger: true }} onOk={signOut} confirmLoading={logoutState.isLoading}
+            onCancel={() => { if (!logoutState.isLoading) setConfirmLogout(false); }}>
+            <Typography.Text>退出后，当前表单中未保存的内容将丢失。</Typography.Text>
+          </Modal>
         </Space>
       </Layout.Content>
     </Layout>
@@ -100,24 +118,22 @@ function ServiceStatus() {
   );
 }
 
+const router = createBrowserRouter(createRoutesFromElements(
+  <>
+    <Route path="/login" element={<Login />} />
+    <Route path="/admin" element={<Workspace title="培训管理端" />}>
+      <Route index element={<ServiceStatus />} />
+      <Route path="organization" element={<Suspense fallback={<Spin />}><Organization /></Suspense>} />
+      <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
+      <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
+    </Route>
+    <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
+      <Route index element={<ServiceStatus />} />
+    </Route>
+    <Route path="*" element={<Navigate replace to="/admin" />} />
+  </>,
+));
+
 export function EltdApp() {
-  return (
-    <ConfigProvider locale={zhCN}>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/admin" element={<Workspace title="培训管理端" />}>
-            <Route index element={<ServiceStatus />} />
-            <Route path="organization" element={<Suspense fallback={<Spin />}><Organization /></Suspense>} />
-            <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
-            <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
-          </Route>
-          <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
-            <Route index element={<ServiceStatus />} />
-          </Route>
-          <Route path="*" element={<Navigate replace to="/admin" />} />
-        </Routes>
-      </BrowserRouter>
-    </ConfigProvider>
-  );
+  return <ConfigProvider locale={zhCN}><RouterProvider router={router} /></ConfigProvider>;
 }

@@ -9,6 +9,7 @@ import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
 import { hashPassword } from '../../src/eltd/auth/password';
 import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
+import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
 
 const origin = 'http://127.0.0.1:5174';
@@ -30,6 +31,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let reader: string;
   let scopedEditor: string;
   let unrelated: string;
+  let writeOnly: string;
 
   const http = () => request(app!.getHttpServer());
   const list = (token = editor) => http().get(path).set('Authorization', token);
@@ -77,6 +79,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
     unrelated = await createSession('existing-org-admin', ['org:manage']);
+    writeOnly = await createSession('draft-write-only', ['resource:course:manage']);
   }, 60_000);
 
   afterAll(async () => {
@@ -218,6 +221,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const url = `${courses}/${course.id}/versions`;
     const { body: { data: source } } = await authPost(url).send({}).expect(201);
     await save(source.id).send(draft).expect(200);
+    await authGet(versionPath(source.id), writeOnly).expect(403);
+    await authPost(url, writeOnly).send({ sourceVersionId: source.id }).expect(403);
+    await save(source.id, writeOnly).send({ ...draft, revision: 2 }).expect(403);
     const { course: other } = await courseFixture('不相关版本');
     await authPost(`${courses}/${other.id}/versions`).send({ sourceVersionId: source.id }).expect(404);
     const copies = await Promise.all([source.id, source.id].map((sourceVersionId) => authPost(url).send({ sourceVersionId }).expect(201)));
@@ -239,5 +245,29 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await save(version.id).send(draft).expect(409);
     const published = (await authGet(versionPath(version.id)).expect(200)).body.data;
     expect(published).toMatchObject({ status: 'PUBLISHED', content: '', revision: 1 });
+  });
+
+  it('resumes the course migration only when critical defaults and the existing checks match', async () => {
+    const runner = db!.createQueryRunner();
+    const migrate = () => new CreateEltdCourses1797504000000().up(runner);
+    try {
+      await expect(migrate()).resolves.toBeUndefined();
+      await runner.query('ALTER TABLE course_versions ALTER COLUMN revision DROP DEFAULT');
+      try {
+        await expect(migrate()).rejects.toThrow('course_versions');
+      } finally {
+        await runner.query('ALTER TABLE course_versions ALTER COLUMN revision SET DEFAULT 1');
+      }
+
+      await runner.query("ALTER TABLE courses DROP CHECK courses_chk_1, ADD CONSTRAINT courses_chk_1 CHECK (status IN ('ACTIVE', 'IN ACTIVE'))");
+      try {
+        await expect(migrate()).rejects.toThrow('courses');
+      } finally {
+        await runner.query("ALTER TABLE courses DROP CHECK courses_chk_1, ADD CONSTRAINT courses_chk_1 CHECK (status IN ('ACTIVE', 'INACTIVE'))");
+      }
+      await expect(migrate()).resolves.toBeUndefined();
+    } finally {
+      await runner.release();
+    }
   });
 });

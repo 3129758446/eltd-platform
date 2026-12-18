@@ -74,7 +74,7 @@ export class EltdCourseService {
   }
 
   async createVersion(access: OrganizationAccess, courseId: string, dto: CreateCourseVersionDto) {
-    await access.requireAll(managePermission);
+    await this.requireDraftAccess(access);
     const course = await this.findCourse(access, courseId, true);
     if (course.status !== 'ACTIVE') conflict('停用课程不能新增草稿');
     await this.requireActiveCategory(access, course.categoryId);
@@ -95,7 +95,7 @@ export class EltdCourseService {
   }
 
   async saveDraft(access: OrganizationAccess, id: string, dto: SaveCourseDraftDto) {
-    await access.requireAll(managePermission);
+    await this.requireDraftAccess(access);
     validate(dto.fileIds.length === 0, '附件将在后续切片开放，fileIds 当前须为空数组');
     const current = await this.findVersion(access, id);
     if (current.status !== 'DRAFT') conflict('只能修改草稿版本');
@@ -116,6 +116,11 @@ export class EltdCourseService {
     );
     if (!course) notFound();
     return course;
+  }
+
+  private async requireDraftAccess(access: OrganizationAccess) {
+    await access.scopes('resource:read');
+    await access.requireAll(managePermission);
   }
 
   private async findVersion(access: OrganizationAccess, id: string, courseId?: string) {

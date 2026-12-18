@@ -85,5 +85,5 @@ const resourceApi = eltdApi.injectEndpoints({
 
 export const {
   useCourseCategoriesQuery, useCategoryOptionsQuery, useSaveCourseCategoryMutation, useCoursesQuery, useCourseQuery,
-  useSaveCourseMutation, useCourseVersionsQuery, useCourseVersionQuery, useCreateCourseVersionMutation, useSaveCourseDraftMutation,
+  useSaveCourseMutation, useCourseVersionsQuery, useLazyCourseVersionQuery, useCreateCourseVersionMutation, useSaveCourseDraftMutation,
 } = resourceApi;
