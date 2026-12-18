@@ -101,23 +101,28 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 
 | 方法与路径 | 请求 | 结果和限制 |
 | --- | --- | --- |
-| GET / POST `/training-plans` | 列表按模式、状态与负责范围筛选；创建传 `name,mode` | 列表受范围约束；创建返回 `id,mode,status,revision` |
+| GET / POST `/training-plans` | 列表按模式、状态与负责范围筛选；创建传 `name,mode` | 列表受范围约束；创建返回 `PlanDetail` |
+| GET `/training-plans/employee-options` | 员工名或工号搜索与分页 | 返回当前计划创建权限范围内的在职员工，且须绑定启用账号。返回员工 ID、工号、姓名、部门和岗位 ID、绑定账号 ID |
+| GET `/training-plans/:id/definition-options` | 版本标题搜索与分页 | 按本人草稿模式返回可引用的课程或模板版本，每项含版本 ID、标题与版本号 |
+| GET `/training-plans/:id/assignee-options` | `kind=APPROVER\|MENTOR`，可按姓名或账号搜索、分页 | 返回本人阶段培养草稿可选的启用账号 ID 和显示名。有已保存名单时按全部目标部门筛选，无名单时按计划创建者当前范围提供候选。候选账号可以未绑定员工 |
 | PUT `/training-plans/:id/draft` | `revision,name,startAt,dueAt,selection`，再按落库 mode 使用 `QuickPlanDraft` 或 `PhasedPlanDraft` | 仅 DRAFT 可完整替换。未填写的字段用 `null`，空课程列表用 `[]`。冻结后禁止编辑 |
 | GET `/training-plans/:id` · GET `/training-plans/:id/members` | 查询计划、审批时间线、成员和进度 | 返回 `ownerId,status,revision,allowedCommands`，成员分页和摘要均受当前授权约束 |
 | POST `/training-plans/:id/submit` | `revision,previewId` | PHASED DRAFT → PENDING，事务校验资源、冻结配置和人员、写入提交事实 |
-| GET `/plan-approvals` | `status` 和可选计划过滤 | 审核人的可操作待审及授权审批历史 |
+| GET `/plan-approvals` | `group=PENDING\|HISTORY` 和可选 `planId` | 审核人的可操作待审及授权审批历史 |
 | POST `/training-plans/:id/approve` · `/training-plans/:id/reject` · `/training-plans/:id/withdraw` | `revision`，拒绝和撤回另需 `reason` | 通过为 APPROVED，否则按允许状态回 DRAFT。拒绝原提交人和当前负责人的自审 |
 | POST `/training-plans/:id/publish` | `revision`、幂等标识 | 仅 PHASED APPROVED。校验当前范围、员工及导师可用性，保留受普通下架影响之前已冻结的版本 |
 | POST `/training-plans/:id/direct-publish` | `revision,previewId`、幂等标识 | 仅 QUICK DRAFT，独立直接发布权限，1–10 个有效版本，原子写入私有定义、名单和作业 |
 | POST `/training-plans/:id/close` | `revision` | ACTIVE 且全员完成或审核窗口已结束，原子归档未达标者后关闭 |
 
-新发布返回 HTTP 202 和 `data: {id,status:"PUBLISHING",revision,jobId,jobStatus}`。授权重放返回 HTTP 200、原 jobId 及当前计划和作业状态。员工只可访问 ACTIVE/CLOSED 的本人计划，ACTIVE 在开放前只展示安排。
+新发布返回 HTTP 202 和 `data: {id,status:"PUBLISHING",revision,jobId,jobStatus}`。重放重新校验负责人、计划管理范围及对应下发范围。同一发布请求更换幂等键后仍返回 HTTP 200、原 jobId 及当前状态。员工只可访问 ACTIVE/CLOSED 的本人计划，ACTIVE 在开放前只展示安排。
 
 #### 草稿保存与冻结
 
 - `POST /training-plans` 只接收必填 `name,mode`，返回 `PlanDetail`。服务端生成 `id,createdBy,ownerId,status=DRAFT,revision=1`。日期、选择、模板、审核人、导师均可为空，QUICK 的 `courseVersionIds` 初始为空数组。创建阶段无需人员、日期和资源齐备。
 - `PUT /training-plans/:id/draft` 是完整替换。两种 mode 都必传 `revision,name,startAt,dueAt,selection`，后三项允许显式 `null`。QUICK 额外必传 `courseVersionIds`，可暂存 0–10 项。PHASED 额外必传 `templateVersionId,approverId,mentorId,reviewGraceDays`，均可显式 `null`。拒绝提交 `mode` 或另一模式专用字段。两个日期都具备时必须 `startAt < dueAt`。覆盖或清空配置均递增 revision 并使旧预览失效。草稿保存可保留下架引用供用户修正。
 - 预览请求带当前 revision，`selection` 必须与该版已保存的选择表达式等价。PHASED 提交与 QUICK 直接发布都要求配置齐备，重算当前授权名单，并校验资源有效性、时间和所需审核人/导师。纯阅读宽限为 0；实践默认 3 天，可在草稿指定天数，冻结事务计算并固定 `reviewUntil`。PHASED 发布沿用已冻结字段。
+- 已实现的草稿列表、详情、写入和选项查询按 `training:plan:create` 的数据范围执行。草稿只有负责人可访问，已选名单越出当前范围时不再显示。显式选人的员工 ID 用排序后的规范表示参与预览摘要，预览有效期为 10 分钟，返回最多 20 条样本。
+- 阶段培养提交时，将当前授权名单、部门和岗位写入成员快照，并记录审批轮次。审批人必须有 `training:plan:approve`，导师必须有 `practice:review`，对应权限须覆盖所有目标员工。审批命令在事务内按数据库 UTC 时间校验，达到计划 `dueAt` 后拒绝通过和驳回。负责人仍可撤回修订。驳回或撤回后，重新提交须生成新的预览并复验课程版本。
 
 #### 发布截止时间处理
 

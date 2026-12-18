@@ -910,6 +910,45 @@
         }
       }
     },
+    "/api/v1/training-plans/employee-options": {
+      "get": {
+        "operationId": "listPlanEmployeeOptions",
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanEmployeeOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/assignee-options": {
+      "get": {
+        "operationId": "listPlanAssigneeOptions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"kind","in":"query","required":true,"schema":{"type":"string","enum":["APPROVER","MENTOR"]}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanAssigneeOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/definition-options": {
+      "get": {
+        "operationId": "listPlanDefinitionOptions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateCourseOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
     "/api/v1/training-plans": {
       "get": {
         "operationId": "listPlans",
@@ -1691,6 +1730,8 @@
       "TemplateVersion": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"templateId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/TemplateVersionStatus"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000},"stages":{"type":"array","items":{"$ref":"#/components/schemas/TemplateStage"},"maxItems":10}},"required":["id","templateId","status","versionNo","revision","name","positionId","description","stages"],"additionalProperties":false},
       "EmployeeFilter": {"type":"object","properties":{"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"},"keyword":{"type":"string","minLength":1,"maxLength":100}},"required":[],"additionalProperties":false},
       "Selection": {"oneOf":[{"type":"object","properties":{"mode":{"const":"EXPLICIT"},"ids":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":1000,"minItems":1,"uniqueItems":true}},"required":["mode","ids"],"additionalProperties":false},{"type":"object","properties":{"mode":{"const":"ALL_MATCHING"},"filter":{"$ref":"#/components/schemas/EmployeeFilter"},"excludedIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":1000,"uniqueItems":true}},"required":["mode","filter","excludedIds"],"additionalProperties":false}]},
+      "PlanEmployeeOptionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"deptId":{"type":"string","format":"uuid"},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"positionId":{"type":"string","format":"uuid"},"userId":{"type":"string","format":"uuid"}},"required":["id","displayName","deptId","employeeNo","positionId","userId"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "PlanAssigneeOptionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120}},"required":["id","displayName"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "PlanCreate": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"mode":{"$ref":"#/components/schemas/PlanMode"}},"required":["name","mode"],"additionalProperties":false,"examples":[{"name":"New hires","mode":"QUICK"},{"name":"New hires practice","mode":"PHASED"}]},
       "QuickPlanDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"selection":{"anyOf":[{"$ref":"#/components/schemas/Selection"},{"type":"null"}]},"courseVersionIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":10,"uniqueItems":true}},"required":["revision","name","startAt","dueAt","selection","courseVersionIds"],"additionalProperties":false,"examples":[{"revision":1,"name":"Quick training","startAt":null,"dueAt":null,"selection":null,"courseVersionIds":[]},{"revision":3,"name":"Quick training","startAt":"2027-01-08T08:00:00Z","dueAt":"2027-01-09T08:00:00Z","selection":{"mode":"EXPLICIT","ids":["18f9d2a0-61bd-4a49-87b5-a50dca688d80"]},"courseVersionIds":["87ec5c5a-075b-4b1c-8b4e-f30b2a14e9de"]}]},
       "PhasedPlanDraft": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"startAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"dueAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"selection":{"anyOf":[{"$ref":"#/components/schemas/Selection"},{"type":"null"}]},"templateVersionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"approverId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"mentorId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"reviewGraceDays":{"anyOf":[{"type":"integer","minimum":0,"maximum":4294967295},{"type":"null"}]}},"required":["revision","name","startAt","dueAt","selection","templateVersionId","approverId","mentorId","reviewGraceDays"],"additionalProperties":false,"examples":[{"revision":5,"name":"Phased training","startAt":"2027-01-08T08:00:00Z","dueAt":"2027-02-08T08:00:00Z","selection":{"mode":"EXPLICIT","ids":["18f9d2a0-61bd-4a49-87b5-a50dca688d80"]},"templateVersionId":"87ec5c5a-075b-4b1c-8b4e-f30b2a14e9de","approverId":"18f9d2a0-61bd-4a49-87b5-a50dca688d80","mentorId":null,"reviewGraceDays":null}]},

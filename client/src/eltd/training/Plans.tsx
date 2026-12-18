@@ -1,0 +1,408 @@
+import { Alert, Button, Card, Form, Input, InputNumber, List, Modal, Pagination, Popconfirm, Select, Space, Spin, Table, Typography } from 'antd';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { Link, Route, Routes, useBlocker, useNavigate, useParams } from 'react-router-dom';
+import { useGetCurrentUserQuery } from '../api';
+import {
+  useCreatePlanMutation, useDecidePlanMutation, useLazyPlanQuery, usePlanApprovalsQuery, usePlanAssigneeOptionsQuery, usePlanDefinitionOptionsQuery,
+  usePlanEmployeeOptionsQuery, usePlanMembersQuery, usePlansQuery, usePreviewSelectionMutation, usePublishJobQuery, usePublishJobState,
+  usePublishTrainingPlanMutation, useRetryPublishJobMutation, useSavePlanDraftMutation, useSubmitPlanMutation,
+} from '../api/plans';
+import type { Draft, PlanDetail, PlanMode } from '../api/plans';
+import { WorkspaceDraftContext } from '../workspace-draft';
+
+const root = '/admin/plans';
+const modes: { value: PlanMode; label: string }[] = [
+  { value: 'PHASED', label: '阶段培养' }, { value: 'QUICK', label: '快速培训' },
+];
+const statuses: Record<string, string> = { DRAFT: '草稿', PENDING: '待审批', APPROVED: '已批准',
+  PUBLISHING: '下发中', ACTIVE: '已激活', PUBLISH_FAILED: '下发失败', CLOSED: '已关闭', CANCELLED: '已取消' };
+const jobStatuses: Record<string, string> = {
+  QUEUED: '等待下发', RETRY_PENDING: '等待重试', RUNNING: '正在生成学习任务', SUCCEEDED: '下发完成', FAILED: '下发失败',
+};
+const failureLabels: Record<string, string> = {
+  PUBLISH_DEADLINE_EXCEEDED: '培训已到截止时间', OPERATOR_TERMINATED: '运维已终止下发',
+  PROCESSING_FAILED: '生成学习任务时发生错误', INTEGRITY_MISMATCH: '学习任务完整性检查失败',
+  TRANSIENT_DEPENDENCY_FAILURE: '依赖服务暂时不可用', DISPATCH_EXHAUSTED: '队列派发失败',
+};
+const actions = { SUBMIT: '提交审批', APPROVE: '通过', REJECT: '驳回', WITHDRAW: '撤回' };
+
+function useCommandKey() {
+  const request = useRef<{ inputs: string; key: string } | undefined>(undefined);
+  return (inputs: string) => {
+    if (request.current?.inputs !== inputs) request.current = { inputs, key: crypto.randomUUID() };
+    return request.current.key;
+  };
+}
+
+function PlanError({ error }: { error: unknown }) {
+  if (!error) return null;
+  const title = typeof error === 'object' && 'message' in error ? String(error.message) : '请求失败';
+  return <Alert type="error" showIcon title={title} />;
+}
+
+function PlanList({ canApprove }: { canApprove: boolean }) {
+  const [page, setPage] = useState(1);
+  const [mode, setMode] = useState<PlanMode>();
+  const [keyword, setKeyword] = useState('');
+  const result = usePlansQuery({ page, mode, keyword: keyword || undefined }, { refetchOnMountOrArgChange: true });
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space>
+      <Input.Search aria-label="搜索计划名称" placeholder="计划名称" onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
+      <Select aria-label="培训模式" placeholder="筛选模式" options={modes} allowClear onChange={(value) => { setMode(value); setPage(1); }} />
+      <Link to={root + '/new'}>新建计划</Link>
+      {canApprove && <Link to={root + '/approvals'}>计划审批</Link>}
+    </Space>
+    <PlanError error={result.error} />
+    <Table rowKey="id" dataSource={result.error ? [] : result.currentData?.items} loading={result.isFetching} pagination={false}
+      columns={[
+        { title: '计划名称', render: (_, plan) => <Link to={root + '/' + plan.id}>{plan.name}</Link> },
+        { title: '模式', render: (_, plan) => modes.find(({ value }) => value === plan.mode)?.label },
+        { title: '状态', render: (_, plan) => statuses[plan.status] ?? plan.status },
+      ]} />
+    <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+  </Space>;
+}
+
+function CreatePlan() {
+  const [create, result] = useCreatePlanMutation();
+  const navigate = useNavigate();
+  return <Space orientation="vertical">
+    <Link to={root}>返回培训计划</Link>
+    <Card title="新建培训计划">
+      <PlanError error={result.error} />
+      <Form<{ name: string; mode: PlanMode }> layout="vertical" initialValues={{ mode: 'PHASED' }} disabled={result.isLoading}
+        onFinish={async (values) => {
+          const response = await create(values);
+          if (response.data) navigate(root + '/' + response.data.id, { replace: true });
+        }}>
+        <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input aria-label="计划名称" maxLength={120} /></Form.Item>
+        <Form.Item name="mode" label="培训模式" rules={[{ required: true }]}><Select options={modes} /></Form.Item>
+        <Button type="primary" htmlType="submit" loading={result.isLoading}>创建草稿</Button>
+      </Form>
+    </Card>
+  </Space>;
+}
+
+type DraftFields = {
+  name: string; startAt?: string; dueAt?: string; employeeIds: string[];
+  courseVersionIds?: string[]; templateVersionId?: string; approverId?: string; mentorId?: string; reviewGraceDays?: number;
+};
+
+function inputDate(value: string | null) {
+  if (!value) return undefined;
+  const date = new Date(value);
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString();
+  return local.slice(0, 23);
+}
+
+function formFields(draft: Draft): DraftFields {
+  const { name, startAt, dueAt, selection } = draft;
+  const common = { name, startAt: inputDate(startAt), dueAt: inputDate(dueAt), employeeIds: selection?.ids ?? [] };
+  if ('courseVersionIds' in draft) return { ...common, courseVersionIds: draft.courseVersionIds };
+  return { ...common, templateVersionId: draft.templateVersionId ?? undefined, approverId: draft.approverId ?? undefined,
+    mentorId: draft.mentorId ?? undefined, reviewGraceDays: draft.reviewGraceDays ?? undefined };
+}
+
+function AssigneeSelect({ id, planId, revision, kind, label, disabled, value, onChange }: {
+  id?: string; planId: string; revision: number; kind: 'APPROVER' | 'MENTOR'; label: string; disabled: boolean;
+  value?: string; onChange?: (value?: string) => void;
+}) {
+  const [keyword, setKeyword] = useState('');
+  const query = usePlanAssigneeOptionsQuery({ id: planId, revision, kind, keyword: keyword || undefined, page: 1, pageSize: 50 });
+  return <>
+    <Select id={id} aria-label={label} allowClear loading={query.isFetching} disabled={disabled || Boolean(query.error)}
+      value={value} onChange={onChange} options={query.error ? [] : query.currentData?.items.map(({ id: userId, displayName }) => ({ value: userId, label: displayName }))}
+      showSearch={{ filterOption: false, onSearch: (text) => setKeyword(text.trim()) }} placeholder="按姓名或账号搜索" />
+    <PlanError error={query.error} />
+  </>;
+}
+
+function DraftEditor({ initial, reload, onTransition }: {
+  initial: PlanDetail & { draft: Draft }; reload: () => Promise<PlanDetail>; onTransition: (plan: PlanDetail) => void;
+}) {
+  const [plan, setPlan] = useState(initial);
+  const [dirty, setDirty] = useState(false);
+  const [loadError, setLoadError] = useState<unknown>();
+  const [loading, setLoading] = useState(false);
+  const [staffKeyword, setStaffKeyword] = useState('');
+  const [definitionKeyword, setDefinitionKeyword] = useState('');
+  const [form] = Form.useForm<DraftFields>();
+  const [save, saving] = useSavePlanDraftMutation();
+  const [preview, previewState] = usePreviewSelectionMutation();
+  const [submit, submitting] = useSubmitPlanMutation();
+  const [publish, publishing] = usePublishTrainingPlanMutation();
+  const keyFor = useCommandKey();
+  const workspace = useContext(WorkspaceDraftContext);
+  const staff = usePlanEmployeeOptionsQuery({ page: 1, pageSize: 50, keyword: staffKeyword || undefined });
+  const definitions = usePlanDefinitionOptionsQuery({ id: plan.id, page: 1, pageSize: 50, keyword: definitionKeyword || undefined });
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    Boolean(workspace?.isDirty() ?? dirty) && currentLocation.pathname !== nextLocation.pathname);
+  const busy = saving.isLoading || previewState.isLoading || submitting.isLoading || publishing.isLoading || loading;
+  const employeeOptions = staff.currentData?.items.map(({ id, displayName, employeeNo }) => ({ value: id, label: displayName + ' · ' + employeeNo }));
+  const definitionOptions = definitions.currentData?.items.map(({ id, title, versionNo }) => ({ value: id, label: title + ' v' + versionNo }));
+  const quick = plan.mode === 'QUICK';
+  const markDirty = (value: boolean) => { setDirty(value); workspace?.setDirty(value); };
+  useEffect(() => () => workspace?.setDirty(false), [workspace]);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  const accept = (data: PlanDetail) => {
+    if (!data.draft) { onTransition(data); return; }
+    setPlan({ ...data, draft: data.draft });
+    form.setFieldsValue(formFields(data.draft));
+    previewState.reset();
+    markDirty(false);
+  };
+  const saveDraft = async (values: DraftFields) => {
+    const { employeeIds, name, startAt, dueAt } = values;
+    const common = { name, revision: plan.revision, startAt: startAt ? new Date(startAt).toISOString() : null,
+      dueAt: dueAt ? new Date(dueAt).toISOString() : null,
+      selection: employeeIds?.length ? { mode: 'EXPLICIT' as const, ids: employeeIds } : null };
+    const draft = quick ? { ...common, courseVersionIds: values.courseVersionIds ?? [] } : { ...common,
+      templateVersionId: values.templateVersionId ?? null, approverId: values.approverId ?? null,
+      mentorId: values.mentorId ?? null, reviewGraceDays: values.reviewGraceDays ?? null };
+    const result = await save({ id: plan.id, draft });
+    if (result.data) accept(result.data);
+  };
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Link to={root}>返回培训计划</Link>
+    <Typography.Title level={3}>{plan.name} · {quick ? '快速培训' : '阶段培养'}</Typography.Title>
+    <PlanError error={saving.error ?? loadError} />
+    <PlanError error={previewState.error} />
+    <PlanError error={submitting.error} />
+    <PlanError error={publishing.error} />
+    <PlanError error={staff.error ?? definitions.error} />
+    <Form<DraftFields> form={form} layout="vertical" initialValues={formFields(plan.draft)} disabled={busy}
+      onValuesChange={() => { markDirty(true); previewState.reset(); submitting.reset(); publishing.reset(); }} onFinish={saveDraft}>
+      <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
+      <Space wrap>
+        <Form.Item name="startAt" label="开始时间（本地时间）"><Input type="datetime-local" step="0.001" /></Form.Item>
+        <Form.Item name="dueAt" label="培训截止时间（本地时间）"><Input type="datetime-local" step="0.001" /></Form.Item>
+      </Space>
+      <Form.Item name={quick ? 'courseVersionIds' : 'templateVersionId'} label={quick ? '课程版本' : '培养模板版本'}>
+        <Select mode={quick ? 'multiple' : undefined} maxCount={quick ? 10 : undefined} allowClear loading={definitions.isFetching}
+          options={definitionOptions} disabled={busy || Boolean(definitions.error)}
+          showSearch={{ filterOption: false, onSearch: (value) => setDefinitionKeyword(value.trim()) }} />
+      </Form.Item>
+      <Form.Item name="employeeIds" label="参与员工">
+        <Select mode="multiple" maxCount={1000} allowClear loading={staff.isFetching} disabled={busy || Boolean(staff.error)} options={employeeOptions}
+          showSearch={{ filterOption: false, onSearch: (value) => setStaffKeyword(value.trim()) }} placeholder="按姓名或工号搜索员工" />
+      </Form.Item>
+      {!quick && <>
+        <Form.Item name="approverId" label="审批人">
+          <AssigneeSelect planId={plan.id} revision={plan.revision} kind="APPROVER" label="审批人" disabled={busy} />
+        </Form.Item>
+        <Form.Item name="mentorId" label="默认导师">
+          <AssigneeSelect planId={plan.id} revision={plan.revision} kind="MENTOR" label="默认导师" disabled={busy} />
+        </Form.Item>
+        <Form.Item name="reviewGraceDays" label="审核宽限天数"><InputNumber min={0} max={4294967295} precision={0} /></Form.Item>
+      </>}
+      <Space>
+        <Button type="primary" htmlType="submit" disabled={!dirty || busy} loading={saving.isLoading}>保存草稿</Button>
+        <Button disabled={dirty || busy || !plan.draft.selection} loading={previewState.isLoading} onClick={() => {
+          submitting.reset();
+          if (plan.draft.selection) void preview({ planId: plan.id, revision: plan.revision, selection: plan.draft.selection });
+        }}>预览名单</Button>
+        <Button disabled={busy} onClick={() => {
+          if (dirty && !window.confirm('重新加载会放弃未保存的修改。继续吗？')) return;
+          setLoading(true);
+          setLoadError(undefined);
+          void reload().then((data) => { accept(data); saving.reset(); }).catch(setLoadError).finally(() => setLoading(false));
+        }}>加载最新草稿</Button>
+      </Space>
+    </Form>
+    {previewState.data && <Card title={`名单预览 · ${previewState.data.count} 人`}>
+      <Typography.Text>有效至 {new Date(previewState.data.expiresAt).toLocaleString()}</Typography.Text>
+      <List size="small" dataSource={previewState.data.sample} renderItem={(employee) => <List.Item>{employee.displayName}</List.Item>} />
+      {plan.allowedCommands.includes('SUBMIT') && <Button type="primary" disabled={busy || dirty} loading={submitting.isLoading} onClick={async () => {
+        if (!previewState.data) return;
+        const result = await submit({ id: plan.id, revision: plan.revision, previewId: previewState.data.previewId });
+        if (result.data) onTransition(result.data);
+      }}>确认名单并提交审批</Button>}
+      {plan.allowedCommands.includes('DIRECT_PUBLISH') && <Popconfirm title="确认名单并直接下发培训？" onConfirm={async () => {
+        const selection = previewState.data;
+        if (!selection) return;
+        const response = await publish({ id: plan.id, revision: plan.revision, previewId: selection.previewId,
+          key: keyFor(plan.revision + ':' + selection.previewId) });
+        if (response.data) {
+          onTransition({ ...plan, ...response.data, draft: null, allowedCommands: [], memberCount: selection.count });
+          void reload().then(onTransition).catch(() => undefined);
+        }
+      }}><Button type="primary" disabled={busy || dirty} loading={publishing.isLoading}>确认名单并直接下发</Button></Popconfirm>}
+    </Card>}
+    <Modal open={blocker.state === 'blocked'} title="放弃未保存的计划修改？"
+      onOk={() => blocker.proceed?.()} onCancel={() => blocker.reset?.()} />
+  </Space>;
+}
+
+function ApprovalList({ canCreate }: { canCreate: boolean }) {
+  const [page, setPage] = useState(1);
+  const [group, setGroup] = useState<'PENDING' | 'HISTORY'>('PENDING');
+  const result = usePlanApprovalsQuery({ page, group }, { refetchOnMountOrArgChange: true });
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    {canCreate && <Link to={root}>我的培训计划</Link>}
+    <Select aria-label="审批范围" value={group} options={[{ value: 'PENDING', label: '待审批' }, { value: 'HISTORY', label: '审批历史' }]}
+      onChange={(value) => { setGroup(value); setPage(1); }} />
+    <PlanError error={result.error} />
+    <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
+      columns={[
+        { title: '计划', render: (_, plan) => plan.status === 'DRAFT' ? plan.name : <Link to={root + '/' + plan.id}>{plan.name}</Link> },
+        { title: '当前状态', render: (_, plan) => statuses[plan.status] ?? plan.status },
+        { title: '培训截止时间', render: (_, plan) => plan.dueAt ? new Date(plan.dueAt).toLocaleString() : '—' },
+      ]} />
+    <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+  </Space>;
+}
+
+function PublishProgress({ id, onStatus }: { id: string; onStatus: (status: string) => void }) {
+  const cached = usePublishJobState(id).data?.status;
+  const terminal = cached === 'FAILED' || cached === 'SUCCEEDED';
+  const query = usePublishJobQuery(id, { pollingInterval: terminal ? 0 : 1000, refetchOnMountOrArgChange: true });
+  const [retry, retryState] = useRetryPublishJobMutation();
+  const keyFor = useCommandKey();
+  const job = query.error ? undefined : query.currentData;
+  const status = job?.status;
+  useEffect(() => {
+    if (!status) return;
+    onStatus(status);
+  }, [onStatus, status]);
+  return <Card title="下发进度" loading={query.isLoading}>
+    <Space orientation="vertical">
+      <PlanError error={query.error ?? retryState.error} />
+      <Button disabled={query.isFetching || retryState.isLoading} onClick={() => { void query.refetch(); }}>刷新下发进度</Button>
+      {job && <>
+        <Typography.Text>{jobStatuses[job.status] ?? job.status} · {job.successCount} / {job.expectedCount ?? '—'} 人</Typography.Text>
+        {job.failureReason && <Alert showIcon type="error" title={failureLabels[job.failureReason] ?? job.failureReason} />}
+        {job.allowedCommands.includes('RETRY') && <Button loading={retryState.isLoading} disabled={query.isFetching} onClick={async () => {
+          const result = await retry({ id, expectedAttempt: job.attempt, key: keyFor(String(job.attempt)) });
+          if (result.data) onStatus(result.data.status);
+        }}>重试下发</Button>}
+      </>}
+    </Space>
+  </Card>;
+}
+
+function FrozenPlan({ plan, onTransition, canApprove, reload }: {
+  plan: PlanDetail; onTransition: (value: PlanDetail) => void; canApprove: boolean; reload: () => Promise<PlanDetail>;
+}) {
+  const [selection, setSelection] = useState<'approve' | 'reject' | 'withdraw'>();
+  const [reason, setReason] = useState('');
+  const [memberPage, setMemberPage] = useState(1);
+  const [refreshError, setRefreshError] = useState<unknown>();
+  const [decide, state] = useDecidePlanMutation();
+  const [publish, publishing] = usePublishTrainingPlanMutation();
+  const keyFor = useCommandKey();
+  const owner = useGetCurrentUserQuery().data?.id === plan.ownerId;
+  const members = usePlanMembersQuery({ id: plan.id, page: memberPage }, { skip: !plan.memberCount });
+  const reasonNeeded = selection === 'reject' || selection === 'withdraw';
+  const dateLabel = (value: string | null) => value ? new Date(value).toLocaleString() : '—';
+  const close = () => { setSelection(undefined); setReason(''); state.reset(); };
+  const refresh = useCallback(() => {
+    void reload().then((value) => { setRefreshError(undefined); onTransition(value); }).catch(setRefreshError);
+  }, [onTransition, reload]);
+  const syncJobStatus = useCallback((status: string) => {
+    const mapped = status === 'SUCCEEDED' ? 'ACTIVE' : status === 'FAILED' ? 'PUBLISH_FAILED' : 'PUBLISHING';
+    if (mapped !== plan.status) refresh();
+  }, [plan.status, refresh]);
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space>
+      <Link to={owner || !canApprove ? root : root + '/approvals'}>返回列表</Link>
+      <Button onClick={refresh} disabled={publishing.isLoading || state.isLoading}>刷新计划</Button>
+    </Space>
+    <Typography.Title level={3}>{plan.name} · {statuses[plan.status] ?? plan.status}</Typography.Title>
+    <PlanError error={refreshError} />
+    <Card title="计划摘要">
+      <Space orientation="vertical">
+        <Typography.Text>冻结成员 {plan.memberCount} 人</Typography.Text>
+        <Typography.Text>开始时间 {dateLabel(plan.startAt)}</Typography.Text>
+        <Typography.Text>培训截止 {dateLabel(plan.dueAt)}</Typography.Text>
+        <Typography.Text>审核截止 {dateLabel(plan.reviewUntil)}</Typography.Text>
+        {plan.templateVersionId && <Typography.Text>模板版本 {plan.templateVersionId}</Typography.Text>}
+      </Space>
+    </Card>
+    {plan.memberCount > 0 && <Card title="冻结名单">
+      <PlanError error={members.error} />
+      <Table rowKey="id" pagination={false} loading={members.isFetching} dataSource={members.error ? [] : members.currentData?.items}
+        columns={[
+          { title: '员工', dataIndex: 'employeeName' },
+          { title: '冻结部门', dataIndex: 'deptSnapshotName' },
+          { title: '任务数', dataIndex: 'totalCount' },
+        ]} />
+      <Pagination current={memberPage} total={members.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setMemberPage} />
+    </Card>}
+    <Card title="审批记录">
+      <List dataSource={plan.approvals} renderItem={(entry) => <List.Item>
+        <Space orientation="vertical">
+          <Typography.Text>{actions[entry.action]} · {dateLabel(entry.createdAt)}</Typography.Text>
+          {entry.reason && <Typography.Text>{entry.reason}</Typography.Text>}
+        </Space>
+      </List.Item>} />
+    </Card>
+    <PlanError error={publishing.error} />
+    {owner && plan.jobId && <PublishProgress key={plan.jobId} id={plan.jobId} onStatus={syncJobStatus} />}
+    {plan.allowedCommands.includes('PUBLISH') && <Popconfirm title="确认下发已经批准的培训计划？" onConfirm={async () => {
+      const result = await publish({ id: plan.id, revision: plan.revision, key: keyFor(String(plan.revision)) });
+      if (result.data) {
+        onTransition({ ...plan, ...result.data, allowedCommands: [] });
+        void reload().then(onTransition).catch(() => undefined);
+      }
+    }}><Button type="primary" loading={publishing.isLoading}>下发培训</Button></Popconfirm>}
+    <Space>{(['approve','reject','withdraw'] as const).filter((action) => plan.allowedCommands.includes(action.toUpperCase()))
+      .map((action) => <Button key={action} type={action === 'approve' ? 'primary' : 'default'}
+        onClick={() => setSelection(action)}>{actions[action.toUpperCase() as 'APPROVE' | 'REJECT' | 'WITHDRAW']}</Button>)}</Space>
+    <Modal title={selection ? actions[selection.toUpperCase() as 'APPROVE' | 'REJECT' | 'WITHDRAW'] : undefined} open={Boolean(selection)}
+      confirmLoading={state.isLoading} okButtonProps={{ disabled: reasonNeeded && !reason.trim() }}
+      onCancel={() => { if (!state.isLoading) close(); }}
+      onOk={async () => {
+        if (!selection) return;
+        const result = await decide({ id: plan.id, revision: plan.revision, action: selection, ...(reasonNeeded ? { reason } : {}) });
+        if (result.data) { close(); onTransition(result.data); }
+      }}>
+      <PlanError error={state.error} />
+      {reasonNeeded && <Input.TextArea aria-label="原因" placeholder="请填写原因" maxLength={500} value={reason}
+        disabled={state.isLoading} onChange={(event) => setReason(event.target.value)} />}
+    </Modal>
+  </Space>;
+}
+
+function PlanDetails({ id }: { id: string }) {
+  const [load, query] = useLazyPlanQuery();
+  const [initial, setInitial] = useState<PlanDetail>();
+  const canApprove = Boolean(useGetCurrentUserQuery().data?.permissionCodes.includes('training:plan:approve'));
+  const reload = useCallback(() => load(id).unwrap(), [id, load]);
+  useEffect(() => {
+    let active = true;
+    void reload().then((value) => { if (active) setInitial(value); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [reload]);
+  if (query.error && 'status' in query.error && [401, 403, 404].includes(Number(query.error.status))) {
+    return <PlanError error={query.error} />;
+  }
+  if (!initial) return query.error ? <Space orientation="vertical">
+    <PlanError error={query.error} />
+    <Button loading={query.isFetching} onClick={() => { void reload().then(setInitial).catch(() => undefined); }}>重试</Button>
+  </Space> : <Spin />;
+  return initial.draft ? <DraftEditor initial={{ ...initial, draft: initial.draft }} reload={reload}
+    onTransition={setInitial} /> : <FrozenPlan plan={initial} onTransition={setInitial} canApprove={canApprove} reload={reload} />;
+}
+
+function PlanRoute() {
+  const { id = '' } = useParams();
+  return <PlanDetails key={id} id={id} />;
+}
+
+export default function Plans() {
+  const { data } = useGetCurrentUserQuery();
+  const canCreate = Boolean(data?.permissionCodes.includes('training:plan:create'));
+  const canApprove = Boolean(data?.permissionCodes.includes('training:plan:approve'));
+  if (!canCreate && !canApprove) return <Alert type="warning" title="无培训计划权限" />;
+  return <Routes>
+    <Route index element={canCreate ? <PlanList canApprove={canApprove} /> : <ApprovalList canCreate={canCreate} />} />
+    {canCreate && <Route path="new" element={<CreatePlan />} />}
+    {canApprove && <Route path="approvals" element={<ApprovalList canCreate={canCreate} />} />}
+    <Route path=":id" element={<PlanRoute />} />
+  </Routes>;
+}

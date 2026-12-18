@@ -20,9 +20,12 @@ import { CourseFileUploadGuard, EltdFileController } from './resources/file.cont
 import { EltdFileService } from './resources/file.service';
 import { TemplateController } from './training/template.controller';
 import { TemplateService } from './training/template.service';
+import { PlanController } from './training/plan.controller';
+import { PlanService } from './training/plan.service';
+import { PublishQueue } from './training/publish-queue';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController, TemplateController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController, TemplateController, PlanController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -36,6 +39,8 @@ import { TemplateService } from './training/template.service';
     CourseFileUploadGuard,
     EltdFileService,
     TemplateService,
+    PlanService,
+    PublishQueue,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

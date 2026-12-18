@@ -1,9 +1,9 @@
-import { Injectable, OnModuleDestroy } from '@nestjs/common';
+import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ELTD_MIGRATIONS_TABLE } from './config';
 
 @Injectable()
-export class EltdDatabaseService implements OnModuleDestroy {
+export class EltdDatabaseService implements OnApplicationShutdown {
   private initialization?: Promise<DataSource>;
 
   constructor(private readonly source: DataSource) {}
@@ -35,7 +35,7 @@ export class EltdDatabaseService implements OnModuleDestroy {
     }
   }
 
-  async onModuleDestroy() {
+  async onApplicationShutdown() {
     await this.initialization?.catch(() => undefined);
     if (this.source.isInitialized) await this.source.destroy();
   }

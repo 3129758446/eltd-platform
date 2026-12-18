@@ -10,6 +10,7 @@ const Organization = lazy(() => import('./organization/Organization'));
 const CourseCategories = lazy(() => import('./resources/CourseCategories'));
 const Courses = lazy(() => import('./resources/Courses'));
 const Templates = lazy(() => import('./training/Templates'));
+const Plans = lazy(() => import('./training/Plans'));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
@@ -58,6 +59,8 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
               && <Link to="/admin/resources/courses">课程管理</Link>}
             {canManage(user) && user.globalPermissionCodes.includes('training:template:read')
               && <Link to="/admin/templates">培养模板</Link>}
+            {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve'].includes(code))
+              && <Link to={user.permissionCodes.includes('training:plan:create') ? '/admin/plans' : '/admin/plans/approvals'}>培训计划</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
             <Button loading={logoutState.isLoading} onClick={() => {
@@ -131,6 +134,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
+      <Route path="plans/*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
     </Route>
     <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
       <Route index element={<ServiceStatus />} />

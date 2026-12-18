@@ -13,7 +13,7 @@ type Version = TemplateCreateDto & {
 type Template = { id: string; name: string; positionId: string | null; status: 'ACTIVE' | 'INACTIVE' };
 const versions = `id, template_id AS templateId, version_no AS versionNo, status, revision,
   name_snapshot AS name, position_snapshot AS positionId, description`;
-const available = "cv.status = 'PUBLISHED' AND cv.content_blocked_at IS NULL AND c.status = 'ACTIVE'";
+export const availableCourseVersion = "cv.status = 'PUBLISHED' AND cv.content_blocked_at IS NULL AND c.status = 'ACTIVE'";
 const read = 'training:template:read';
 const manage = 'training:template:manage';
 const publish = 'training:template:publish';
@@ -29,7 +29,7 @@ export class TemplateService {
     if (!page.items.length) return page;
     const ids = page.items.map(({ id }) => id);
     const rows: { templateId: string; resourceId: string | null }[] = await access.tx.query(`
-      SELECT DISTINCT v.template_id AS templateId, IF(${available}, NULL, cv.id) AS resourceId
+      SELECT DISTINCT v.template_id AS templateId, IF(${availableCourseVersion}, NULL, cv.id) AS resourceId
       FROM template_versions v LEFT JOIN template_stages s ON s.template_version_id = v.id
       LEFT JOIN template_tasks t ON t.stage_id = s.id LEFT JOIN course_versions cv ON cv.id = t.course_version_id
       LEFT JOIN courses c ON c.id = cv.course_id
@@ -73,7 +73,7 @@ export class TemplateService {
     await access.requireAll(read);
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
-    const where = `WHERE ${available}${query.keyword ? ' AND LOCATE(?, cv.title) > 0' : ''}`;
+    const where = `WHERE ${availableCourseVersion}${query.keyword ? ' AND LOCATE(?, cv.title) > 0' : ''}`;
     const parameters = query.keyword ? [query.keyword] : [];
     const from = `FROM course_versions cv JOIN courses c ON c.id = cv.course_id ${where}`;
     const [[{ total }], items] = await Promise.all([
@@ -208,7 +208,7 @@ export class TemplateService {
     const ids = [...new Set(newReferences)].sort();
     if (!ids.length) return;
     const rows: { id: string; title: string; versionNo: number; available: number }[] = await tx.query(
-      `SELECT cv.id, cv.title, cv.version_no AS versionNo, (${available}) AS available
+      `SELECT cv.id, cv.title, cv.version_no AS versionNo, (${availableCourseVersion}) AS available
         FROM course_versions cv JOIN courses c ON c.id = cv.course_id WHERE cv.id IN (?) ORDER BY cv.id FOR UPDATE`, [ids],
     );
     validate(rows.length === ids.length, '部分课程版本不存在');

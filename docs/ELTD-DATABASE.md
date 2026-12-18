@@ -163,25 +163,32 @@ CHECK ((status = 'CLOSED') = (closed_at IS NOT NULL))
 
 到期扫描用计划 `(status,due_at,id)` 索引限定 PUBLISHING，再查其唯一发布作业。该扫描是 P0 的业务截止收敛。自动识别任意失联 Worker、租约和多副本调度仍属于 P1。
 
+派发扫描只自动创建 QUEUED/RETRY_PENDING 的缺失 Redis 记录。RUNNING 缺失派发且尚未到期时，保留数据库状态与检查点，由受控恢复命令递增 attempt 后重派。
+
 ### 受控 CLI 设计
 
-M2 交付独立命令入口 `node dist/eltd-job-ops.js`，实际产物路径由构建验收固定。CLI 只对运维人员开放，读取与 Worker 相同的隔离环境配置。运维身份来自受控部署凭据，操作者不能通过自由文本伪造审计身份。CLI 运行于独立进程，不启动调度器或消费者。
+M2 交付独立命令入口 `node dist/eltd-job-ops.js`。CLI 只对运维人员开放，读取与 Worker 相同的 MySQL 和 `ELTD_REDIS_URL` 配置。部署环境须显式启用 `ELTD_JOB_OPS_ENABLED=true` 并绑定 `ELTD_JOB_OPS_ACTOR_ID`。入口查验该账号启用并持有全局管理员角色。审计身份从受控配置读取，`--reason` 只记录处置理由。CLI 在独立进程运行。
 
 ```text
 node dist/eltd-job-ops.js inspect --job-id <uuid>
+node dist/eltd-job-ops.js pause
 node dist/eltd-job-ops.js recover --job-id <uuid> --expected-attempt <n> --action requeue --reason "<说明>"
 node dist/eltd-job-ops.js recover --job-id <uuid> --expected-attempt <n> --action fail --reason "<说明>" --apply
+node dist/eltd-job-ops.js resume
 ```
 
 | 步骤或命令 | 契约 |
 | --- | --- |
 | `inspect` | 只读。输出脱敏环境名、DB 作业类型/状态/attempt、计划状态/截止时间、计数及 BullMQ 当前派发 ID 和状态，必要时返回队列状态未知 |
+| `pause` / `resume` | 暂停或恢复本环境下发队列，暂停不取消正在处理的任务 |
 | `recover` 默认预检 | 要求 jobId、expectedAttempt、action、非空 reason。返回可执行性和拒绝原因，无数据库或队列写入 |
 | 执行前确认 | 暂停单 Worker 的消费和派发，确认无其他消费者、当前派发不存在或无运行中/可恢复执行，且能读取队列状态；状态无法确认时拒绝 apply。保存当前部署版本与 inspect 输出 |
 | `requeue --apply` | 仅允许已确认失联且可恢复的 RUNNING 作业。锁计划/作业重查状态和 expectedAttempt，截止前递增 attempt、回到 QUEUED、设置 next_dispatch_at、清除本次执行的结束及错误标记，保留原成功项和审计。发布的计划仍为 PUBLISHING。重启 Worker 用新派发 ID 投递，旧派发充当无效执行 |
 | `fail --apply` | 对已确认不能继续执行的失联或滞留作业终结并保留检查点。截止原因优先使用 `PUBLISH_DEADLINE_EXCEEDED`，其他永久处置记录 `OPERATOR_TERMINATED`；发布计划进入 PUBLISH_FAILED。相同订单的普通重试按失败分类及截止规则过滤 |
 | 输出与并发 | 执行输出 jobId、前后 attempt、状态、审计 ID 及稳定拒绝原因。exit 0 表示成功/预检可执行，2 为参数或状态冲突，3 为环境或依赖不可验证，1 为其他错误。重复 apply 被状态或 expectedAttempt 拦截 |
 | 恢复后验证 | 启动单 Worker，确认只有新 attempt 写入。检查成功项复用、最终逐成员任务集或明确终态、计划可见性与审计。恢复命令通过 Service 事务更新，不直接修改数据库或清空队列 |
+
+API 与 Worker 分开运行时，API 设置 `ELTD_PUBLISH_WORKER_ENABLED=false`，Worker 通过 `npm run start:eltd:worker` 启动。两者使用同一环境的数据库名作为 BullMQ 命名空间。派发 ID 使用「作业 UUID-执行轮次」。[BullMQ 作业 ID 与去重规则](https://docs.bullmq.io/guide/jobs/job-ids)
 
 普通业务重试仍通过 `POST /jobs/:id/retry`，仅可恢复且已进入终态 FAILED 的作业可用。CLI 不替代公开 API，也不允许强制激活或绕过发布时间。
 
