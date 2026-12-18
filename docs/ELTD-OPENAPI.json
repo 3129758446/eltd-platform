@@ -838,7 +838,42 @@
         }
       }
     },
+    "/api/v1/templates/course-options": {
+      "get": {
+        "operationId": "listTemplateCourseOptions",
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateCourseOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
+    "/api/v1/templates/position-options": {
+      "get": {
+        "operationId": "listTemplatePositionOptions",
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplatePositionOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
     "/api/v1/templates/{id}/versions": {
+      "get": {
+        "operationId": "listTemplateVersions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateVersionSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      },
       "post": {
         "operationId": "copyTemplateVersion",
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
@@ -1645,6 +1680,9 @@
       "CourseVersion": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"courseId":{"type":"string","format":"uuid"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"title":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/CourseVersionStatus"},"publishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"unpublishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"summary":{"type":"string","minLength":0,"maxLength":1000},"content":{"type":"string","minLength":0,"maxLength":200000},"estimatedMinutes":{"type":"integer","minimum":0,"maximum":1440},"fileIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":20,"uniqueItems":true},"contentBlockedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","courseId","versionNo","revision","title","status","publishedAt","unpublishedAt","summary","content","estimatedMinutes","fileIds","contentBlockedAt"],"additionalProperties":false},
       "TemplateCreate": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000}},"required":["name","positionId","description"],"additionalProperties":false},
       "TemplateCopy": {"type":"object","properties":{"sourceVersionId":{"type":"string","format":"uuid"}},"required":["sourceVersionId"],"additionalProperties":false},
+      "TemplatePositionOptionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","status"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "TemplateCourseOptionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["id","title","versionNo"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "TemplateVersionSummaryPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"templateId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/TemplateVersionStatus"},"versionNo":{"type":"integer","minimum":1,"maximum":4294967295},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"description":{"type":"string","minLength":0,"maxLength":1000}},"required":["id","templateId","status","versionNo","revision","name","positionId","description"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "TemplateCreated": {"type":"object","properties":{"templateId":{"type":"string","format":"uuid"},"versionId":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["templateId","versionId","revision"],"additionalProperties":false},
       "TemplateSummary": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"positionId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"},"usableForNewPlan":{"type":"boolean"},"unavailableResourceVersionIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true}},"required":["id","name","positionId","status","usableForNewPlan","unavailableResourceVersionIds"],"additionalProperties":false},
       "TemplateTaskDefinition": {"oneOf":[{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"sortOrder":{"type":"integer","minimum":1,"maximum":100},"type":{"const":"READ"},"courseVersionId":{"type":"string","format":"uuid"}},"required":["id","title","sortOrder","type","courseVersionId"],"additionalProperties":false},{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"sortOrder":{"type":"integer","minimum":1,"maximum":100},"type":{"const":"PRACTICE"},"instructions":{"type":"string","minLength":1,"maxLength":5000},"acceptanceCriteria":{"type":"string","minLength":1,"maxLength":5000}},"required":["id","title","sortOrder","type","instructions","acceptanceCriteria"],"additionalProperties":false}]},

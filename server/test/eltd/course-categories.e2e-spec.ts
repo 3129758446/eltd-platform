@@ -37,6 +37,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let writeOnly: string;
   let draftManager: string;
   let publisherOnly: string;
+  let templateManager: string;
   let fileDirectory: string;
   const previousFileDirectory = process.env.ELTD_FILE_DIR;
 
@@ -83,7 +84,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       return `Bearer ${body.data.accessToken}`;
     };
     const read = ['resource:read'];
-    const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read'];
+    const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read',
+      'training:template:read', 'training:template:manage', 'training:template:publish'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
@@ -91,6 +93,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     writeOnly = await createSession('draft-write-only', ['resource:course:manage']);
     draftManager = await createSession('draft-manager', [...read, 'resource:course:manage']);
     publisherOnly = await createSession('publisher-only', [...read, 'resource:course:publish']);
+    templateManager = await createSession('template-manager', ['training:template:read', 'training:template:manage']);
   }, 60_000);
 
   afterAll(async () => {
@@ -289,6 +292,72 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   const unpublish = (id: string, token = editor) => authPost(versionPath(id) + '/unpublish', token);
   const newVersion = async (courseId: string, sourceVersionId?: string) =>
     (await authPost(`${courses}/${courseId}/versions`).send({ sourceVersionId }).expect(201)).body.data;
+
+  it('returns minimal position options to template readers without exposing the organization endpoint', async () => {
+    const positionId = randomUUID();
+    await db!.query("INSERT INTO positions (id, code, name, status) VALUES (?, 'template-position', '培养岗位', 'ACTIVE')", [positionId]);
+    const path = '/api/v1/templates/position-options';
+    await http().get(path).expect(401);
+    await authGet(path, reader).expect(403);
+    await authGet(path, scopedEditor).expect(403);
+    await authGet('/api/v1/positions', templateManager).expect(403);
+    await authGet(path, templateManager).query({ page: 1, pageSize: 100 }).expect(200).expect(({ body }) => {
+      expect(body.data.items).toContainEqual({ id: positionId, name: '培养岗位', status: 'ACTIVE' });
+    });
+    await authPost('/api/v1/templates', templateManager)
+      .send({ name: '按岗位培养', positionId, description: '' }).expect(201);
+  });
+
+  it('freezes template versions, copies stable definitions to new IDs, and detects course downlisting', async () => {
+    const path = '/api/v1/templates';
+    const { course } = await courseFixture('培养任务');
+    const resource = await newVersion(course.id);
+    await http().put(versionPath(resource.id) + '/draft').set('Authorization', editor)
+      .send({ revision: 1, title: '阅读资源', summary: '', content: '# 正文', estimatedMinutes: 5, fileIds: [] }).expect(200);
+    await publish(resource.id).send({ revision: 2 }).expect(200);
+    const fields = { name: '新人培养', positionId: null, description: '' };
+    await authPost(path, reader).send(fields).expect(403);
+    await authPost(path, scopedEditor).send(fields).expect(403);
+    const created = (await authPost(path).send(fields).expect(201)).body.data;
+    const version = '/api/v1/template-versions/' + created.versionId;
+    const stage = { id: randomUUID(), title: '入职第一天', sortOrder: 1, suggestedDays: null, tasks: [
+      { id: randomUUID(), type: 'READ', title: '阅读规范', sortOrder: 1, courseVersionId: resource.id },
+      { id: randomUUID(), type: 'PRACTICE', title: '配置环境', sortOrder: 2, instructions: '安装工具', acceptanceCriteria: '运行通过' },
+    ] };
+    const save = (id = created.versionId) => http().put('/api/v1/template-versions/' + id + '/draft').set('Authorization', editor);
+    await authPost(version + '/publish').send({ revision: 1 }).expect(422);
+    await save().send({ ...fields, revision: 1, stages: [{ ...stage, sortOrder: 2 }] }).expect(422);
+    await save().send({ ...fields, revision: 1, stages: [stage] }).expect(200);
+    await save().send({ ...fields, revision: 1, stages: [stage] }).expect(409);
+    const released = (await authPost(version + '/publish').send({ revision: 2 }).expect(200)).body.data;
+    expect(released).toMatchObject({ status: 'PUBLISHED', revision: 3, stages: [stage] });
+    await save().send({ ...fields, revision: 3, stages: [] }).expect(409);
+    const listed = (await authGet(path).query({ keyword: fields.name }).expect(200)).body.data.items;
+    expect(listed).toEqual([expect.objectContaining({ id: created.templateId, usableForNewPlan: true })]);
+    await unpublish(resource.id).send({ revision: 3, reason: '课程内容更新' }).expect(200);
+    const after = (await authGet(path).query({ keyword: fields.name }).expect(200)).body.data.items;
+    expect(after[0]).toMatchObject({ usableForNewPlan: false, unavailableResourceVersionIds: [resource.id] });
+    expect((await authGet(version).expect(200)).body.data).toEqual(released);
+    const copy = (await authPost(`${path}/${created.templateId}/versions`)
+      .send({ sourceVersionId: created.versionId }).expect(201)).body.data;
+    const copyPath = '/api/v1/template-versions/' + copy.versionId;
+    const draft = (await authGet(copyPath).expect(200)).body.data;
+    expect(draft).toMatchObject({ versionNo: 2, revision: 1, status: 'DRAFT' });
+    expect(draft.stages[0].id).not.toBe(stage.id);
+    expect(draft.stages[0].tasks[0]).toMatchObject({ id: expect.not.stringMatching(stage.tasks[0].id), courseVersionId: resource.id });
+    const [readTask, practiceTask] = draft.stages[0].tasks;
+    const existingStage = { ...draft.stages[0], tasks: [{ ...practiceTask, sortOrder: 1 }] };
+    const addedStage = { ...draft.stages[0], id: randomUUID(), sortOrder: 2, tasks: [{ ...readTask, sortOrder: 1 }] };
+    const saveCopy = (stages: unknown[]) => save(copy.versionId).send({ ...fields, revision: 1, stages });
+    await saveCopy([existingStage, { ...addedStage, tasks: [{ ...readTask, id: randomUUID() }] }]).expect(409);
+    await saveCopy([existingStage, { ...addedStage, tasks: [addedStage.tasks[0], { ...readTask, id: randomUUID(), sortOrder: 2 }] }]).expect(409);
+    await saveCopy([existingStage, addedStage]).expect(200).expect(({ body }) => {
+      expect(body.data.stages[1].tasks[0]).toMatchObject({ id: readTask.id, courseVersionId: resource.id });
+    });
+    await authPost(copyPath + '/publish').send({ revision: 2 }).expect(409);
+    await authGet(path + '/course-options').query({ keyword: '阅读资源' }).expect(200)
+      .expect(({ body }) => expect(body.data.items).toEqual([]));
+  });
 
   it('requires an authorized publisher, current revision, active course and category, and saved nonblank content', async () => {
     const { course, category } = await courseFixture('发布校验');

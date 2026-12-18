@@ -83,11 +83,16 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 
 | 方法与路径 | 请求与响应要点 |
 | --- | --- |
-| GET / POST `/templates` | 按岗位、状态过滤。列表返回 `usableForNewPlan` 和授权范围内的不可用原因。创建返回模板和草稿版本 ID |
-| GET `/template-versions/:id` | 返回结构、revision、状态和可执行命令；私有定义通过相关计划授权读取 |
+| GET / POST `/templates` | 按岗位、状态、名称分页。按最新已发布版本计算 `usableForNewPlan` 和 `unavailableResourceVersionIds`。创建返回模板和草稿版本 ID |
+| GET `/templates/course-options` | 按版本标题搜索可引用的课程，仅返回已发布、未阻断、课程启用的版本 ID、标题和版本号 |
+| GET `/templates/position-options` | 按岗位名称分页，仅返回岗位 ID、名称、启停状态，供模板筛选和编辑读取 |
+| GET `/templates/:id/versions` | 按版本号倒序分页，返回版本基本信息，详情单独获取 |
+| GET `/template-versions/:id` | 返回结构、revision 和状态。私有定义通过相关计划授权读取 |
 | PUT `/template-versions/:id/draft` | `revision`、完整基本信息与 `stages[]`，每阶段含稳定 ID、顺序、标题与 `tasks[]`，任务按 READ/PRACTICE 校验字段 |
 | POST `/template-versions/:id/publish` | `revision`，检查任务结构与资源可用性并冻结 |
 | POST `/templates/:id/versions` | `sourceVersionId`，复制为新草稿，重建阶段与任务 ID |
+
+模板库和岗位选项使用全局 `training:template:read`。创建、保存和复制另需 `training:template:manage`，发布另需 `training:template:publish`。草稿可为空，最多 10 个阶段和总计 100 项任务。存在的阶段至少含一项任务，阶段与任务序号从 1 连续排列。同一任务 ID 可保留原有下架引用供修订，无论该任务是否移动阶段。新增任务或更换课程版本时须重新校验，发布前复验全部课程引用。
 | POST `/employees/selection-preview` | `planId,revision,selection` → `previewId,count,expiresAt,sample`，样本只包含授权可见字段 |
 
 `selection` 使用 `{mode:"EXPLICIT",ids:[]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。M2 首先实现 `EXPLICIT`、服务端预览以及提交时校验 `previewId`。M3 保持同一端点，扩展跨页选择、筛选全选及排除项。预览和名单接口统一使用 `deptId`。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数，不使用客户端估计。
