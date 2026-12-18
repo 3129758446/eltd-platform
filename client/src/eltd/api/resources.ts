@@ -11,6 +11,8 @@ export type CourseVersion = VersionSummary & {
   summary: string; content: string; estimatedMinutes: number; fileIds: string[]; contentBlockedAt: string | null;
 };
 export type CourseDraft = Pick<CourseVersion, 'revision' | 'title' | 'summary' | 'content' | 'estimatedMinutes' | 'fileIds'>;
+type PublicationCommand = { id: string; courseId: string; revision: number } &
+  ({ action: 'publish' } | { action: 'unpublish'; reason: string });
 type CategoryEdit = Partial<Pick<CourseCategory, 'name' | 'status'>>;
 const path = '/api/v1/course-categories';
 const coursesPath = '/api/v1/courses';
@@ -80,10 +82,21 @@ const resourceApi = eltdApi.injectEndpoints({
       invalidatesTags: (_result, error, { id, courseId }) => error
         ? [] : [{ type: 'CourseVersion', id }, { type: 'CourseVersion', id: courseId }],
     }),
+    changeCoursePublication: builder.mutation<CourseVersion, PublicationCommand>({
+      query: (command) => ({
+        url: versionsPath + '/' + command.id + '/' + command.action,
+        method: 'POST',
+        data: command.action === 'unpublish'
+          ? { revision: command.revision, reason: command.reason } : { revision: command.revision },
+      }),
+      invalidatesTags: (_result, error, { id, courseId }) => error
+        ? [] : [{ type: 'CourseVersion', id }, { type: 'CourseVersion', id: courseId }],
+    }),
   }),
 });
 
 export const {
   useCourseCategoriesQuery, useCategoryOptionsQuery, useSaveCourseCategoryMutation, useCoursesQuery, useCourseQuery,
   useSaveCourseMutation, useCourseVersionsQuery, useLazyCourseVersionQuery, useCreateCourseVersionMutation, useSaveCourseDraftMutation,
+  useChangeCoursePublicationMutation,
 } = resourceApi;

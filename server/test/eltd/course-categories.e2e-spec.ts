@@ -32,6 +32,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let scopedEditor: string;
   let unrelated: string;
   let writeOnly: string;
+  let draftManager: string;
+  let publisherOnly: string;
 
   const http = () => request(app!.getHttpServer());
   const list = (token = editor) => http().get(path).set('Authorization', token);
@@ -74,12 +76,14 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       return `Bearer ${body.data.accessToken}`;
     };
     const read = ['resource:read'];
-    const manage = [...read, 'resource:category:manage', 'resource:course:manage'];
+    const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
     unrelated = await createSession('existing-org-admin', ['org:manage']);
     writeOnly = await createSession('draft-write-only', ['resource:course:manage']);
+    draftManager = await createSession('draft-manager', [...read, 'resource:course:manage']);
+    publisherOnly = await createSession('publisher-only', [...read, 'resource:course:publish']);
   }, 60_000);
 
   afterAll(async () => {
@@ -269,5 +273,94 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     } finally {
       await runner.release();
     }
+  });
+
+  const publish = (id: string, token = editor) => authPost(versionPath(id) + '/publish', token);
+  const unpublish = (id: string, token = editor) => authPost(versionPath(id) + '/unpublish', token);
+  const newVersion = async (courseId: string, sourceVersionId?: string) =>
+    (await authPost(`${courses}/${courseId}/versions`).send({ sourceVersionId }).expect(201)).body.data;
+
+  it('requires an authorized publisher, current revision, active course and category, and saved nonblank content', async () => {
+    const { course, category } = await courseFixture('发布校验');
+    const added = await newVersion(course.id);
+    await publish(added.id, draftManager).send({ revision: 1 }).expect(403);
+    await publish(added.id, publisherOnly).send({ revision: 1 }).expect(403);
+    await publish(added.id, scopedEditor).send({ revision: 1 }).expect(403);
+    await publish(added.id).send({ revision: 1 }).expect(422);
+    await save(added.id).send(draft).expect(200);
+    await publish(added.id).send({ revision: 1 }).expect(409)
+      .expect(({ body }) => expect(body.data.reason).toBe('VERSION_CONFLICT'));
+    await patch(category.id).send({ status: 'INACTIVE' }).expect(200);
+    await publish(added.id).send({ revision: 2 }).expect(409);
+    await patch(category.id).send({ status: 'ACTIVE' }).expect(200);
+    const editCourse = () => http().patch(`${courses}/${course.id}`).set('Authorization', editor);
+    await editCourse().send({ status: 'INACTIVE' }).expect(200);
+    await publish(added.id).send({ revision: 2 }).expect(409);
+    await editCourse().send({ status: 'ACTIVE' }).expect(200);
+    await publish(added.id).send({ revision: 2 }).expect(200);
+  });
+
+  it('retains old published content, logs the down reason with its request ID, and never republishes a removed version', async () => {
+    const { course } = await courseFixture('发布历史');
+    const first = await newVersion(course.id);
+    await save(first.id).send(draft).expect(200);
+    const published = (await publish(first.id).send({ revision: 2 }).expect(200)).body;
+    expect(published.data).toMatchObject({ status: 'PUBLISHED', revision: 3, publishedAt: expect.any(String), unpublishedAt: null });
+    const copy = await newVersion(course.id, first.id);
+    await save(copy.id).send({ ...draft, content: '第二版正文' }).expect(200);
+    await publish(copy.id).send({ revision: 2 }).expect(200);
+    expect((await authGet(versionPath(first.id), reader).expect(200)).body.data.content).toBe(draft.content);
+    await unpublish(first.id, draftManager).send({ revision: 3, reason: '无权' }).expect(403);
+    await unpublish(first.id).send({ revision: 3, reason: ' ' }).expect(422);
+    const removed = (await unpublish(first.id).send({ revision: 3, reason: ' 内容已更新 ' }).expect(200)).body;
+    expect(removed.data).toMatchObject({
+      status: 'UNPUBLISHED', revision: 4, publishedAt: published.data.publishedAt, unpublishedAt: expect.any(String), content: draft.content,
+    });
+    await save(first.id).send({ ...draft, revision: 4 }).expect(409);
+    await publish(first.id).send({ revision: 4 }).expect(409);
+    await authGet(versionPath(first.id), reader).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'UNPUBLISHED', content: draft.content }));
+    const actor = (await authGet('/api/v1/auth/me').expect(200)).body.data.id;
+    const logs = await db!.query(`SELECT actor_id AS actorId, action, request_id AS requestId, safe_detail AS detail
+      FROM audit_logs WHERE resource_type = 'COURSE_VERSION' AND resource_id = ? ORDER BY action`, [first.id]);
+    expect(logs).toMatchObject([
+      { actorId: actor, action: 'PUBLISH', requestId: published.requestId },
+      { actorId: actor, action: 'UNPUBLISH', requestId: removed.requestId },
+    ]);
+    expect(typeof logs[1].detail === 'string' ? JSON.parse(logs[1].detail) : logs[1].detail).toEqual({
+      courseId: course.id, fromStatus: 'PUBLISHED', toStatus: 'UNPUBLISHED', revision: 4, reason: '内容已更新',
+    });
+  });
+
+  it('serializes publish against a simultaneous save of the same revision', async () => {
+    const { course } = await courseFixture('发布并发');
+    const version = await newVersion(course.id);
+    await save(version.id).send(draft).expect(200);
+    const [released, edited] = await Promise.all([
+      publish(version.id).send({ revision: 2 }),
+      save(version.id).send({ ...draft, revision: 2, content: '并发修改的正文' }),
+    ]);
+    expect([released.status, edited.status].sort()).toEqual([200, 409]);
+    const { body: { data } } = await authGet(versionPath(version.id)).expect(200);
+    expect(data).toMatchObject(released.status === 200
+      ? { status: 'PUBLISHED', revision: 3, content: draft.content }
+      : { status: 'DRAFT', revision: 3, content: '并发修改的正文' });
+    const [{ total }] = await db!.query('SELECT COUNT(*) AS total FROM audit_logs WHERE resource_id = ?', [version.id]);
+    expect(Number(total)).toBe(released.status === 200 ? 1 : 0);
+  });
+
+  it('rolls back publication when the audit insert fails', async () => {
+    const { course } = await courseFixture('发布审计失败');
+    const version = await newVersion(course.id);
+    await save(version.id).send(draft).expect(200);
+    await db!.query(`CREATE TRIGGER test_audit_failure BEFORE INSERT ON audit_logs FOR EACH ROW
+      SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'simulated audit failure'`);
+    try {
+      await publish(version.id).send({ revision: 2 }).expect(500);
+    } finally {
+      await db!.query('DROP TRIGGER test_audit_failure');
+    }
+    await authGet(versionPath(version.id)).expect(200).expect(({ body }) =>
+      expect(body.data).toMatchObject({ status: 'DRAFT', revision: 2, publishedAt: null }));
   });
 });

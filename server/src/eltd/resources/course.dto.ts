@@ -21,8 +21,15 @@ export class CreateCourseVersionDto {
   @ValidateIf((_object, value) => value != null) @Uuid() sourceVersionId?: string | null;
 }
 
-export class SaveCourseDraftDto {
+export class CourseRevisionDto {
   @IsInt() @Min(1) @Max(4294967295) revision!: number;
+}
+
+export class UnpublishCourseVersionDto extends CourseRevisionDto {
+  @Text(500) reason!: string;
+}
+
+export class SaveCourseDraftDto extends CourseRevisionDto {
   @Text(120) title!: string;
   @IsString() @Length(0, 1000) summary!: string;
   @IsString() @Length(0, 200000) content!: string;

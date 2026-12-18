@@ -4,10 +4,10 @@ import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
 import {
   useCategoryOptionsQuery, useCourseQuery, useLazyCourseVersionQuery, useCourseVersionsQuery,
-  useCreateCourseVersionMutation, useSaveCourseDraftMutation,
+  useChangeCoursePublicationMutation, useCreateCourseVersionMutation, useSaveCourseDraftMutation,
 } from '../api/resources';
 import type { CourseDraft, CourseVersion, VersionSummary } from '../api/resources';
-import { QueryError } from '../organization/fields';
+import { Editor, QueryError } from '../organization/fields';
 import { WorkspaceDraftContext } from '../workspace-draft';
 
 const coursesPath = '/admin/resources/courses';
@@ -61,9 +61,12 @@ function Markdown({ content }: { content: string }) {
   </Card>;
 }
 
-function DraftEditor({ version, reload }: { version: CourseVersion; reload: () => Promise<CourseVersion> }) {
+function DraftEditor({
+  version, reload, publisher, eligible,
+}: { version: CourseVersion; reload: () => Promise<CourseVersion>; publisher: boolean; eligible: boolean }) {
   const [form] = Form.useForm<DraftFields>();
   const [save, saving] = useSaveCourseDraftMutation();
+  const [publish, publishing] = useChangeCoursePublicationMutation();
   const [revision, setRevision] = useState(version.revision);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
@@ -71,7 +74,8 @@ function DraftEditor({ version, reload }: { version: CourseVersion; reload: () =
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<unknown>();
   const preview = Form.useWatch('content', form) ?? version.content;
-  const conflict = saving.error && 'reason' in saving.error && saving.error.reason === 'VERSION_CONFLICT';
+  const error = saving.error ?? publishing.error;
+  const conflict = error && 'reason' in error && error.reason === 'VERSION_CONFLICT';
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     (workspaceDraft?.isDirty() ?? dirty) && currentLocation.pathname !== nextLocation.pathname);
 
@@ -114,6 +118,7 @@ function DraftEditor({ version, reload }: { version: CourseVersion; reload: () =
     try {
       reset(await reload());
       saving.reset();
+      publishing.reset();
       setSaved(false);
     } catch (error) {
       setReloadError(error);
@@ -124,7 +129,8 @@ function DraftEditor({ version, reload }: { version: CourseVersion; reload: () =
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Form<DraftFields> form={form} layout="vertical" initialValues={version} onFinish={submit}
-      disabled={saving.isLoading || reloading} onValuesChange={() => { markDirty(true); setSaved(false); }}>
+      disabled={saving.isLoading || reloading || publishing.isLoading || publishing.isSuccess}
+      onValuesChange={() => { markDirty(true); setSaved(false); }}>
       <Form.Item label="版本标题" name="title" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Form.Item label="简介" name="summary"><Input.TextArea maxLength={1000} rows={3} /></Form.Item>
       <Form.Item label="预计学习时长（分钟）" name="estimatedMinutes" rules={[{ required: true, type: 'integer', min: 0, max: 1440 }]}>
@@ -136,10 +142,18 @@ function DraftEditor({ version, reload }: { version: CourseVersion; reload: () =
         {conflict && <Popconfirm title="加载最新草稿会替换当前表单内容" onConfirm={loadLatest}>
           <Button loading={reloading}>重新加载草稿</Button>
         </Popconfirm>}
+        {publisher && <Popconfirm title="发布此版本" description="发布后正文将只读，后续修订可复制为新草稿。"
+          onConfirm={async () => { await publish({ action: 'publish', id: version.id, courseId: version.courseId, revision }); }}
+          disabled={!eligible || dirty || !preview.trim() || Boolean(conflict)}>
+          <Button disabled={!eligible || dirty || !preview.trim() || Boolean(conflict) || publishing.isSuccess}
+            loading={publishing.isLoading}>发布版本</Button>
+        </Popconfirm>}
         <Typography.Text type="secondary">{saved ? '已保存 · ' : ''}修订 {revision}</Typography.Text>
       </Space>
     </Form>
-    <QueryError error={reloadError ?? saving.error} />
+    {publisher && <Typography.Text type="secondary">发布前须保存有正文的草稿，且课程及分类均在用。</Typography.Text>}
+    {publishing.isSuccess && <Alert type="success" title="版本已发布" />}
+    <QueryError error={reloadError ?? error} />
     <Markdown content={preview} />
     <Modal open={blocker.state === 'blocked'} title="草稿有未保存的修改"
       okText="放弃修改并离开" cancelText="继续编辑" okButtonProps={{ danger: true }}
@@ -149,12 +163,51 @@ function DraftEditor({ version, reload }: { version: CourseVersion; reload: () =
   </Space>;
 }
 
-export function CourseVersionPage({ editable }: { editable: boolean }) {
+export function CourseVersionPage({ editable, publisher }: { editable: boolean; publisher: boolean }) {
   const { courseId = '', versionId = '' } = useParams();
-  return <CourseVersionDetail key={versionId} courseId={courseId} versionId={versionId} editable={editable} />;
+  return <CourseVersionDetail key={versionId} courseId={courseId} versionId={versionId} editable={editable} publisher={publisher} />;
 }
 
-function CourseVersionDetail({ courseId, versionId, editable }: { courseId: string; versionId: string; editable: boolean }) {
+function PublishedVersion({ version, publisher, reload }: { version: CourseVersion; publisher: boolean; reload: () => Promise<CourseVersion> }) {
+  const [change, changing] = useChangeCoursePublicationMutation();
+  const [editing, setEditing] = useState<number>();
+  const [reloadError, setReloadError] = useState<unknown>();
+  const refresh = async () => {
+    try {
+      await reload();
+      setReloadError(undefined);
+    } catch (error) {
+      setReloadError(error);
+    }
+  };
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    {version.publishedAt && <Typography.Text>发布时间 {new Date(version.publishedAt).toLocaleString('zh-CN')}</Typography.Text>}
+    {version.unpublishedAt && <Typography.Text>下架时间 {new Date(version.unpublishedAt).toLocaleString('zh-CN')}</Typography.Text>}
+    {publisher && version.status === 'PUBLISHED' && <Space wrap>
+      <Button danger disabled={changing.isSuccess} onClick={() => setEditing(version.revision)}>下架版本</Button>
+      {changing.error && <Button onClick={() => void refresh()}>刷新版本</Button>}
+    </Space>}
+    {changing.isSuccess && <Alert type="success" title="版本已下架" />}
+    <QueryError error={reloadError} />
+    {publisher && editing !== undefined && version.status === 'PUBLISHED' &&
+      <Editor<{ reason: string }> title="下架版本" initial={{}} close={() => setEditing(undefined)}
+        save={({ reason }) => change({
+          action: 'unpublish', id: version.id, courseId: version.courseId, revision: editing, reason,
+        }).unwrap()}>
+        <Alert type="info" title="下架后此版本将停止用于新的培训引用，并保留历史正文。" />
+        <Form.Item name="reason" label="下架理由" rules={[{ required: true, whitespace: true }]}>
+          <Input.TextArea maxLength={500} rows={3} />
+        </Form.Item>
+      </Editor>}
+    <Typography.Paragraph>{version.summary}</Typography.Paragraph>
+    <Typography.Text>预计 {version.estimatedMinutes} 分钟</Typography.Text>
+    <Markdown content={version.content} />
+  </Space>;
+}
+
+function CourseVersionDetail({ courseId, versionId, editable, publisher }: {
+  courseId: string; versionId: string; editable: boolean; publisher: boolean;
+}) {
   const [load, { currentData, error }] = useLazyCourseVersionQuery();
   const [authorized, setAuthorized] = useState(false);
   useEffect(() => {
@@ -166,6 +219,10 @@ function CourseVersionDetail({ courseId, versionId, editable }: { courseId: stri
   }, [load, versionId]);
 
   const version = authorized ? currentData : undefined;
+  const checkEligibility = publisher && version?.status === 'DRAFT';
+  const { currentData: course } = useCourseQuery(courseId, { skip: !checkEligibility });
+  const { currentData: categories } = useCategoryOptionsQuery(undefined, { skip: !checkEligibility });
+  const eligible = course?.status === 'ACTIVE' && categories?.some(({ id, status }) => id === course.categoryId && status === 'ACTIVE');
   const unavailable = error && 'status' in error && [401, 403, 404].includes(Number(error.status));
   const cannotReadDraft = version?.status === 'DRAFT' && !editable;
   return <Space orientation="vertical" style={{ width: '100%' }}>
@@ -177,10 +234,8 @@ function CourseVersionDetail({ courseId, versionId, editable }: { courseId: stri
       <Typography.Title level={3}>{version.title} · v{version.versionNo}</Typography.Title>
       <Typography.Text>{statusLabels[version.status]}</Typography.Text>
       {editable && version.status === 'DRAFT'
-        ? <DraftEditor key={version.id} version={version} reload={() => load(versionId).unwrap()} />
-        : <><Typography.Paragraph>{version.summary}</Typography.Paragraph>
-          <Typography.Text>预计 {version.estimatedMinutes} 分钟</Typography.Text>
-          <Markdown content={version.content} /></>}
+        ? <DraftEditor key={version.id} version={version} reload={() => load(versionId).unwrap()} publisher={publisher} eligible={Boolean(eligible)} />
+        : <PublishedVersion key={version.id} version={version} publisher={publisher} reload={() => load(versionId).unwrap()} />}
     </>)}
   </Space>;
 }

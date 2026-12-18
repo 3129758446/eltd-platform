@@ -78,9 +78,10 @@ export default function Courses() {
   const { data: user } = useGetCurrentUserQuery();
   if (!user?.permissionCodes.includes('resource:read')) return <Alert type="warning" title="没有培训资源查看权限" />;
   const editable = user.globalPermissionCodes.includes('resource:course:manage');
+  const publisher = editable && user.globalPermissionCodes.includes('resource:course:publish');
   return <Routes>
     <Route index element={<CourseList editable={editable} />} />
     <Route path=":courseId/versions" element={<CourseVersionList editable={editable} />} />
-    <Route path=":courseId/versions/:versionId" element={<CourseVersionPage editable={editable} />} />
+    <Route path=":courseId/versions/:versionId" element={<CourseVersionPage editable={editable} publisher={publisher} />} />
   </Routes>;
 }

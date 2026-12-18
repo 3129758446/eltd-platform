@@ -34,7 +34,7 @@ async function bootstrapAdmin() {
       await tx.query(`INSERT INTO role_permissions (role_id, permission_id)
         SELECT ?, p.id FROM permissions p WHERE p.code IN (
           'org:read','org:manage','employee:read','employee:manage','employee:bind','system:users','system:roles',
-          'resource:read','resource:category:manage','resource:course:manage'
+          'resource:read','resource:category:manage','resource:course:manage','resource:course:publish'
         ) ON DUPLICATE KEY UPDATE role_id = role_id`, [role.id]);
     });
     console.log('ELTD 初始管理员已创建');

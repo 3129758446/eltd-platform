@@ -3,7 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
 import { ListFilter, OrganizationAccess, conflict, forbidden, notFound, validate } from '../organization/organization-access';
 import { PageDto, Status } from '../organization/organization.dto';
-import { CourseListDto, CreateCourseDto, CreateCourseVersionDto, SaveCourseDraftDto, UpdateCourseDto } from './course.dto';
+import {
+  CourseListDto, CreateCourseDto, CreateCourseVersionDto, SaveCourseDraftDto, UnpublishCourseVersionDto, UpdateCourseDto,
+} from './course.dto';
 
 type Course = { id: string; title: string; categoryId: string; status: Status };
 type VersionSummary = {
@@ -15,6 +17,7 @@ type Version = VersionSummary & {
 };
 
 const managePermission = 'resource:course:manage';
+const publicationPermission = 'resource:course:publish';
 const courseFields = 'id, title, category_id AS categoryId, status';
 const versionFields = `id, course_id AS courseId, version_no AS versionNo, revision, title, status,
   published_at AS publishedAt, unpublished_at AS unpublishedAt`;
@@ -80,7 +83,7 @@ export class EltdCourseService {
     await this.requireActiveCategory(access, course.categoryId);
     let source: Version | undefined;
     if (dto.sourceVersionId) {
-      source = await this.findVersion(access, dto.sourceVersionId, courseId);
+      source = await this.findVersion(access, dto.sourceVersionId, { courseId });
       if (source.contentBlockedAt) conflict('已阻断的版本不能复制');
     }
     const [{ latest }]: { latest: number }[] = await access.tx.query(
@@ -99,15 +102,63 @@ export class EltdCourseService {
     validate(dto.fileIds.length === 0, '附件将在后续切片开放，fileIds 当前须为空数组');
     const current = await this.findVersion(access, id);
     if (current.status !== 'DRAFT') conflict('只能修改草稿版本');
-    if (current.revision !== dto.revision) throw apiError(409, 'VERSION_CONFLICT', '草稿已被更新，请先重新加载', 40901);
-    if (current.revision >= 4294967295) conflict('草稿修订数已达到上限');
+    this.requireRevision(current, dto.revision);
     const result: { affectedRows: number } = await access.tx.query(
       `UPDATE course_versions SET revision = revision + 1, title = ?, summary = ?, content = ?, estimated_minutes = ?
        WHERE id = ? AND status = 'DRAFT' AND revision = ?`,
       [dto.title, dto.summary, dto.content, dto.estimatedMinutes, id, dto.revision],
     );
-    if (result.affectedRows !== 1) throw apiError(409, 'VERSION_CONFLICT', '草稿已被更新，请先重新加载', 40901);
+    if (result.affectedRows !== 1) this.versionConflict();
     return { ...await this.findVersion(access, id), fileIds: [] };
+  }
+
+  async publish(access: OrganizationAccess, id: string, revision: number, requestId: string) {
+    await this.requireDraftAccess(access);
+    await access.requireAll(publicationPermission);
+    const current = await this.findVersion(access, id, { lock: true });
+    this.requireRevision(current, revision);
+    if (current.status !== 'DRAFT') conflict('只能发布草稿版本');
+    const course = await this.findCourse(access, current.courseId, true);
+    if (course.status !== 'ACTIVE') conflict('停用课程不能发布版本');
+    await this.requireActiveCategory(access, course.categoryId);
+    validate(current.content.trim().length > 0, '发布前须填写课程正文');
+    return this.applyPublication(access, current, 'PUBLISHED', requestId, null);
+  }
+
+  async unpublish(access: OrganizationAccess, id: string, dto: UnpublishCourseVersionDto, requestId: string) {
+    await this.requireDraftAccess(access);
+    await access.requireAll(publicationPermission);
+    const current = await this.findVersion(access, id, { lock: true });
+    this.requireRevision(current, dto.revision);
+    if (current.status !== 'PUBLISHED') conflict('只能下架已发布的版本');
+    return this.applyPublication(access, current, 'UNPUBLISHED', requestId, dto.reason);
+  }
+
+  private async applyPublication(
+    access: OrganizationAccess, current: Version, status: 'PUBLISHED' | 'UNPUBLISHED', requestId: string, reason: string | null,
+  ) {
+    const publish = status === 'PUBLISHED';
+    const timestamp = publish ? 'published_at = UTC_TIMESTAMP(3)' : 'unpublished_at = GREATEST(published_at, UTC_TIMESTAMP(3))';
+    const result: { affectedRows: number } = await access.tx.query(
+      `UPDATE course_versions SET status = ?, revision = revision + 1, ${timestamp}
+        WHERE id = ? AND status = ? AND revision = ?`,
+      [status, current.id, current.status, current.revision],
+    );
+    if (result.affectedRows !== 1) this.versionConflict();
+    await access.tx.query(`INSERT INTO audit_logs (id, actor_id, action, resource_type, resource_id, request_id, safe_detail, created_at)
+      VALUES (?, ?, ?, 'COURSE_VERSION', ?, ?, ?, UTC_TIMESTAMP(3))`,
+    [randomUUID(), access.actorId, publish ? 'PUBLISH' : 'UNPUBLISH', current.id, requestId,
+      JSON.stringify({ courseId: current.courseId, fromStatus: current.status, toStatus: status, revision: current.revision + 1, reason })]);
+    return { ...await this.findVersion(access, current.id), fileIds: [] };
+  }
+
+  private requireRevision(current: Version, revision: number) {
+    if (current.revision !== revision) this.versionConflict();
+    if (current.revision >= 4294967295) conflict('版本修订数已达到上限');
+  }
+
+  private versionConflict(): never {
+    throw apiError(409, 'VERSION_CONFLICT', '课程版本已被更新，请先重新加载', 40901);
   }
 
   private async findCourse(access: OrganizationAccess, id: string, lock = false) {
@@ -123,9 +174,9 @@ export class EltdCourseService {
     await access.requireAll(managePermission);
   }
 
-  private async findVersion(access: OrganizationAccess, id: string, courseId?: string) {
+  private async findVersion(access: OrganizationAccess, id: string, { courseId, lock }: { courseId?: string; lock?: boolean } = {}) {
     const [version]: Version[] = await access.tx.query(
-      `SELECT ${versionDetail} FROM course_versions WHERE id = ?` + (courseId ? ' AND course_id = ?' : ''),
+      `SELECT ${versionDetail} FROM course_versions WHERE id = ?` + (courseId ? ' AND course_id = ?' : '') + (lock ? ' FOR UPDATE' : ''),
       courseId ? [id, courseId] : [id],
     );
     if (!version) notFound();

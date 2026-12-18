@@ -5,6 +5,6 @@ export function apiError(status: number, reason: string, msg: string, code = sta
   return new HttpException({ code, msg, data: { reason }, requestId: randomUUID() }, status);
 }
 
-export function success<T>(data: T) {
-  return { code: 0, msg: 'success', data, requestId: randomUUID() };
+export function success<T>(data: T, requestId: string = randomUUID()) {
+  return { code: 0, msg: 'success', data, requestId };
 }
