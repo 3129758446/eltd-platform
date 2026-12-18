@@ -8,6 +8,7 @@ import { DataSource } from 'typeorm';
 import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
 import { hashPassword } from '../../src/eltd/auth/password';
 import { createEltdDataSource } from '../../src/eltd/database/config';
+import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
 import { EltdModule } from '../../src/eltd/eltd.module';
 
 const origin = 'http://127.0.0.1:5174';
@@ -91,6 +92,11 @@ describe('ELTD M1.3 course categories with MySQL', () => {
     await list(unrelated).expect(403);
     await list(reader).expect(200);
     await list(scopedEditor).expect(200);
+    const { body: scopedProfile } = await http().get('/api/v1/auth/me').set('Authorization', scopedEditor).expect(200);
+    expect(scopedProfile.data.permissionCodes).toContain('resource:category:manage');
+    expect(scopedProfile.data.globalPermissionCodes).not.toContain('resource:category:manage');
+    const { body: fullProfile } = await http().get('/api/v1/auth/me').set('Authorization', editor).expect(200);
+    expect(fullProfile.data.globalPermissionCodes).toContain('resource:category:manage');
     await create(reader).send({ name: 'Reader category' }).expect(403);
     await create(scopedEditor).send({ name: 'Scoped category' }).expect(403);
     const { body } = await create().send({ name: 'Managed category' }).expect(201);
@@ -123,5 +129,30 @@ describe('ELTD M1.3 course categories with MySQL', () => {
     const outcomes = await Promise.all(['Concurrent category', 'concurrent category'].map((name) => create().send({ name })));
     expect(outcomes.map(({ status }) => status).sort()).toEqual([201, 409]);
     expect(outcomes.find(({ status }) => status === 409)?.body).toMatchObject({ data: { reason: 'STATE_CONFLICT' } });
+  });
+
+  it('resumes against a compatible table and rejects drift in the status default and check expression', async () => {
+    const runner = db!.createQueryRunner();
+    const migrate = () => new CreateEltdCourseCategories1797503000000().up(runner);
+    const alter = (clause: string) => runner.query('ALTER TABLE course_categories ' + clause);
+    try {
+      await expect(migrate()).resolves.toBeUndefined();
+      await alter('ALTER COLUMN status DROP DEFAULT');
+      try {
+        await expect(migrate()).rejects.toThrow('默认值或状态约束');
+      } finally {
+        await alter("ALTER COLUMN status SET DEFAULT 'ACTIVE'");
+      }
+
+      await alter('DROP CHECK course_categories_chk_1, ADD CONSTRAINT course_categories_chk_1 CHECK (CHAR_LENGTH(status) > 0)');
+      try {
+        await expect(migrate()).rejects.toThrow('默认值或状态约束');
+      } finally {
+        await alter("DROP CHECK course_categories_chk_1, ADD CONSTRAINT course_categories_chk_1 CHECK (status COLLATE utf8mb4_bin IN ('ACTIVE', 'INACTIVE'))");
+      }
+      await expect(migrate()).resolves.toBeUndefined();
+    } finally {
+      await runner.release();
+    }
   });
 });

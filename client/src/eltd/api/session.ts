@@ -7,6 +7,7 @@ export interface CurrentUser {
   employeeId: string | null;
   roleCodes: string[];
   permissionCodes: string[];
+  globalPermissionCodes: string[];
 }
 
 export interface LoginSession {

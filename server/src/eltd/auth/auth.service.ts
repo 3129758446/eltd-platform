@@ -194,11 +194,12 @@ export class EltdAuthService {
   }
 
   private async publicUser(tx: EntityManager, account: Account) {
-    const grants: { roleCode: string; permissionCode: string | null }[] = await tx.query(
-      `SELECT r.code AS roleCode, p.code AS permissionCode
+    const grants: { roleCode: string; permissionCode: string | null; hasAllScope: number }[] = await tx.query(
+      `SELECT r.code AS roleCode, p.code AS permissionCode, (s.id IS NOT NULL) AS hasAllScope
        FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
        LEFT JOIN role_permissions rp ON rp.role_id = r.id
        LEFT JOIN permissions p ON p.id = rp.permission_id
+       LEFT JOIN role_scopes s ON s.user_role_id = ur.id AND s.scope_key = 'ALL:'
        WHERE ur.user_id = ? ORDER BY r.code, p.code`,
       [account.id],
     );
@@ -212,6 +213,8 @@ export class EltdAuthService {
       employeeId: employee?.id ?? null,
       roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
       permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
+      globalPermissionCodes: [...new Set(grants.flatMap(({ permissionCode, hasAllScope }) =>
+        permissionCode && hasAllScope ? [permissionCode] : []))],
     };
   }
 }

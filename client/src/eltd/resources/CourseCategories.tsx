@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Select, Space, Table, Typography } from 'antd';
+import { Alert, Button, Form, Input, Select, Space, Table, Typography, message } from 'antd';
 import { useGetCurrentUserQuery } from '../api';
 import type { ListQuery, Status } from '../api/organization';
 import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../api/resources';
@@ -11,14 +11,16 @@ function CategoryTable({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
   const { currentData, isFetching, error } = useCourseCategoriesQuery(query);
   const [save] = useSaveCourseCategoryMutation();
+  const [messages, messageContext] = message.useMessage();
   const [editing, setEditing] = useState<CourseCategory | 'create'>();
   const current = editing === 'create' ? undefined : editing;
 
   const submit = async ({ name, status }: { name: string; status?: Status }) => {
     const trimmed = name.trim();
     if (!current) {
-      await save({ name: trimmed }).unwrap();
+      const created = await save({ name: trimmed }).unwrap();
       setQuery((old) => ({ ...old, page: 1 }));
+      void messages.success(`已新增「${created.name}」`);
       return;
     }
     const changes: { name?: string; status?: Status } = {};
@@ -30,6 +32,7 @@ function CategoryTable({ editable }: { editable: boolean }) {
   };
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
+    {messageContext}
     <Typography.Title level={3}>课程分类</Typography.Title>
     <Space wrap>
       <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
@@ -49,7 +52,7 @@ function CategoryTable({ editable }: { editable: boolean }) {
         ) }] : []),
       ]}
     />
-    {editing && <Editor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
+    {editable && editing && <Editor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
       initial={current ?? {}} close={() => setEditing(undefined)} save={submit}>
       <Form.Item name="name" label="分类名称" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={120} />
@@ -64,5 +67,5 @@ export default function CourseCategories() {
   if (!user?.permissionCodes.includes('resource:read')) {
     return <Alert type="warning" showIcon title="没有培训资源查看权限" />;
   }
-  return <CategoryTable editable={user.permissionCodes.includes('resource:category:manage')} />;
+  return <CategoryTable editable={user.globalPermissionCodes?.includes('resource:category:manage') ?? false} />;
 }
