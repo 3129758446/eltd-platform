@@ -12,9 +12,11 @@ import { OrganizationTransactions } from './organization/organization-access';
 import { OrganizationController } from './organization/organization.controller';
 import { OrganizationService } from './organization/organization.service';
 import { OrganizationSystemService } from './organization/organization-system.service';
+import { EltdCourseCategoryController } from './resources/course-category.controller';
+import { EltdCourseCategoryService } from './resources/course-category.service';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -23,6 +25,7 @@ import { OrganizationSystemService } from './organization/organization-system.se
     OrganizationTransactions,
     OrganizationService,
     OrganizationSystemService,
+    EltdCourseCategoryService,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

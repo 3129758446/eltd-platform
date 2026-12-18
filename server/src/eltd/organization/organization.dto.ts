@@ -6,9 +6,9 @@ import {
 import { applyDecorators } from '@nestjs/common';
 
 export type Status = 'ACTIVE' | 'INACTIVE';
-const statuses: Status[] = ['ACTIVE', 'INACTIVE'];
-const Optional = () => ValidateIf((_object, value) => value !== undefined);
-const Text = (max: number) => applyDecorators(
+export const statuses: Status[] = ['ACTIVE', 'INACTIVE'];
+export const Optional = () => ValidateIf((_object, value) => value !== undefined);
+export const Text = (max: number) => applyDecorators(
   Transform(({ value }) => typeof value === 'string' ? value.trim() : value),
   IsString(), Length(1, max),
 );

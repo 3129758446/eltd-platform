@@ -96,7 +96,7 @@ describe('ELTD M1.2 organization with MySQL', () => {
     db = await createEltdDataSource(config).initialize();
     await interruptMigrationAfter('CREATE TABLE positions');
     await interruptMigrationAfter('INSERT INTO role_scopes');
-    expect(await db.runMigrations()).toHaveLength(1);
+    expect((await db.runMigrations()).map(({ name }) => name)).toContain('CreateEltdOrganization1797502000000');
     expect(await db.runMigrations()).toHaveLength(0);
     const module = await Test.createTestingModule({ imports: [EltdModule] })
       .overrideProvider(DataSource).useValue(db)
@@ -143,6 +143,7 @@ describe('ELTD M1.2 organization with MySQL', () => {
   });
 
   it('recovers an interrupted upgrade with an existing administrator and validates DTOs and unique codes', async () => {
+    await get('/course-categories').expect(200);
     await http().get(api + '/employees').expect(401);
     await get('/employees').query({ page: '1e2' }).expect(422);
     await post('/departments').send({ name: '缺失父级字段' }).expect(422);

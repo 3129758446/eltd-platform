@@ -48,7 +48,7 @@
 | GET / POST `/system/users` · PATCH `/system/users/:id` | 读取、建账号或管理账号状态 | 系统权限，限制岗位权限委派 |
 | GET / POST `/system/roles` · PATCH `/system/roles/:id` · GET `/system/permissions` | 角色及权限字典；角色更新指定 `permissionCodes` | 受授权操作，变更后重新计算有效权限 |
 | GET / PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 读取或替换 `{revision,grants}`，每项授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围。旧版本返回 `40901 / VERSION_CONFLICT` |
-| GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类查询、创建、修改与停用 | 资源管理权限 |
+| GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类分页、名称搜索、状态筛选、创建、修改与启停 | 查询需 `resource:read`，维护需全组织 `resource:category:manage` |
 | GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 资源视图或管理权限 |
 | GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 历史版本和正文受资源授权 |
 | PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑 |
@@ -62,6 +62,8 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 部门、岗位写入使用全组织 `org:manage`。岗位可由具备 `org:read` 的用户读取，作为公共字典用于员工筛选。账号绑定需全组织 `employee:bind` 和 `employee:manage`。账号与角色维护分别需要全组织 `system:users` 和 `system:roles`。角色委派者必须拥有角色现有及拟授予权限的全组织范围，内置管理员角色由初始化命令管理。部门循环、停用冲突及重复唯一值返回 `40902 / STATE_CONFLICT`。
 
 员工启停或更换绑定会影响账号身份。目标账号持有角色权限时，操作者还须具备全组织 `system:users` 以及目标账号各权限码的全组织范围。普通员工账号按员工权限及部门范围校验。当前账号和内置管理员账号受账号控制保护。
+
+分类是全组织共享字典。名称在去掉首尾空白后保存，唯一性按数据库排序规则校验，重复名称返回 `40902 / STATE_CONFLICT`。新建分类默认在用。停用保留原 ID，可通过状态查询并重新启用。名称查询按字面子串匹配，默认按名称分页。
 
 ## 3. M2 计划与学习主线
 

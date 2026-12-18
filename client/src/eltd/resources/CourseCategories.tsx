@@ -1,0 +1,68 @@
+import { useState } from 'react';
+import { Alert, Button, Form, Input, Select, Space, Table, Typography } from 'antd';
+import { useGetCurrentUserQuery } from '../api';
+import type { ListQuery, Status } from '../api/organization';
+import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../api/resources';
+import type { CourseCategory } from '../api/resources';
+import { Editor, ListFilters, QueryError } from '../organization/fields';
+import { statusLabel, statusOptions } from '../organization/options';
+
+function CategoryTable({ editable }: { editable: boolean }) {
+  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
+  const { currentData, isFetching, error } = useCourseCategoriesQuery(query);
+  const [save] = useSaveCourseCategoryMutation();
+  const [editing, setEditing] = useState<CourseCategory | 'create'>();
+  const current = editing === 'create' ? undefined : editing;
+
+  const submit = async ({ name, status }: { name: string; status?: Status }) => {
+    const trimmed = name.trim();
+    if (!current) {
+      await save({ name: trimmed }).unwrap();
+      setQuery((old) => ({ ...old, page: 1 }));
+      return;
+    }
+    const changes: { name?: string; status?: Status } = {};
+    if (trimmed !== current.name) changes.name = trimmed;
+    if (status && status !== current.status) changes.status = status;
+    if (!Object.keys(changes).length) return;
+    await save({ id: current.id, ...changes }).unwrap();
+    if (query.status || query.keyword) setQuery((old) => ({ ...old, page: 1 }));
+  };
+
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Typography.Title level={3}>课程分类</Typography.Title>
+    <Space wrap>
+      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      {editable && <Button type="primary" onClick={() => setEditing('create')}>新增分类</Button>}
+    </Space>
+    <QueryError error={error} />
+    <Table<CourseCategory> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+      pagination={{
+        current: query.page, pageSize: query.pageSize, total: currentData?.total,
+        onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })),
+      }}
+      columns={[
+        { title: '分类名称', dataIndex: 'name' },
+        { title: '状态', dataIndex: 'status', render: statusLabel },
+        ...(editable ? [{ title: '操作', render: (_: unknown, row: CourseCategory) => (
+          <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
+        ) }] : []),
+      ]}
+    />
+    {editing && <Editor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
+      initial={current ?? {}} close={() => setEditing(undefined)} save={submit}>
+      <Form.Item name="name" label="分类名称" rules={[{ required: true, whitespace: true }]}>
+        <Input maxLength={120} />
+      </Form.Item>
+      {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
+    </Editor>}
+  </Space>;
+}
+
+export default function CourseCategories() {
+  const { data: user } = useGetCurrentUserQuery();
+  if (!user?.permissionCodes.includes('resource:read')) {
+    return <Alert type="warning" showIcon title="没有培训资源查看权限" />;
+  }
+  return <CategoryTable editable={user.permissionCodes.includes('resource:category:manage')} />;
+}

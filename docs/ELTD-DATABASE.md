@@ -30,7 +30,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `refresh_tokens` | `id,user_id,family_id,token_hash,status,issued_at,expires_at,revoked_at?,replaced_by_id?` | UQ `token_hash`，IDX `(family_id,status)`、`(user_id,status)`，轮换和撤销同事务 |
 | `employees` | `id,employee_no,display_name,user_id?,dept_id,position_id,status,created_at` | UQ `employee_no`、`user_id`，IDX `(dept_id,status,id)`、`(position_id,status,id)`，创建时间用于员工列表排序 |
 | `organization_write_lock` | 单行 `id=1` | 组织、员工、账号和授权写入在同一事务中锁定该行，部门移动校验提交后的祖先链和 32 层上限 |
-| `course_categories` | `id,name,status` | UQ `name` |
+| `course_categories` | `id,name,status` | UQ `name`，IDX `(status,name,id)`，状态限制为 `ACTIVE/INACTIVE`，停用保留 ID |
 | `courses` | `id,category_id,title,status,created_by` | IDX `(category_id,status,id)` |
 | `course_versions` | `id,course_id,version_no,revision,title,summary,content,estimated_minutes,status,published_at?,unpublished_at?,content_blocked_at?` | UQ `(course_id,version_no)`。已发布正文不可变。普通下架改变新引用资格，独立的受控阻断字段影响历史内容访问，操作留痕 |
 | `files` | `id,owner_id,object_key,original_name,mime,size_bytes,purpose,status,expires_at?` | UQ `object_key`，IDX `(status,expires_at,id)`，对象键不作为下载凭证 |

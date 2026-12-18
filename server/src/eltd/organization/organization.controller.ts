@@ -1,6 +1,7 @@
-import { ArgumentMetadata, Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Put, Query, UsePipes, ValidationPipe } from '@nestjs/common';
-import { apiError, success } from '../auth/auth.errors';
+import { Body, Controller, Get, Headers, Param, Patch, Post, Put, Query, UsePipes } from '@nestjs/common';
+import { success } from '../auth/auth.errors';
 import { hashPassword } from '../auth/password';
+import { canonicalId as id, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions } from './organization-access';
 import { OrganizationService } from './organization.service';
 import { OrganizationSystemService } from './organization-system.service';
@@ -10,20 +11,8 @@ import {
   UpdateRoleDto, UpdateUserDto,
 } from './organization.dto';
 
-const invalidRequest = () => apiError(422, 'VALIDATION_FAILED', '请求字段不符合要求');
-
-class CanonicalUuidPipe extends ParseUUIDPipe {
-  async transform(value: string, metadata: ArgumentMetadata) {
-    return (await super.transform(value, metadata)).toLowerCase();
-  }
-}
-
-const id = new CanonicalUuidPipe({ exceptionFactory: invalidRequest });
-
 @Controller('api/v1')
-@UsePipes(new ValidationPipe({
-  transform: true, whitelist: true, forbidNonWhitelisted: true, exceptionFactory: invalidRequest,
-}))
+@UsePipes(eltdValidation)
 export class OrganizationController {
   constructor(
     private readonly work: OrganizationTransactions,
