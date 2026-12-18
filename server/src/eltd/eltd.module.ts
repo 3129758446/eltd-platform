@@ -16,9 +16,11 @@ import { EltdCourseCategoryController } from './resources/course-category.contro
 import { EltdCourseCategoryService } from './resources/course-category.service';
 import { EltdCourseController } from './resources/course.controller';
 import { EltdCourseService } from './resources/course.service';
+import { CourseFileUploadGuard, EltdFileController } from './resources/file.controller';
+import { EltdFileService } from './resources/file.service';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -29,6 +31,8 @@ import { EltdCourseService } from './resources/course.service';
     OrganizationSystemService,
     EltdCourseCategoryService,
     EltdCourseService,
+    CourseFileUploadGuard,
+    EltdFileService,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

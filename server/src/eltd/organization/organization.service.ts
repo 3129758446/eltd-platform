@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
+import { recordAudit } from '../common/audit';
 import { EntityManager } from 'typeorm';
 import {
   Department, ListFilter, OrganizationAccess, conflict, departmentSql, forbidden, notFound, revokeAccountSessions, unique, validate,
@@ -174,7 +175,7 @@ export class OrganizationService {
     return employee;
   }
 
-  async bind(access: OrganizationAccess, id: string, userId: string | null) {
+  async bind(access: OrganizationAccess, id: string, userId: string | null, requestId: string) {
     await access.requireAll('employee:bind');
     await access.requireAll('employee:manage');
     const employee = await this.findEmployee(access.tx, id);
@@ -188,6 +189,7 @@ export class OrganizationService {
       await access.requireAccountControl(userId);
     }
     await unique(() => access.tx.query('UPDATE employees SET user_id = ? WHERE id = ?', [userId, id]), '账号已绑定其他员工');
+    await recordAudit(access, requestId, 'BIND_EMPLOYEE_ACCOUNT', 'EMPLOYEE', id, { fromUserId: employee.userId, toUserId: userId });
     return { ...employee, userId };
   }
 

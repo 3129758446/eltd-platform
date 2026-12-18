@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import axios, { AxiosError } from 'axios';
 import { createAxiosBaseQuery } from '../src/eltd/api/axios-base-query.ts';
+import { eltdHttp, eltdSession } from '../src/eltd/api/session.ts';
 
 const context = (signal = new AbortController().signal) => ({ signal });
 const envelope = (data) => ({ code: 0, msg: 'success', requestId: 'test', data });
@@ -121,4 +122,28 @@ test('令牌过期时并发写入共享预刷新，每条写请求只发送一�
   assert.equal(rejected.error?.status, 401);
   assert.equal(refreshes, 1);
   assert.deepEqual(sent, ['/api/v1/employees', '/api/v1/employees/1/account']);
+});
+
+test('旧标签收到不同账号的续期结果时中止写请求', async () => {
+  const adapter = eltdHttp.defaults.adapter;
+  const first = { accessToken: 'first-account-token', expiresIn: 1, user: { id: 'first-account' } };
+  let writes = 0;
+  eltdSession.endTransition(first);
+  try {
+    eltdHttp.defaults.adapter = async (config) => {
+      assert.equal(config.url, '/api/v1/auth/refresh');
+      assert.equal(config.headers.get('X-ELTD-Account'), first.user.id);
+      return { data: envelope({ accessToken: 'other-account-token', expiresIn: 900, user: { id: 'other-account' } }) };
+    };
+    const query = createAxiosBaseQuery(axios.create({
+      adapter: async () => { writes += 1; return { data: envelope(null) }; },
+    }), eltdSession);
+    const result = await query({ url: '/api/v1/employees', method: 'POST' }, context(), {});
+    assert.equal(result.error?.reason, 'SESSION_CHANGED');
+    assert.equal(eltdSession.getAccessToken(), null);
+    assert.equal(writes, 0);
+  } finally {
+    eltdHttp.defaults.adapter = adapter;
+    eltdSession.endTransition(null);
+  }
 });

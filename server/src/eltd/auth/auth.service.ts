@@ -57,12 +57,13 @@ export class EltdAuthService {
     return session;
   }
 
-  async refresh(token: string) {
+  async refresh(token: string, expectedUserId?: string) {
     const db = await this.database.initialize();
     const tokenHash = tokenPattern.test(token) ? digest(token) : null;
     const [reference]: Pick<RefreshRow, 'user_id'>[] = tokenHash
       ? await db.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [tokenHash]) : [];
     if (!reference) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    this.requireExpectedUser(reference.user_id, expectedUserId);
 
     const result = await db.transaction(async (tx) => {
       // 认证写入按账号行串行化，轮换、登出及改密使用相同锁顺序。
@@ -85,15 +86,22 @@ export class EltdAuthService {
     return result;
   }
 
-  async logout(token: string) {
+  async logout(token: string, expectedUserId?: string) {
     if (!tokenPattern.test(token)) return;
     const db = await this.database.initialize();
     const [current]: RefreshRow[] = await db.query('SELECT * FROM refresh_tokens WHERE token_hash = ?', [digest(token)]);
     if (!current) return;
+    this.requireExpectedUser(current.user_id, expectedUserId);
     await db.transaction(async (tx) => {
       await this.lockAccount(tx, current.user_id);
       await this.revokeFamily(tx, current.family_id, new Date());
     });
+  }
+
+  private requireExpectedUser(actualUserId: string, expectedUserId?: string) {
+    if (expectedUserId !== undefined && actualUserId !== expectedUserId) {
+      throw apiError(401, 'SESSION_CHANGED', '浏览器账号已切换，请重新登录');
+    }
   }
 
   async me(authorization?: string, manager?: EntityManager) {
@@ -119,11 +127,11 @@ export class EltdAuthService {
     return account;
   }
 
-  async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string) {
+  async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string, refreshToken: string) {
     const actor = this.accessClaims(authorization);
     const db = await this.database.initialize();
     const passwordHash = await hashPassword(newPassword);
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
       const account = await this.lockAccount(tx, actor.userId);
       const [session]: { id: string }[] = await tx.query(
         "SELECT id FROM refresh_tokens WHERE user_id = ? AND family_id = ? AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(3)",
@@ -137,6 +145,9 @@ export class EltdAuthService {
       }
       await tx.query('UPDATE users SET password_hash = ?, authz_revision = authz_revision + 1 WHERE id = ?', [passwordHash, account.id]);
       await tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE user_id = ? AND status = 'ACTIVE'", [new Date(), account.id]);
+      if (!tokenPattern.test(refreshToken)) return false;
+      const [ownedCookie] = await tx.query('SELECT id FROM refresh_tokens WHERE user_id = ? AND token_hash = ?', [account.id, digest(refreshToken)]);
+      return Boolean(ownedCookie);
     });
   }
 

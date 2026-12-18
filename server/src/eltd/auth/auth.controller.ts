@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Header, Headers, HttpCode, Inject, Patch, Post, Req, Res, UsePipes, ValidationPipe } from '@nestjs/common';
+import { Body, Controller, Get, Header, Headers, HttpCode, HttpException, Inject, Patch, Post, Req, Res, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ELTD_AUTH_CONFIG, ELTD_REFRESH_COOKIE, EltdAuthConfig } from './auth.config';
 import { ChangePasswordDto, LoginDto } from './auth.dto';
@@ -40,11 +40,12 @@ export class EltdAuthController {
   async refresh(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     this.requireOrigin(request);
     try {
-      const { refreshToken, expiresAt, ...session } = await this.auth.refresh(this.readRefresh(request));
+      const { refreshToken, expiresAt, ...session } = await this.auth.refresh(this.readRefresh(request), request.get('X-ELTD-Account'));
       response.cookie(ELTD_REFRESH_COOKIE, refreshToken, { ...this.cookieOptions(), expires: expiresAt });
       return success(session);
     } catch (error) {
-      if (error instanceof Error && 'getStatus' in error && typeof error.getStatus === 'function' && error.getStatus() === 401) {
+      if (error instanceof HttpException && error.getStatus() === 401
+        && (error.getResponse() as { data?: { reason?: string } }).data?.reason !== 'SESSION_CHANGED') {
         response.clearCookie(ELTD_REFRESH_COOKIE, this.cookieOptions());
       }
       throw error;
@@ -56,7 +57,7 @@ export class EltdAuthController {
   @Header('Cache-Control', 'no-store')
   async logout(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     this.requireOrigin(request);
-    await this.auth.logout(this.readRefresh(request));
+    await this.auth.logout(this.readRefresh(request), request.get('X-ELTD-Account'));
     response.clearCookie(ELTD_REFRESH_COOKIE, this.cookieOptions());
     return success(null);
   }
@@ -72,10 +73,11 @@ export class EltdAuthController {
   async changePassword(
     @Headers('authorization') authorization: string | undefined,
     @Body() body: ChangePasswordDto,
+    @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ) {
-    await this.auth.changePassword(authorization, body.oldPassword, body.newPassword);
-    response.clearCookie(ELTD_REFRESH_COOKIE, this.cookieOptions());
+    const clearCookie = await this.auth.changePassword(authorization, body.oldPassword, body.newPassword, this.readRefresh(request));
+    if (clearCookie) response.clearCookie(ELTD_REFRESH_COOKIE, this.cookieOptions());
     return success(null);
   }
 

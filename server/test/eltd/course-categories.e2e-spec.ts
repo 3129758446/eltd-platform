@@ -1,5 +1,8 @@
 import '../../src/config/load-env';
 import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import mysql from 'mysql2/promise';
@@ -34,6 +37,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let writeOnly: string;
   let draftManager: string;
   let publisherOnly: string;
+  let fileDirectory: string;
+  const previousFileDirectory = process.env.ELTD_FILE_DIR;
 
   const http = () => request(app!.getHttpServer());
   const list = (token = editor) => http().get(path).set('Authorization', token);
@@ -41,6 +46,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   const patch = (id: string, token = editor) => http().patch(`${path}/${id}`).set('Authorization', token);
 
   beforeAll(async () => {
+    fileDirectory = await mkdtemp(join(tmpdir(), 'eltd-attachment-test-'));
+    process.env.ELTD_FILE_DIR = fileDirectory;
     owner = await mysql.createConnection(mysqlConfig);
     await owner.query(`CREATE DATABASE \`${schema}\` CHARACTER SET utf8mb4`);
     db = await createEltdDataSource({
@@ -76,7 +83,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       return `Bearer ${body.data.accessToken}`;
     };
     const read = ['resource:read'];
-    const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish'];
+    const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
@@ -92,6 +99,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     if (owner) {
       try { await owner.query(`DROP DATABASE IF EXISTS \`${schema}\``); } finally { await owner.end(); }
     }
+    if (previousFileDirectory === undefined) delete process.env.ELTD_FILE_DIR;
+    else process.env.ELTD_FILE_DIR = previousFileDirectory;
+    if (fileDirectory && dirname(resolve(fileDirectory)) === resolve(tmpdir())) await rm(fileDirectory, { recursive: true, force: true });
   });
 
   it('requires resource permissions and full organization scope for writes', async () => {
@@ -330,6 +340,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     expect(typeof logs[1].detail === 'string' ? JSON.parse(logs[1].detail) : logs[1].detail).toEqual({
       courseId: course.id, fromStatus: 'PUBLISHED', toStatus: 'UNPUBLISHED', revision: 4, reason: '内容已更新',
     });
+    await authGet('/api/v1/system/audit-logs', reader).expect(403);
+    const audit = await authGet('/api/v1/system/audit-logs').query({ action: 'UNPUBLISH', resourceId: first.id }).expect(200);
+    expect(audit.body.data).toMatchObject({ total: 1, items: [{ actorId: actor, resourceId: first.id, requestId: removed.requestId }] });
   });
 
   it('serializes publish against a simultaneous save of the same revision', async () => {
@@ -362,5 +375,38 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     }
     await authGet(versionPath(version.id)).expect(200).expect(({ body }) =>
       expect(body.data).toMatchObject({ status: 'DRAFT', revision: 2, publishedAt: null }));
+  });
+
+  it('uploads, binds, copies and authorizes course attachments throughout the version lifecycle', async () => {
+    const bytes = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
+    const upload = (token = editor) => authPost('/api/v1/files', token).field('purpose', 'COURSE_RESOURCE');
+    await upload(reader).attach('file', bytes, { filename: 'reader.pdf', contentType: 'application/pdf' }).expect(403);
+    await upload().attach('file', Buffer.from('not a PDF'), { filename: 'invalid.pdf', contentType: 'application/pdf' }).expect(422);
+    await upload().attach('file', Buffer.alloc(5 * 1024 * 1024 + 1), { filename: 'large.pdf', contentType: 'application/pdf' }).expect(413);
+    const { body: { data: file } } = await upload().attach('file', bytes, { filename: '课程资料.pdf', contentType: 'application/pdf' }).expect(201);
+    expect(file).toMatchObject({ originalName: '课程资料.pdf', mime: 'application/pdf', status: 'AVAILABLE', sizeBytes: bytes.length });
+    const filePath = `/api/v1/files/${file.id}`;
+    await authGet(filePath, reader).expect(404);
+    await authGet(filePath + '/download', reader).expect(404);
+    const { course } = await courseFixture('附件课');
+    const version = await newVersion(course.id);
+    await save(version.id, draftManager).send({ ...draft, fileIds: [file.id] }).expect(422);
+    await save(version.id).send({ ...draft, fileIds: [file.id] }).expect(200)
+      .expect(({ body }) => expect(body.data.fileIds).toEqual([file.id]));
+    await authGet(filePath + '/download', reader).expect(404);
+    await authGet(filePath + '/download', draftManager).expect(200);
+    const copied = await newVersion(course.id, version.id);
+    expect(copied.fileIds).toEqual([file.id]);
+    await publish(version.id).send({ revision: 2 }).expect(200);
+    await authGet(filePath + '/download', reader).expect(200)
+      .expect('Content-Type', 'application/octet-stream')
+      .expect('Content-Disposition', /attachment/)
+      .expect('Cache-Control', 'private, no-store')
+      .expect(({ body }) => expect(body).toEqual(bytes));
+    await unpublish(version.id).send({ revision: 3, reason: '保留历史资料' }).expect(200);
+    await authGet(filePath + '/download', reader).expect(200);
+    await db!.query("UPDATE files SET status = 'BLOCKED' WHERE id = ?", [file.id]);
+    await authGet(filePath + '/download', reader).expect(404);
+    await publish(copied.id).send({ revision: 1 }).expect(422);
   });
 });

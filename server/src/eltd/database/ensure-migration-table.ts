@@ -4,6 +4,7 @@ const options = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_c
 
 export async function ensureMigrationTable(
   runner: QueryRunner, name: string, columnNames: string, uniqueKeys: string[], foreignKeys: string[], definition: string,
+  expectedChecks = 1,
 ) {
   // MySQL 的建表语句单独提交。重跑时核对先前已创建的表，再执行剩余步骤。
   const columns: { name: string; extra: string }[] = await runner.query(
@@ -30,7 +31,7 @@ export async function ensureMigrationTable(
   if (columns.map(({ name }) => name).join(',') !== columnNames
     || uniques.map(({ keyColumns }) => keyColumns).sort().join('|') !== [...uniqueKeys].sort().join('|')
     || relations.map(({ signature }) => signature).sort().join('|') !== [...foreignKeys].sort().join('|')
-    || Number(check.total) !== 1
+    || Number(check.total) !== expectedChecks
     || (name === 'role_scopes' && columns.find(({ name }) => name === 'scope_key')?.extra !== 'STORED GENERATED')) {
     throw new Error(`ELTD 迁移发现既有表 ${name} 与本阶段契约不一致，需要先核对表结构`);
   }

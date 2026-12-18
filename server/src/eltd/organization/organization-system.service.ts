@@ -2,8 +2,9 @@ import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { apiError } from '../auth/auth.errors';
+import { recordAudit } from '../common/audit';
 import { ListFilter, OrganizationAccess, conflict, forbidden, isBootstrapAdmin, notFound, revokeAccountSessions, unique, validate } from './organization-access';
-import { CreateRoleDto, CreateUserDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto, UpdateUserDto } from './organization.dto';
+import { AuditListDto, CreateRoleDto, CreateUserDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto, UpdateUserDto } from './organization.dto';
 
 type SystemUser = { id: string; username: string; displayName: string; status: Status };
 type Role = { id: string; code: string; name: string; status: Status };
@@ -13,20 +14,39 @@ const roleFields = 'id, code, name, status';
 
 @Injectable()
 export class OrganizationSystemService {
+  async auditLogs(access: OrganizationAccess, query: AuditListDto) {
+    await access.requireAll('system:audit:read');
+    const filter = new ListFilter(query, []);
+    if (query.action) filter.add('action = ?', query.action);
+    if (query.actorId) filter.add('actor_id = ?', query.actorId);
+    if (query.resourceType) filter.add('resource_type = ?', query.resourceType);
+    if (query.resourceId) filter.add('resource_id = ?', query.resourceId);
+    const from = query.from ? Date.parse(query.from) : undefined;
+    const to = query.to ? Date.parse(query.to) : undefined;
+    validate((from === undefined || Number.isFinite(from)) && (to === undefined || Number.isFinite(to))
+      && (from === undefined || to === undefined || from <= to), '审计时间范围无效');
+    if (from !== undefined) filter.add('created_at >= ?', new Date(from).toISOString().slice(0, 23).replace('T', ' '));
+    if (to !== undefined) filter.add('created_at <= ?', new Date(to).toISOString().slice(0, 23).replace('T', ' '));
+    return filter.page(access.tx,
+      'id, actor_id AS actorId, action, resource_type AS resourceType, resource_id AS resourceId, request_id AS requestId, created_at AS createdAt',
+      'audit_logs', 'created_at DESC', query);
+  }
+
   async users(access: OrganizationAccess, query: ListDto) {
     await access.requireAll('system:users');
     return new ListFilter(query, ['username', 'display_name']).page<SystemUser>(access.tx, userFields, 'users', 'username', query);
   }
 
-  async createUser(access: OrganizationAccess, dto: CreateUserDto, passwordHash: string) {
+  async createUser(access: OrganizationAccess, dto: CreateUserDto, passwordHash: string, requestId: string) {
     await access.requireAll('system:users');
     const id = randomUUID();
     await unique(() => access.tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
       [id, dto.username, passwordHash, dto.displayName]), '账号已存在');
+    await recordAudit(access, requestId, 'CREATE_USER', 'USER', id, { status: 'ACTIVE' });
     return { id, username: dto.username, displayName: dto.displayName, status: 'ACTIVE' as const };
   }
 
-  async updateUser(access: OrganizationAccess, id: string, dto: UpdateUserDto) {
+  async updateUser(access: OrganizationAccess, id: string, dto: UpdateUserDto, requestId: string) {
     await access.requireAll('system:users');
     validate(dto.displayName !== undefined || dto.status !== undefined, '至少提供一个修改字段');
     const user = await this.findUser(access.tx, id);
@@ -38,6 +58,7 @@ export class OrganizationSystemService {
       await access.requireDelegable(await access.userPermissions(id));
     }
     await access.tx.query('UPDATE users SET display_name = ?, status = ? WHERE id = ?', [updated.displayName, updated.status, id]);
+    await recordAudit(access, requestId, 'UPDATE_USER', 'USER', id, { fromStatus: user.status, toStatus: updated.status });
     return updated;
   }
 
@@ -53,17 +74,18 @@ export class OrganizationSystemService {
     return access.tx.query('SELECT code, name FROM permissions ORDER BY code');
   }
 
-  async createRole(access: OrganizationAccess, dto: CreateRoleDto) {
+  async createRole(access: OrganizationAccess, dto: CreateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     const { code, name, permissionCodes } = dto;
     const permissionIds = await this.resolvePermissions(access, permissionCodes);
     const id = randomUUID();
     await unique(() => access.tx.query('INSERT INTO roles (id, code, name) VALUES (?, ?, ?)', [id, code, name]), '角色编码已存在');
     await this.replacePermissions(access.tx, id, permissionIds);
+    await recordAudit(access, requestId, 'CREATE_ROLE', 'ROLE', id, { permissionCodes });
     return { id, code, name, status: 'ACTIVE' as const, permissionCodes };
   }
 
-  async updateRole(access: OrganizationAccess, id: string, dto: UpdateRoleDto) {
+  async updateRole(access: OrganizationAccess, id: string, dto: UpdateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     validate(dto.name !== undefined || dto.status !== undefined || dto.permissionCodes !== undefined, '至少提供一个修改字段');
     const role = await this.findRole(access.tx, id);
@@ -76,6 +98,10 @@ export class OrganizationSystemService {
     const updated = { ...role, name: dto.name ?? role.name, status: dto.status ?? role.status };
     await access.tx.query('UPDATE roles SET name = ?, status = ?, authz_revision = authz_revision + 1 WHERE id = ?',
       [updated.name, updated.status, id]);
+    await recordAudit(access, requestId, 'UPDATE_ROLE', 'ROLE', id, {
+      fromStatus: role.status, toStatus: updated.status,
+      beforePermissionCodes: currentPermissions, afterPermissionCodes: dto.permissionCodes ?? currentPermissions,
+    });
     return { ...updated, permissionCodes: dto.permissionCodes ?? currentPermissions };
   }
 
@@ -99,7 +125,7 @@ export class OrganizationSystemService {
     return { revision, grants: [...grants].map(([roleId, scopes]) => ({ roleId, scopes })) };
   }
 
-  async replaceGrants(access: OrganizationAccess, id: string, dto: RoleGrantsDto) {
+  async replaceGrants(access: OrganizationAccess, id: string, dto: RoleGrantsDto, requestId: string) {
     await access.requireAll('system:roles');
     if (id === access.actorId || await isBootstrapAdmin(access.tx, id)) forbidden();
     await this.findUser(access.tx, id);
@@ -125,6 +151,7 @@ export class OrganizationSystemService {
         }
       }
     }
+    await recordAudit(access, requestId, 'REPLACE_ROLE_GRANTS', 'USER', id, { revision: dto.revision + 1, grants: dto.grants });
     const result: { affectedRows: number } = await access.tx.query(
       'UPDATE users SET authz_revision = authz_revision + 1 WHERE id = ? AND authz_revision = ?', [id, dto.revision],
     );

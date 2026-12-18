@@ -53,7 +53,7 @@
 | GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 草稿查看、新建和复制均需 `resource:read` 和全组织 `resource:course:manage` |
 | PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑，需 `resource:read` 和全组织 `resource:course:manage` |
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 两项命令均需 `revision`，下架还须提供 `reason` | 需 `resource:read`，以及全组织 `resource:course:manage` 和 `resource:course:publish`。已发布正文不可变 |
-| POST `/files` · GET `/files/:id/download` | 上传 multipart，返回 `fileId,status`；授权下载 | 用途、内容、大小、资源归属和状态校验；下载再次鉴权 |
+| POST `/files` · GET `/files/:id` · GET `/files/:id/download` | 上传 multipart，返回 `File`；查看元数据和下载 | M1 仅接受 `COURSE_RESOURCE`。文件大小、类型、用途和版本访问权在服务端校验 |
 
 M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。每次刷新轮换 7 天有效的刷新凭据，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
 
@@ -67,7 +67,13 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 
 当前用户 DTO 包含 `globalPermissionCodes`，仅列出通过当前有效角色获得全组织范围的权限。课程分类页面据此显示新增和编辑操作，提交时服务端重新校验范围。
 
-新建课程、改挂分类和重新启用课程时，目标分类须在用。新建版本要求课程和分类均在用，已有草稿可以继续编辑。省略 `sourceVersionId` 或传入 `null` 时创建空草稿，传入版本 ID 时仅能复制同一课程的可用版本。版本号在课程内递增，新草稿修订从 1 开始。草稿保存成功后修订递增，旧修订返回 `40901 / VERSION_CONFLICT`，前端保留未保存正文并允许加载最新稿。本切片的 `fileIds` 须为 `[]`，附件上传和绑定在后续切片开放。
+新建课程、改挂分类和重新启用课程时，目标分类须在用。新建版本要求课程和分类均在用，已有草稿可以继续编辑。省略 `sourceVersionId` 或传入 `null` 时创建空草稿，传入版本 ID 时仅能复制同一课程的可用版本。版本号在课程内递增，新草稿修订从 1 开始。草稿保存成功后修订递增，旧修订返回 `40901 / VERSION_CONFLICT`，前端保留未保存正文并允许加载最新稿。
+
+旧标签续期或退出时发送期望账号 `X-ELTD-Account`，服务端发现 Cookie 属于另一个账号时返回 `401 / SESSION_CHANGED`。客户端中止当前操作，新账号的 Cookie 保持有效。
+
+课程附件仅支持单个不超过 5 MiB 的 PDF、PNG、JPEG。上传要求资源查看及全组织课程维护权限。未绑定文件仅上传者可取，绑定后按关联课程版本鉴权，停用、过期或被阻断的附件拒绝下载。草稿可引用自己上传的文件并保留原有引用，复制继承来源版本附件。草稿引用的更新与修订同事务提交，发布时复验附件，发布后的附件关系随正文冻结。普通下架保留授权历史下载。
+
+审计查询需要全组织 `system:audit:read`。可按动作、操作者、资源、时间分页筛选。账号、角色、授权、员工账号绑定和课程发布下架的审计请求 ID 与成功响应对应，查询仅返回摘要字段。
 
 发布要求版本处于草稿状态、课程和分类均在用，且保存的正文去掉首尾空白后非空。发布和下架均锁定版本并递增修订，旧修订返回 `40901 / VERSION_CONFLICT`。普通下架保留发布时间、正文及授权查看，补记下架时间。下架后需要新内容时可复制为新草稿，旧版本保留原状态。状态变更和审计同事务提交，审计记录的请求 ID 与成功响应一致。
 

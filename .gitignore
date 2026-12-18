@@ -23,4 +23,5 @@ server/.env.eltd
 *.sqlite
 *.sqlite3
 server/data/
+.eltd-files/
 面试问答手册.md

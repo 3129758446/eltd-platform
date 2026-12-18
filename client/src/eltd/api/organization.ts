@@ -15,11 +15,18 @@ export type Role = Position & { permissionCodes: string[] };
 export type Permission = { code: string; name: string };
 export type Scope = { scopeType: 'ALL' | 'DEPARTMENT' | 'DEPARTMENT_TREE'; departmentId: string | null };
 export type RoleGrant = { roleId: string; scopes: Scope[] };
+export type AuditEvent = {
+  id: string; actorId: string | null; action: string; resourceType: string; resourceId: string; requestId: string; createdAt: string;
+};
 export type RoleGrants = { revision: number; grants: RoleGrant[] };
 
 const root = '/api/v1';
 export const organizationApi = eltdApi.injectEndpoints({
   endpoints: (builder) => ({
+    auditLogs: builder.query<Page<AuditEvent>, { page: number; pageSize: number; action?: string }>({
+      query: (params) => ({ url: root + '/system/audit-logs', params }),
+      providesTags: ['AuditLogs'],
+    }),
     departmentTree: builder.query<DepartmentNode[], void>({
       query: () => ({ url: root + '/departments/tree' }),
       providesTags: ['Departments'],
@@ -67,7 +74,7 @@ export const organizationApi = eltdApi.injectEndpoints({
     }),
     bindEmployee: builder.mutation<Employee, { id: string; userId: string | null }>({
       query: ({ id, userId }) => ({ url: root + '/employees/' + id + '/account', method: 'PUT', data: { userId } }),
-      invalidatesTags: (_result, error) => error ? [] : ['Employees', 'CurrentUser'],
+      invalidatesTags: (_result, error) => error ? [] : ['Employees', 'CurrentUser', 'AuditLogs'],
     }),
     systemUsers: builder.query<Page<SystemUser>, ListQuery>({
       query: (params) => ({ url: root + '/system/users', params }),
@@ -79,7 +86,7 @@ export const organizationApi = eltdApi.injectEndpoints({
       query: ({ id, username, displayName, initialPassword, status }) => id
         ? { url: root + '/system/users/' + id, method: 'PATCH', data: { displayName, status } }
         : { url: root + '/system/users', method: 'POST', data: { username, displayName, initialPassword } },
-      invalidatesTags: (_result, error) => error ? [] : ['Users', 'CurrentUser'],
+      invalidatesTags: (_result, error) => error ? [] : ['Users', 'CurrentUser', 'AuditLogs'],
     }),
     roles: builder.query<Page<Role>, ListQuery>({
       query: (params) => ({ url: root + '/system/roles', params }),
@@ -89,7 +96,7 @@ export const organizationApi = eltdApi.injectEndpoints({
       query: ({ id, code, name, status, permissionCodes }) => id
         ? { url: root + '/system/roles/' + id, method: 'PATCH', data: { name, status, permissionCodes } }
         : { url: root + '/system/roles', method: 'POST', data: { code, name, permissionCodes } },
-      invalidatesTags: (_result, error) => error ? [] : ['Roles', 'CurrentUser'],
+      invalidatesTags: (_result, error) => error ? [] : ['Roles', 'CurrentUser', 'AuditLogs'],
     }),
     permissions: builder.query<Permission[], void>({
       query: () => ({ url: root + '/system/permissions' }),
@@ -100,12 +107,13 @@ export const organizationApi = eltdApi.injectEndpoints({
     }),
     replaceRoleGrants: builder.mutation<RoleGrants, RoleGrants & { id: string }>({
       query: ({ id, ...data }) => ({ url: root + '/system/users/' + id + '/role-grants', method: 'PUT', data }),
-      invalidatesTags: (_result, error, { id }) => error ? [] : [{ type: 'RoleGrants', id }, 'CurrentUser'],
+      invalidatesTags: (_result, error, { id }) => error ? [] : [{ type: 'RoleGrants', id }, 'CurrentUser', 'AuditLogs'],
     }),
   }),
 });
 
 export const {
+  useAuditLogsQuery,
   useDepartmentTreeQuery, useSaveDepartmentMutation, usePositionsQuery, usePositionOptionsQuery, useSavePositionMutation,
   useEmployeesQuery, useSaveEmployeeMutation, useBindEmployeeMutation, useSystemUsersQuery, useSaveSystemUserMutation,
   useRolesQuery, useSaveRoleMutation, usePermissionsQuery, useRoleGrantsQuery, useReplaceRoleGrantsMutation,

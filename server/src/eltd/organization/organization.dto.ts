@@ -1,7 +1,7 @@
 import { Type, Transform } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, ArrayUnique, IsArray, IsDefined, IsIn, IsInt, IsObject, IsString, IsUUID,
-  Length, Max, Min, ValidateIf, ValidateNested,
+  Length, Max, Min, ValidateIf, ValidateNested, IsISO8601, Matches,
 } from 'class-validator';
 import { applyDecorators } from '@nestjs/common';
 
@@ -27,6 +27,15 @@ const QueryInt = (max: number) => applyDecorators(
 export class PageDto {
   @QueryInt(4294967295) page?: number;
   @QueryInt(100) pageSize?: number;
+}
+
+export class AuditListDto extends PageDto {
+  @Optional() @Text(100) action?: string;
+  @Optional() @Uuid() actorId?: string;
+  @Optional() @Text(100) resourceType?: string;
+  @Optional() @Uuid() resourceId?: string;
+  @Optional() @IsISO8601({ strict: true }) @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/) from?: string;
+  @Optional() @IsISO8601({ strict: true }) @Matches(/T.*(?:Z|[+-]\d{2}:\d{2})$/) to?: string;
 }
 
 export class ListDto extends PageDto {

@@ -1,0 +1,106 @@
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { basename, extname, resolve, win32 } from 'node:path';
+import { EltdDatabaseService } from '../database/eltd-database.service';
+import { OrganizationAccess, OrganizationTransactions, notFound, validate } from '../organization/organization-access';
+import { COURSE_MANAGE_PERMISSION } from './course-files';
+
+export const maxUploadBytes = 5 * 1024 * 1024;
+
+export type UploadedAttachment = { originalname: string; mimetype: string; buffer: Buffer };
+type DownloadRow = {
+  objectKey: string; ownerId: string; originalName: string; sizeBytes: number | string; mime: string;
+  purpose: 'COURSE_RESOURCE'; status: 'AVAILABLE';
+};
+
+function validType(extension: string, mime: string, bytes: Buffer) {
+  if (extension === '.pdf' && mime === 'application/pdf') {
+    return /^%PDF-[12]\.\d/.test(bytes.subarray(0, 8).toString('ascii'))
+      && bytes.subarray(-1024).toString('ascii').trimEnd().endsWith('%%EOF');
+  }
+  if (extension === '.png' && mime === 'image/png') {
+    return bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))
+      && bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082', 'hex'));
+  }
+  return ['.jpg', '.jpeg'].includes(extension) && mime === 'image/jpeg'
+    && bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex')) && bytes.subarray(-2).equals(Buffer.from('ffd9', 'hex'));
+}
+
+@Injectable()
+export class EltdFileService {
+  constructor(private readonly work: OrganizationTransactions, private readonly database: EltdDatabaseService) {}
+
+  async upload(authorization: string | undefined, file: UploadedAttachment | undefined, purpose: 'COURSE_RESOURCE') {
+    validate(file && file.buffer.length > 0 && file.buffer.length <= maxUploadBytes, '请选择不超过 5 MiB 的文件');
+    const utf8 = Buffer.from(file.originalname, 'latin1').toString('utf8');
+    const originalName = basename(win32.basename(utf8.includes('\uFFFD') ? file.originalname : utf8)).replace(/[\x00-\x1f\x7f]/g, '').trim();
+    const mime = file.mimetype.toLowerCase();
+    validate(originalName.length > 0 && [...originalName].length <= 255, '文件名称不符合要求');
+    validate(validType(extname(originalName).toLowerCase(), mime, file.buffer), '仅支持格式匹配的 PDF、PNG 和 JPEG');
+    const id = randomUUID();
+    const directory = await this.directory();
+    const target = resolve(directory, id);
+    let written = false;
+    try {
+      return await this.work.run(authorization, true, async (access) => {
+        await access.scopes('resource:read');
+        await access.requireAll(COURSE_MANAGE_PERMISSION);
+        await mkdir(directory, { recursive: true });
+        await writeFile(target, file.buffer, { flag: 'wx' });
+        written = true;
+        await access.tx.query(`INSERT INTO files (id, owner_id, object_key, original_name, mime, size_bytes, purpose, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'AVAILABLE')`, [id, access.actorId, id, originalName, mime, file.buffer.length, purpose]);
+        return { id, originalName, mime, sizeBytes: file.buffer.length, purpose, status: 'AVAILABLE' };
+      });
+    } catch (error) {
+      if (written) await unlink(target).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  async download(authorization: string | undefined, id: string) {
+    return this.work.run(authorization, false, async (access) => {
+      const file = await this.readable(access, id);
+      try {
+        const bytes = await readFile(resolve(await this.directory(), file.objectKey));
+        if (bytes.length !== Number(file.sizeBytes)) notFound();
+        return { originalName: file.originalName, bytes };
+      } catch (error) {
+        if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') notFound();
+        throw error;
+      }
+    });
+  }
+
+  async metadata(authorization: string | undefined, id: string) {
+    return this.work.run(authorization, false, async (access) => {
+      const { originalName, mime, sizeBytes, purpose, status } = await this.readable(access, id);
+      return { id, originalName, mime, sizeBytes: Number(sizeBytes), purpose, status };
+    });
+  }
+
+  private async readable(access: OrganizationAccess, id: string) {
+    await access.scopes('resource:read');
+    const [file]: DownloadRow[] = await access.tx.query(
+      `SELECT object_key AS objectKey, original_name AS originalName, owner_id AS ownerId, size_bytes AS sizeBytes,
+        mime, purpose, status FROM files WHERE id = ? AND purpose = 'COURSE_RESOURCE' AND status = 'AVAILABLE'
+        AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP(3))`, [id],
+    );
+    if (!file || file.objectKey !== id) notFound();
+    const manager = await access.hasAll(COURSE_MANAGE_PERMISSION);
+    const [reference]: { linked: number; visible: number | null }[] = await access.tx.query(
+      `SELECT COUNT(*) AS linked,
+        MAX(v.content_blocked_at IS NULL AND (v.status <> 'DRAFT' OR ?)) AS visible
+        FROM course_version_files f JOIN course_versions v ON v.id = f.course_version_id WHERE f.file_id = ?`, [manager, id],
+    );
+    if (!(Number(reference.linked) ? Number(reference.visible) : manager && access.actorId === file.ownerId)) notFound();
+    return file;
+  }
+
+  private async directory() {
+    const { options } = await this.database.initialize();
+    if (options.type !== 'mysql' || !options.database) throw new Error('附件存储需要 ELTD MySQL 数据库');
+    return resolve(process.env.ELTD_FILE_DIR ?? '.eltd-files', options.database);
+  }
+}

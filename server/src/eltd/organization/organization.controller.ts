@@ -1,12 +1,13 @@
 import { Body, Controller, Get, Headers, Param, Patch, Post, Put, Query, UsePipes } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import { success } from '../auth/auth.errors';
 import { hashPassword } from '../auth/password';
 import { canonicalId as id, eltdValidation } from '../common/request-validation';
-import { OrganizationTransactions } from './organization-access';
+import { OrganizationAccess, OrganizationTransactions } from './organization-access';
 import { OrganizationService } from './organization.service';
 import { OrganizationSystemService } from './organization-system.service';
 import {
-  BindAccountDto, CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, CreateRoleDto, CreateUserDto,
+  AuditListDto, BindAccountDto, CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, CreateRoleDto, CreateUserDto,
   EmployeeListDto, ListDto, RoleGrantsDto, UpdateDepartmentDto, UpdateEmployeeDto, UpdatePositionDto,
   UpdateRoleDto, UpdateUserDto,
 } from './organization.dto';
@@ -72,7 +73,7 @@ export class OrganizationController {
 
   @Put('employees/:id/account')
   async bind(@Headers('authorization') auth: string | undefined, @Param('id', id) employeeId: string, @Body() dto: BindAccountDto) {
-    return success(await this.work.run(auth, true, (access) => this.org.bind(access, employeeId, dto.userId)));
+    return this.auditWrite(auth, (access, requestId) => this.org.bind(access, employeeId, dto.userId, requestId));
   }
 
   @Get('system/users')
@@ -84,12 +85,12 @@ export class OrganizationController {
   async createUser(@Headers('authorization') auth: string | undefined, @Body() dto: CreateUserDto) {
     await this.work.run(auth, false, (access) => access.requireAll('system:users'));
     const passwordHash = await hashPassword(dto.initialPassword);
-    return success(await this.work.run(auth, true, (access) => this.system.createUser(access, dto, passwordHash)));
+    return this.auditWrite(auth, (access, requestId) => this.system.createUser(access, dto, passwordHash, requestId));
   }
 
   @Patch('system/users/:id')
   async updateUser(@Headers('authorization') auth: string | undefined, @Param('id', id) userId: string, @Body() dto: UpdateUserDto) {
-    return success(await this.work.run(auth, true, (access) => this.system.updateUser(access, userId, dto)));
+    return this.auditWrite(auth, (access, requestId) => this.system.updateUser(access, userId, dto, requestId));
   }
 
   @Get('system/roles')
@@ -99,12 +100,12 @@ export class OrganizationController {
 
   @Post('system/roles')
   async createRole(@Headers('authorization') auth: string | undefined, @Body() dto: CreateRoleDto) {
-    return success(await this.work.run(auth, true, (access) => this.system.createRole(access, dto)));
+    return this.auditWrite(auth, (access, requestId) => this.system.createRole(access, dto, requestId));
   }
 
   @Patch('system/roles/:id')
   async updateRole(@Headers('authorization') auth: string | undefined, @Param('id', id) roleId: string, @Body() dto: UpdateRoleDto) {
-    return success(await this.work.run(auth, true, (access) => this.system.updateRole(access, roleId, dto)));
+    return this.auditWrite(auth, (access, requestId) => this.system.updateRole(access, roleId, dto, requestId));
   }
 
   @Get('system/permissions')
@@ -119,6 +120,16 @@ export class OrganizationController {
 
   @Put('system/users/:id/role-grants')
   async replaceGrants(@Headers('authorization') auth: string | undefined, @Param('id', id) userId: string, @Body() dto: RoleGrantsDto) {
-    return success(await this.work.run(auth, true, (access) => this.system.replaceGrants(access, userId, dto)));
+    return this.auditWrite(auth, (access, requestId) => this.system.replaceGrants(access, userId, dto, requestId));
+  }
+
+  @Get('system/audit-logs')
+  async auditLogs(@Headers('authorization') auth: string | undefined, @Query() query: AuditListDto) {
+    return success(await this.work.run(auth, false, (access) => this.system.auditLogs(access, query)));
+  }
+
+  private async auditWrite<T>(auth: string | undefined, action: (access: OrganizationAccess, requestId: string) => Promise<T>) {
+    const requestId = randomUUID();
+    return success(await this.work.run(auth, true, (access) => action(access, requestId)), requestId);
   }
 }

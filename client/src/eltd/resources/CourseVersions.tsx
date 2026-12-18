@@ -9,6 +9,7 @@ import {
 import type { CourseDraft, CourseVersion, VersionSummary } from '../api/resources';
 import { Editor, QueryError } from '../organization/fields';
 import { WorkspaceDraftContext } from '../workspace-draft';
+import { CourseAttachments } from './CourseAttachments';
 
 const coursesPath = '/admin/resources/courses';
 const versionPath = (id: string) => `${coursesPath}/${id}/versions`;
@@ -70,6 +71,8 @@ function DraftEditor({
   const [revision, setRevision] = useState(version.revision);
   const [saved, setSaved] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [fileIds, setFileIds] = useState(version.fileIds);
+  const [attachmentBusy, setAttachmentBusy] = useState(false);
   const workspaceDraft = useContext(WorkspaceDraftContext);
   const [reloading, setReloading] = useState(false);
   const [reloadError, setReloadError] = useState<unknown>();
@@ -99,13 +102,14 @@ function DraftEditor({
   const reset = (fresh: CourseVersion) => {
     form.setFieldsValue({ title: fresh.title, summary: fresh.summary, content: fresh.content, estimatedMinutes: fresh.estimatedMinutes });
     setRevision(fresh.revision);
+    setFileIds(fresh.fileIds);
     markDirty(false);
   };
   const submit = async (values: DraftFields) => {
     setSaved(false);
     const result = await save({
       id: version.id, courseId: version.courseId,
-      draft: { ...values, content: values.content ?? '', summary: values.summary ?? '', revision, fileIds: version.fileIds },
+      draft: { ...values, content: values.content ?? '', summary: values.summary ?? '', revision, fileIds },
     });
     if (result.data) {
       reset(result.data);
@@ -129,7 +133,7 @@ function DraftEditor({
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Form<DraftFields> form={form} layout="vertical" initialValues={version} onFinish={submit}
-      disabled={saving.isLoading || reloading || publishing.isLoading || publishing.isSuccess}
+      disabled={saving.isLoading || reloading || publishing.isLoading || publishing.isSuccess || attachmentBusy}
       onValuesChange={() => { markDirty(true); setSaved(false); }}>
       <Form.Item label="版本标题" name="title" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Form.Item label="简介" name="summary"><Input.TextArea maxLength={1000} rows={3} /></Form.Item>
@@ -142,7 +146,7 @@ function DraftEditor({
         {conflict && <Popconfirm title="加载最新草稿会替换当前表单内容" onConfirm={loadLatest}>
           <Button loading={reloading}>重新加载草稿</Button>
         </Popconfirm>}
-        {publisher && <Popconfirm title="发布此版本" description="发布后正文将只读，后续修订可复制为新草稿。"
+        {publisher && <Popconfirm title="发布此版本" description="发布后正文和附件将只读，后续修订可复制为新草稿。"
           onConfirm={async () => { await publish({ action: 'publish', id: version.id, courseId: version.courseId, revision }); }}
           disabled={!eligible || dirty || !preview.trim() || Boolean(conflict)}>
           <Button disabled={!eligible || dirty || !preview.trim() || Boolean(conflict) || publishing.isSuccess}
@@ -154,6 +158,9 @@ function DraftEditor({
     {publisher && <Typography.Text type="secondary">发布前须保存有正文的草稿，且课程及分类均在用。</Typography.Text>}
     {publishing.isSuccess && <Alert type="success" title="版本已发布" />}
     <QueryError error={reloadError ?? error} />
+    <CourseAttachments identifiers={fileIds} disabled={saving.isLoading || reloading || publishing.isLoading || publishing.isSuccess}
+      onUploading={setAttachmentBusy}
+      onChange={(value) => { setFileIds(value); markDirty(true); setSaved(false); }} />
     <Markdown content={preview} />
     <Modal open={blocker.state === 'blocked'} title="草稿有未保存的修改"
       okText="放弃修改并离开" cancelText="继续编辑" okButtonProps={{ danger: true }}
@@ -201,6 +208,7 @@ function PublishedVersion({ version, publisher, reload }: { version: CourseVersi
       </Editor>}
     <Typography.Paragraph>{version.summary}</Typography.Paragraph>
     <Typography.Text>预计 {version.estimatedMinutes} 分钟</Typography.Text>
+    <CourseAttachments identifiers={version.fileIds} />
     <Markdown content={version.content} />
   </Space>;
 }

@@ -48,7 +48,8 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Space>
             {canManage(user) && <Link to="/admin">管理端</Link>}
-            {canManage(user) && user.permissionCodes.some((code) => ['org:read', 'employee:read', 'system:users', 'system:roles'].includes(code))
+            {canManage(user) && (user.permissionCodes.some((code) => ['org:read', 'employee:read'].includes(code))
+              || user.globalPermissionCodes.some((code) => ['system:users', 'system:roles', 'system:audit:read'].includes(code)))
               && <Link to="/admin/organization">组织人员</Link>}
             {canManage(user) && user.permissionCodes.includes('resource:read')
               && <Link to="/admin/resources/categories">课程分类</Link>}

@@ -41,6 +41,8 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     const permissionId = randomUUID();
     await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
       [userId, 'fixture', await hashPassword(password), '测试人员']);
+    await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
+      [randomUUID(), 'separate-account', await hashPassword(password), '其他账号']);
     await db.query('INSERT INTO roles (id, code, name) VALUES (?,?,?)', [roleId, 'admin', '管理员']);
     await db.query('INSERT INTO permissions (id, code, name) VALUES (?,?,?)', [permissionId, 'workspace:admin', '进入管理端']);
     await db.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?,?,?)', [randomUUID(), userId, roleId]);
@@ -93,6 +95,21 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     const rotated = responses.find(({ status }) => status === 200)!;
     expect(cookie(rotated)).not.toBe(cookie(session));
     await http().get(`${authPath}/me`).set('Authorization', bearer(rotated)).expect(401);
+  });
+
+  it('rejects refresh and logout for a cookie belonging to a different expected account', async () => {
+    const other = await http().post(authPath + '/login').set('Origin', origin)
+      .send({ username: 'separate-account', password }).expect(200);
+    for (const operation of ['refresh', 'logout']) {
+      await http().post(`${authPath}/${operation}`).set('Origin', origin).set('Cookie', cookie(other))
+        .set('X-ELTD-Account', userId).expect(401)
+        .expect(({ body, headers }) => {
+          expect(body.data.reason).toBe('SESSION_CHANGED');
+          expect(headers['set-cookie']).toBeUndefined();
+        });
+    }
+    await http().post(authPath + '/refresh').set('Origin', origin).set('Cookie', cookie(other))
+      .set('X-ELTD-Account', other.body.data.user.id).expect(200);
   });
 
   it('logs out the cookie session and rejects the old access token', async () => {

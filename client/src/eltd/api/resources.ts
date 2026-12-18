@@ -11,6 +11,7 @@ export type CourseVersion = VersionSummary & {
   summary: string; content: string; estimatedMinutes: number; fileIds: string[]; contentBlockedAt: string | null;
 };
 export type CourseDraft = Pick<CourseVersion, 'revision' | 'title' | 'summary' | 'content' | 'estimatedMinutes' | 'fileIds'>;
+export type CourseAttachment = { id: string; originalName: string; mime: string; sizeBytes: number };
 type PublicationCommand = { id: string; courseId: string; revision: number } &
   ({ action: 'publish' } | { action: 'unpublish'; reason: string });
 type CategoryEdit = Partial<Pick<CourseCategory, 'name' | 'status'>>;
@@ -90,7 +91,31 @@ const resourceApi = eltdApi.injectEndpoints({
           ? { revision: command.revision, reason: command.reason } : { revision: command.revision },
       }),
       invalidatesTags: (_result, error, { id, courseId }) => error
-        ? [] : [{ type: 'CourseVersion', id }, { type: 'CourseVersion', id: courseId }],
+        ? [] : [{ type: 'CourseVersion', id }, { type: 'CourseVersion', id: courseId }, 'AuditLogs'],
+    }),
+    courseAttachment: builder.query<CourseAttachment, string>({
+      query: (id) => ({ url: '/api/v1/files/' + id }),
+    }),
+    uploadCourseAttachment: builder.mutation<CourseAttachment, File>({
+      query: (file) => {
+        const data = new FormData();
+        data.append('purpose', 'COURSE_RESOURCE');
+        data.append('file', file);
+        return { url: '/api/v1/files', method: 'POST', data };
+      },
+    }),
+    downloadCourseAttachment: builder.mutation<null, { id: string; filename: string }>({
+      async queryFn({ id, filename }, _api, _extra, request) {
+        const result = await request({ url: '/api/v1/files/' + id + '/download', responseType: 'blob' });
+        if (result.error) return { error: result.error };
+        const url = URL.createObjectURL(result.data as Blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return { data: null };
+      },
     }),
   }),
 });
@@ -99,4 +124,5 @@ export const {
   useCourseCategoriesQuery, useCategoryOptionsQuery, useSaveCourseCategoryMutation, useCoursesQuery, useCourseQuery,
   useSaveCourseMutation, useCourseVersionsQuery, useLazyCourseVersionQuery, useCreateCourseVersionMutation, useSaveCourseDraftMutation,
   useChangeCoursePublicationMutation,
+  useCourseAttachmentQuery, useUploadCourseAttachmentMutation, useDownloadCourseAttachmentMutation,
 } = resourceApi;

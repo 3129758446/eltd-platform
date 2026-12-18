@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
+import { recordAudit } from '../common/audit';
 import { ListFilter, OrganizationAccess, conflict, forbidden, notFound, validate } from '../organization/organization-access';
 import { PageDto, Status } from '../organization/organization.dto';
+import { COURSE_MANAGE_PERMISSION, courseVersionFileIds, replaceCourseFiles, validateCourseFiles } from './course-files';
 import {
   CourseListDto, CreateCourseDto, CreateCourseVersionDto, SaveCourseDraftDto, UnpublishCourseVersionDto, UpdateCourseDto,
 } from './course.dto';
@@ -13,10 +15,10 @@ type VersionSummary = {
   status: 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED'; publishedAt: Date | null; unpublishedAt: Date | null;
 };
 type Version = VersionSummary & {
-  summary: string; content: string; estimatedMinutes: number; contentBlockedAt: Date | null;
+  summary: string; content: string; estimatedMinutes: number; contentBlockedAt: Date | null; fileIds: string[];
 };
 
-const managePermission = 'resource:course:manage';
+const managePermission = COURSE_MANAGE_PERMISSION;
 const publicationPermission = 'resource:course:publish';
 const courseFields = 'id, title, category_id AS categoryId, status';
 const versionFields = `id, course_id AS courseId, version_no AS versionNo, revision, title, status,
@@ -73,7 +75,7 @@ export class EltdCourseService {
     await access.scopes('resource:read');
     const version = await this.findVersion(access, id);
     if ((version.status === 'DRAFT' || version.contentBlockedAt) && !await access.hasAll(managePermission)) forbidden();
-    return { ...version, fileIds: [] };
+    return version;
   }
 
   async createVersion(access: OrganizationAccess, courseId: string, dto: CreateCourseVersionDto) {
@@ -85,6 +87,7 @@ export class EltdCourseService {
     if (dto.sourceVersionId) {
       source = await this.findVersion(access, dto.sourceVersionId, { courseId });
       if (source.contentBlockedAt) conflict('已阻断的版本不能复制');
+      await validateCourseFiles(access, source.fileIds, source.fileIds);
     }
     const [{ latest }]: { latest: number }[] = await access.tx.query(
       'SELECT COALESCE(MAX(version_no), 0) AS latest FROM course_versions WHERE course_id = ?', [courseId],
@@ -94,22 +97,24 @@ export class EltdCourseService {
     await access.tx.query(`INSERT INTO course_versions (id, course_id, version_no, title, summary, content, estimated_minutes)
       VALUES (?, ?, ?, ?, ?, ?, ?)`,
     [id, courseId, Number(latest) + 1, source?.title ?? course.title, source?.summary ?? '', source?.content ?? '', source?.estimatedMinutes ?? 0]);
-    return { ...await this.findVersion(access, id), fileIds: [] };
+    if (source?.fileIds.length) await replaceCourseFiles(access, id, source.fileIds);
+    return this.findVersion(access, id);
   }
 
   async saveDraft(access: OrganizationAccess, id: string, dto: SaveCourseDraftDto) {
     await this.requireDraftAccess(access);
-    validate(dto.fileIds.length === 0, '附件将在后续切片开放，fileIds 当前须为空数组');
     const current = await this.findVersion(access, id);
     if (current.status !== 'DRAFT') conflict('只能修改草稿版本');
     this.requireRevision(current, dto.revision);
+    await validateCourseFiles(access, dto.fileIds, current.fileIds);
     const result: { affectedRows: number } = await access.tx.query(
       `UPDATE course_versions SET revision = revision + 1, title = ?, summary = ?, content = ?, estimated_minutes = ?
        WHERE id = ? AND status = 'DRAFT' AND revision = ?`,
       [dto.title, dto.summary, dto.content, dto.estimatedMinutes, id, dto.revision],
     );
     if (result.affectedRows !== 1) this.versionConflict();
-    return { ...await this.findVersion(access, id), fileIds: [] };
+    await replaceCourseFiles(access, id, dto.fileIds);
+    return this.findVersion(access, id);
   }
 
   async publish(access: OrganizationAccess, id: string, revision: number, requestId: string) {
@@ -122,6 +127,7 @@ export class EltdCourseService {
     if (course.status !== 'ACTIVE') conflict('停用课程不能发布版本');
     await this.requireActiveCategory(access, course.categoryId);
     validate(current.content.trim().length > 0, '发布前须填写课程正文');
+    await validateCourseFiles(access, current.fileIds, current.fileIds);
     return this.applyPublication(access, current, 'PUBLISHED', requestId, null);
   }
 
@@ -145,11 +151,9 @@ export class EltdCourseService {
       [status, current.id, current.status, current.revision],
     );
     if (result.affectedRows !== 1) this.versionConflict();
-    await access.tx.query(`INSERT INTO audit_logs (id, actor_id, action, resource_type, resource_id, request_id, safe_detail, created_at)
-      VALUES (?, ?, ?, 'COURSE_VERSION', ?, ?, ?, UTC_TIMESTAMP(3))`,
-    [randomUUID(), access.actorId, publish ? 'PUBLISH' : 'UNPUBLISH', current.id, requestId,
-      JSON.stringify({ courseId: current.courseId, fromStatus: current.status, toStatus: status, revision: current.revision + 1, reason })]);
-    return { ...await this.findVersion(access, current.id), fileIds: [] };
+    await recordAudit(access, requestId, publish ? 'PUBLISH' : 'UNPUBLISH', 'COURSE_VERSION', current.id,
+      { courseId: current.courseId, fromStatus: current.status, toStatus: status, revision: current.revision + 1, reason });
+    return this.findVersion(access, current.id);
   }
 
   private requireRevision(current: Version, revision: number) {
@@ -175,12 +179,12 @@ export class EltdCourseService {
   }
 
   private async findVersion(access: OrganizationAccess, id: string, { courseId, lock }: { courseId?: string; lock?: boolean } = {}) {
-    const [version]: Version[] = await access.tx.query(
+    const [version]: Omit<Version, 'fileIds'>[] = await access.tx.query(
       `SELECT ${versionDetail} FROM course_versions WHERE id = ?` + (courseId ? ' AND course_id = ?' : '') + (lock ? ' FOR UPDATE' : ''),
       courseId ? [id, courseId] : [id],
     );
     if (!version) notFound();
-    return version;
+    return { ...version, fileIds: await courseVersionFileIds(access, version.id) };
   }
 
   private async requireActiveCategory(access: OrganizationAccess, id: string) {
