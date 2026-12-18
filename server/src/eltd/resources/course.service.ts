@@ -1,0 +1,135 @@
+import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { apiError } from '../auth/auth.errors';
+import { ListFilter, OrganizationAccess, conflict, forbidden, notFound, validate } from '../organization/organization-access';
+import { PageDto, Status } from '../organization/organization.dto';
+import { CourseListDto, CreateCourseDto, CreateCourseVersionDto, SaveCourseDraftDto, UpdateCourseDto } from './course.dto';
+
+type Course = { id: string; title: string; categoryId: string; status: Status };
+type VersionSummary = {
+  id: string; courseId: string; versionNo: number; revision: number; title: string;
+  status: 'DRAFT' | 'PUBLISHED' | 'UNPUBLISHED'; publishedAt: Date | null; unpublishedAt: Date | null;
+};
+type Version = VersionSummary & {
+  summary: string; content: string; estimatedMinutes: number; contentBlockedAt: Date | null;
+};
+
+const managePermission = 'resource:course:manage';
+const courseFields = 'id, title, category_id AS categoryId, status';
+const versionFields = `id, course_id AS courseId, version_no AS versionNo, revision, title, status,
+  published_at AS publishedAt, unpublished_at AS unpublishedAt`;
+const versionDetail = versionFields + ', summary, content, estimated_minutes AS estimatedMinutes, content_blocked_at AS contentBlockedAt';
+
+@Injectable()
+export class EltdCourseService {
+  async list(access: OrganizationAccess, query: CourseListDto) {
+    await access.scopes('resource:read');
+    const filter = new ListFilter(query, ['title']);
+    if (query.categoryId) filter.add('category_id = ?', query.categoryId);
+    return filter.page<Course>(access.tx, courseFields, 'courses', 'title', query);
+  }
+
+  async get(access: OrganizationAccess, id: string) {
+    await access.scopes('resource:read');
+    return this.findCourse(access, id);
+  }
+
+  async create(access: OrganizationAccess, dto: CreateCourseDto): Promise<Course> {
+    await access.requireAll(managePermission);
+    await this.requireActiveCategory(access, dto.categoryId);
+    const id = randomUUID();
+    await access.tx.query('INSERT INTO courses (id, category_id, title, created_by) VALUES (?, ?, ?, ?)',
+      [id, dto.categoryId, dto.title, access.actorId]);
+    return { id, title: dto.title, categoryId: dto.categoryId, status: 'ACTIVE' };
+  }
+
+  async update(access: OrganizationAccess, id: string, dto: UpdateCourseDto): Promise<Course> {
+    await access.requireAll(managePermission);
+    validate(dto.title !== undefined || dto.categoryId !== undefined || dto.status !== undefined, '至少提供一个修改字段');
+    const current = await this.findCourse(access, id, true);
+    const next = { ...current, title: dto.title ?? current.title, categoryId: dto.categoryId ?? current.categoryId,
+      status: dto.status ?? current.status };
+    if (next.categoryId !== current.categoryId || (current.status === 'INACTIVE' && next.status === 'ACTIVE')) {
+      await this.requireActiveCategory(access, next.categoryId);
+    }
+    await access.tx.query('UPDATE courses SET title = ?, category_id = ?, status = ? WHERE id = ?',
+      [next.title, next.categoryId, next.status, id]);
+    return next;
+  }
+
+  async versions(access: OrganizationAccess, courseId: string, query: PageDto) {
+    await access.scopes('resource:read');
+    await this.findCourse(access, courseId);
+    const filter = new ListFilter(query, []);
+    filter.add('course_id = ?', courseId);
+    if (!await access.hasAll(managePermission)) filter.add("status <> 'DRAFT' AND content_blocked_at IS NULL");
+    return filter.page<VersionSummary>(access.tx, versionFields, 'course_versions', 'version_no DESC', query);
+  }
+
+  async version(access: OrganizationAccess, id: string) {
+    await access.scopes('resource:read');
+    const version = await this.findVersion(access, id);
+    if ((version.status === 'DRAFT' || version.contentBlockedAt) && !await access.hasAll(managePermission)) forbidden();
+    return { ...version, fileIds: [] };
+  }
+
+  async createVersion(access: OrganizationAccess, courseId: string, dto: CreateCourseVersionDto) {
+    await access.requireAll(managePermission);
+    const course = await this.findCourse(access, courseId, true);
+    if (course.status !== 'ACTIVE') conflict('停用课程不能新增草稿');
+    await this.requireActiveCategory(access, course.categoryId);
+    let source: Version | undefined;
+    if (dto.sourceVersionId) {
+      source = await this.findVersion(access, dto.sourceVersionId, courseId);
+      if (source.contentBlockedAt) conflict('已阻断的版本不能复制');
+    }
+    const [{ latest }]: { latest: number }[] = await access.tx.query(
+      'SELECT COALESCE(MAX(version_no), 0) AS latest FROM course_versions WHERE course_id = ?', [courseId],
+    );
+    if (Number(latest) >= 4294967295) conflict('课程版本数已达到上限');
+    const id = randomUUID();
+    await access.tx.query(`INSERT INTO course_versions (id, course_id, version_no, title, summary, content, estimated_minutes)
+      VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, courseId, Number(latest) + 1, source?.title ?? course.title, source?.summary ?? '', source?.content ?? '', source?.estimatedMinutes ?? 0]);
+    return { ...await this.findVersion(access, id), fileIds: [] };
+  }
+
+  async saveDraft(access: OrganizationAccess, id: string, dto: SaveCourseDraftDto) {
+    await access.requireAll(managePermission);
+    validate(dto.fileIds.length === 0, '附件将在后续切片开放，fileIds 当前须为空数组');
+    const current = await this.findVersion(access, id);
+    if (current.status !== 'DRAFT') conflict('只能修改草稿版本');
+    if (current.revision !== dto.revision) throw apiError(409, 'VERSION_CONFLICT', '草稿已被更新，请先重新加载', 40901);
+    if (current.revision >= 4294967295) conflict('草稿修订数已达到上限');
+    const result: { affectedRows: number } = await access.tx.query(
+      `UPDATE course_versions SET revision = revision + 1, title = ?, summary = ?, content = ?, estimated_minutes = ?
+       WHERE id = ? AND status = 'DRAFT' AND revision = ?`,
+      [dto.title, dto.summary, dto.content, dto.estimatedMinutes, id, dto.revision],
+    );
+    if (result.affectedRows !== 1) throw apiError(409, 'VERSION_CONFLICT', '草稿已被更新，请先重新加载', 40901);
+    return { ...await this.findVersion(access, id), fileIds: [] };
+  }
+
+  private async findCourse(access: OrganizationAccess, id: string, lock = false) {
+    const [course]: Course[] = await access.tx.query(
+      `SELECT ${courseFields} FROM courses WHERE id = ?` + (lock ? ' FOR UPDATE' : ''), [id],
+    );
+    if (!course) notFound();
+    return course;
+  }
+
+  private async findVersion(access: OrganizationAccess, id: string, courseId?: string) {
+    const [version]: Version[] = await access.tx.query(
+      `SELECT ${versionDetail} FROM course_versions WHERE id = ?` + (courseId ? ' AND course_id = ?' : ''),
+      courseId ? [id, courseId] : [id],
+    );
+    if (!version) notFound();
+    return version;
+  }
+
+  private async requireActiveCategory(access: OrganizationAccess, id: string) {
+    const [category]: { status: Status }[] = await access.tx.query('SELECT status FROM course_categories WHERE id = ? FOR UPDATE', [id]);
+    if (!category) notFound();
+    if (category.status !== 'ACTIVE') conflict('请选择在用的课程分类');
+  }
+}

@@ -49,8 +49,8 @@
 | GET / POST `/system/roles` · PATCH `/system/roles/:id` · GET `/system/permissions` | 角色及权限字典；角色更新指定 `permissionCodes` | 受授权操作，变更后重新计算有效权限 |
 | GET / PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 读取或替换 `{revision,grants}`，每项授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围。旧版本返回 `40901 / VERSION_CONFLICT` |
 | GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类分页、名称搜索、状态筛选、创建、修改与启停 | 查询需 `resource:read`，维护需全组织 `resource:category:manage` |
-| GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 资源视图或管理权限 |
-| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 历史版本和正文受资源授权 |
+| GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 查询需 `resource:read`，维护需全组织 `resource:course:manage` |
+| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 草稿只对拥有全组织课程维护权限的资源查看者可见。新建和复制需全组织课程维护权限 |
 | PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑 |
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 发布需 revision，普通下架记录理由与操作者 | 已发布正文不可变，下架与新冻结互斥 |
 | POST `/files` · GET `/files/:id/download` | 上传 multipart，返回 `fileId,status`；授权下载 | 用途、内容、大小、资源归属和状态校验；下载再次鉴权 |
@@ -66,6 +66,8 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 分类是全组织共享字典。名称在去掉首尾空白后保存，唯一性按数据库排序规则校验，重复名称返回 `40902 / STATE_CONFLICT`。新建分类默认在用。停用保留原 ID，可通过状态查询并重新启用。名称查询按字面子串匹配，默认按名称分页。
 
 当前用户 DTO 包含 `globalPermissionCodes`，仅列出通过当前有效角色获得全组织范围的权限。课程分类页面据此显示新增和编辑操作，提交时服务端重新校验范围。
+
+新建课程、改挂分类和重新启用课程时，目标分类须在用。新建版本要求课程和分类均在用，已有草稿可以继续编辑。省略 `sourceVersionId` 或传入 `null` 时创建空草稿，传入版本 ID 时仅能复制同一课程的可用版本。版本号在课程内递增，新草稿修订从 1 开始。草稿保存成功后修订递增，旧修订返回 `40901 / VERSION_CONFLICT`，前端保留未保存正文并允许加载最新稿。本切片的 `fileIds` 须为 `[]`，附件上传和绑定在后续切片开放。
 
 ## 3. M2 计划与学习主线
 

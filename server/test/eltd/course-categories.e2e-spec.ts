@@ -22,7 +22,7 @@ const mysqlConfig = {
 };
 const path = '/api/v1/course-categories';
 
-describe('ELTD M1.3 course categories with MySQL', () => {
+describe('ELTD M1.3 course resources with MySQL', () => {
   let owner: mysql.Connection | undefined;
   let db: DataSource | undefined;
   let app: INestApplication | undefined;
@@ -72,7 +72,7 @@ describe('ELTD M1.3 course categories with MySQL', () => {
       return `Bearer ${body.data.accessToken}`;
     };
     const read = ['resource:read'];
-    const manage = [...read, 'resource:category:manage'];
+    const manage = [...read, 'resource:category:manage', 'resource:course:manage'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
@@ -154,5 +154,90 @@ describe('ELTD M1.3 course categories with MySQL', () => {
     } finally {
       await runner.release();
     }
+  });
+
+  const courses = '/api/v1/courses';
+  const versionPath = (id: string) => `/api/v1/course-versions/${id}`;
+  const authGet = (url: string, token = editor) => http().get(url).set('Authorization', token);
+  const authPost = (url: string, token = editor) => http().post(url).set('Authorization', token);
+  const courseFixture = async (title: string) => {
+    const { body: { data: category } } = await create().send({ name: title + '分类' }).expect(201);
+    const { body: { data: course } } = await authPost(courses).send({ title, categoryId: category.id }).expect(201);
+    return { course, category };
+  };
+  const draftPath = (id: string) => `${versionPath(id)}/draft`;
+  const save = (id: string, token = editor) => http().put(draftPath(id)).set('Authorization', token);
+  const draft = { revision: 1, title: '版本标题', summary: '版本简介', content: '## 培训正文\n\n 保留换行', estimatedMinutes: 25, fileIds: [] };
+
+  it('filters courses and enforces department scope and inactive category assignment rules', async () => {
+    const { course, category } = await courseFixture('课程范围');
+    await authPost(courses, scopedEditor).send({ title: '无权', categoryId: category.id }).expect(403);
+    await authPost(courses, reader).send({ title: '只读', categoryId: category.id }).expect(403);
+    await authGet(courses, reader).query({ categoryId: category.id.toUpperCase(), keyword: '范围' }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ items: [course], total: 1 }));
+    await authGet(`${courses}/${course.id}`, reader).expect(200);
+    const versions = `${courses}/${course.id}/versions`;
+    const { body: { data: version } } = await authPost(versions).send({}).expect(201);
+    await patch(category.id).send({ status: 'INACTIVE' }).expect(200);
+    await authPost(courses).send({ title: '停用分类', categoryId: category.id }).expect(409);
+    await authPost(versions).send({}).expect(409);
+    const { course: other } = await courseFixture('另一个课程');
+    const edit = (id: string) => http().patch(`${courses}/${id}`).set('Authorization', editor);
+    await edit(other.id).send({ categoryId: category.id }).expect(409);
+    await edit(course.id).send({ title: '课程改名' }).expect(200);
+    await save(version.id).send(draft).expect(200);
+    await edit(course.id).send({ status: 'INACTIVE' }).expect(200);
+    await edit(course.id).send({ status: 'ACTIVE' }).expect(409);
+    await patch(category.id).send({ status: 'ACTIVE' }).expect(200);
+    await edit(course.id).send({ status: 'ACTIVE' }).expect(200);
+    await authPost(versions).send({}).expect(201);
+  });
+
+  it('isolates draft access and allows a single winner when two editors save the same revision', async () => {
+    const { course } = await courseFixture('草稿并发');
+    const versions = `${courses}/${course.id}/versions`;
+    const { body: { data: initial } } = await authPost(versions).send({ sourceVersionId: null }).expect(201);
+    expect(initial).toMatchObject({ courseId: course.id, versionNo: 1, revision: 1, status: 'DRAFT', title: course.title, fileIds: [] });
+    await authGet(versionPath(initial.id), reader).expect(403);
+    await authGet(versionPath(initial.id), scopedEditor).expect(403);
+    await authGet(versions, reader).expect(200).expect(({ body }) => expect(body.data.total).toBe(0));
+    await save(initial.id, scopedEditor).send(draft).expect(403);
+    await save(initial.id).send({ ...draft, fileIds: [randomUUID()] }).expect(422);
+    await save(initial.id).send({ ...draft, estimatedMinutes: 1441 }).expect(422);
+    const responses = await Promise.all([draft, { ...draft, content: '# 另一份正文' }].map((value) =>
+      save(initial.id).send(value)));
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    expect(responses.find(({ status }) => status === 409)?.body).toMatchObject({ code: 40901, data: { reason: 'VERSION_CONFLICT' } });
+    const latest = (await authGet(versionPath(initial.id)).expect(200)).body.data;
+    expect(latest).toEqual(responses.find(({ status }) => status === 200)?.body.data);
+    expect(latest).toMatchObject({ revision: 2, status: 'DRAFT' });
+  });
+
+  it('allocates distinct version numbers and copies only from the same course', async () => {
+    const { course } = await courseFixture('课程版本复制');
+    const url = `${courses}/${course.id}/versions`;
+    const { body: { data: source } } = await authPost(url).send({}).expect(201);
+    await save(source.id).send(draft).expect(200);
+    const { course: other } = await courseFixture('不相关版本');
+    await authPost(`${courses}/${other.id}/versions`).send({ sourceVersionId: source.id }).expect(404);
+    const copies = await Promise.all([source.id, source.id].map((sourceVersionId) => authPost(url).send({ sourceVersionId }).expect(201)));
+    const versions = copies.map(({ body }) => body.data);
+    expect(versions.map(({ versionNo }) => versionNo).sort()).toEqual([2, 3]);
+    for (const version of versions) {
+      expect(version).toMatchObject({ ...draft, status: 'DRAFT', courseId: course.id });
+      expect(version.id).not.toBe(source.id);
+    }
+    await authGet(url).query({ page: 2, pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 3, items: [{ versionNo: 2 }] }));
+  });
+
+  it('keeps published version content immutable at the draft endpoint', async () => {
+    const { course } = await courseFixture('历史版本');
+    const { body: { data: version } } = await authPost(`${courses}/${course.id}/versions`).send({}).expect(201);
+    await db!.query("UPDATE course_versions SET status = 'PUBLISHED', published_at = UTC_TIMESTAMP(3) WHERE id = ?", [version.id]);
+    await authGet(versionPath(version.id), reader).expect(200);
+    await save(version.id).send(draft).expect(409);
+    const published = (await authGet(versionPath(version.id)).expect(200)).body.data;
+    expect(published).toMatchObject({ status: 'PUBLISHED', content: '', revision: 1 });
   });
 });

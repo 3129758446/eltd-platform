@@ -14,9 +14,11 @@ import { OrganizationService } from './organization/organization.service';
 import { OrganizationSystemService } from './organization/organization-system.service';
 import { EltdCourseCategoryController } from './resources/course-category.controller';
 import { EltdCourseCategoryService } from './resources/course-category.service';
+import { EltdCourseController } from './resources/course.controller';
+import { EltdCourseService } from './resources/course.service';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -26,6 +28,7 @@ import { EltdCourseCategoryService } from './resources/course-category.service';
     OrganizationService,
     OrganizationSystemService,
     EltdCourseCategoryService,
+    EltdCourseService,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

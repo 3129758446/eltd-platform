@@ -69,20 +69,28 @@ export function descendants(departments: Department[], root: string) {
 export class OrganizationAccess {
   constructor(readonly tx: EntityManager, readonly actorId: string) {}
 
-  async scopes(permission: string): Promise<ScopeDto[]> {
-    const scopes: ScopeDto[] = await this.tx.query(
+  private permissionScopes(permission: string): Promise<ScopeDto[]> {
+    return this.tx.query(
       `SELECT s.scope_type AS scopeType, s.department_id AS departmentId
        FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
        JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id
        JOIN role_scopes s ON s.user_role_id = ur.id
        WHERE ur.user_id = ? AND p.code = ?`, [this.actorId, permission],
     );
+  }
+
+  async scopes(permission: string) {
+    const scopes = await this.permissionScopes(permission);
     if (!scopes.length) forbidden();
     return scopes;
   }
 
   async requireAll(permission: string) {
-    if (!(await this.scopes(permission)).some((scope) => scope.scopeType === 'ALL')) forbidden();
+    if (!await this.hasAll(permission)) forbidden();
+  }
+
+  async hasAll(permission: string) {
+    return (await this.permissionScopes(permission)).some((scope) => scope.scopeType === 'ALL');
   }
 
   async userPermissions(userId: string) {

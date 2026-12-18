@@ -12,7 +12,7 @@ export const Text = (max: number) => applyDecorators(
   Transform(({ value }) => typeof value === 'string' ? value.trim() : value),
   IsString(), Length(1, max),
 );
-const Uuid = () => applyDecorators(
+export const Uuid = () => applyDecorators(
   Transform(({ value }) => typeof value === 'string' ? value.toLowerCase() : value), IsUUID(),
 );
 const NullableId = () => applyDecorators(
@@ -24,9 +24,12 @@ const QueryInt = (max: number) => applyDecorators(
   IsInt(), Min(1), Max(max),
 );
 
-export class ListDto {
+export class PageDto {
   @QueryInt(4294967295) page?: number;
   @QueryInt(100) pageSize?: number;
+}
+
+export class ListDto extends PageDto {
   @Optional() @IsIn(statuses) status?: Status;
   @Optional() @Text(100) keyword?: string;
 }

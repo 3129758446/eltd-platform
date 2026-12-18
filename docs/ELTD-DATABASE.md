@@ -32,7 +32,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `organization_write_lock` | 单行 `id=1` | 组织、员工、账号和授权写入在同一事务中锁定该行，部门移动校验提交后的祖先链和 32 层上限 |
 | `course_categories` | `id,name,status` | UQ `name`，IDX `(status,name,id)`，状态限制为 `ACTIVE/INACTIVE`，停用保留 ID |
 | `courses` | `id,category_id,title,status,created_by` | IDX `(category_id,status,id)` |
-| `course_versions` | `id,course_id,version_no,revision,title,summary,content,estimated_minutes,status,published_at?,unpublished_at?,content_blocked_at?` | UQ `(course_id,version_no)`。已发布正文不可变。普通下架改变新引用资格，独立的受控阻断字段影响历史内容访问，操作留痕 |
+| `course_versions` | `id,course_id,version_no,revision,title,summary,content,estimated_minutes,status,published_at?,unpublished_at?,content_blocked_at?` | UQ `(course_id,version_no)`。事务锁课程后分配版本号，草稿保存用 `id,status,revision` 作更新条件。已发布正文不可变。普通下架改变新引用资格，独立的受控阻断字段影响历史内容访问，操作留痕 |
 | `files` | `id,owner_id,object_key,original_name,mime,size_bytes,purpose,status,expires_at?` | UQ `object_key`，IDX `(status,expires_at,id)`，对象键不作为下载凭证 |
 | `course_version_files` | `course_version_id,file_id` | 联合主键，发布后冻结引用 |
 | `audit_logs` | `id,actor_id?,action,resource_type,resource_id,request_id,safe_detail,created_at` | IDX `(resource_type,resource_id,created_at,id)`、`(actor_id,created_at,id)`，系统作业可无用户 actor |
