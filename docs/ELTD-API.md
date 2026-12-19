@@ -91,6 +91,7 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | PUT `/template-versions/:id/draft` | `revision`、完整基本信息与 `stages[]`，每阶段含稳定 ID、顺序、标题与 `tasks[]`，任务按 READ/PRACTICE 校验字段 |
 | POST `/template-versions/:id/publish` | `revision`，检查任务结构与资源可用性并冻结 |
 | POST `/templates/:id/versions` | `sourceVersionId`，复制为新草稿，重建阶段与任务 ID |
+| POST `/templates/draft-import` | `name,positionId,description,stages`，用于将冲突时保留的编辑内容复制到独立模板。需要全局读、管理权限；同事务校验岗位及课程版本、生成新的阶段任务 ID 并返回 `templateId,versionId,revision` |
 
 模板库和岗位选项使用全局 `training:template:read`。创建、保存和复制另需 `training:template:manage`，发布另需 `training:template:publish`。草稿可为空，最多 10 个阶段和总计 100 项任务。存在的阶段至少含一项任务，阶段与任务序号从 1 连续排列。同一任务 ID 可保留原有下架引用供修订，无论该任务是否移动阶段。新增任务或更换课程版本时须重新校验，发布前复验全部课程引用。
 | POST `/employees/selection-preview` | `planId,revision,selection` → `previewId,count,expiresAt,sample`，样本只包含授权可见字段 |

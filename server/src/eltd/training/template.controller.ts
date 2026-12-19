@@ -4,7 +4,7 @@ import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
-import { TemplateCopyDto, TemplateCourseOptionsDto, TemplateCreateDto, TemplateDraftDto, TemplateListDto, TemplateRevisionDto } from './template.dto';
+import { TemplateContentDto, TemplateCopyDto, TemplateCourseOptionsDto, TemplateCreateDto, TemplateDraftDto, TemplateListDto, TemplateRevisionDto } from './template.dto';
 import { TemplateService } from './template.service';
 
 @Controller('api/v1')
@@ -30,6 +30,11 @@ export class TemplateController {
   @Post('templates')
   async create(@Headers('authorization') auth: string | undefined, @Body() dto: TemplateCreateDto) {
     return success(await this.work.run(auth, true, (access) => this.templates.create(access, dto)));
+  }
+
+  @Post('templates/draft-import')
+  async importDraft(@Headers('authorization') auth: string | undefined, @Body() dto: TemplateContentDto) {
+    return success(await this.work.run(auth, true, (access) => this.templates.importDraft(access, dto)));
   }
 
   @Get('templates/:id/versions')

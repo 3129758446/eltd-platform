@@ -36,7 +36,7 @@ jobs:
       - run: node --test tests/eltd-contract.test.mjs
       - run: npm ci --legacy-peer-deps
         working-directory: client
-      - run: node --test test/axios-base-query.test.mjs
+      - run: node --test test/*.test.mjs
         working-directory: client
       - run: npm run build:eltd
         working-directory: client

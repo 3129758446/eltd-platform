@@ -21,7 +21,7 @@ type Draft = TemplateFields & { revision: number; stages: TemplateStage[] };
 const path = '/api/v1/templates';
 const versions = '/api/v1/template-versions';
 
-const templatesApi = eltdApi.injectEndpoints({
+export const templatesApi = eltdApi.injectEndpoints({
   endpoints: (builder) => ({
     templates: builder.query<Page<TemplateSummary>, ListQuery & { positionId?: string }>({
       query: (params) => ({ url: path, params }),
@@ -56,6 +56,10 @@ const templatesApi = eltdApi.injectEndpoints({
       query: (data) => ({ url: path, method: 'POST', data }),
       invalidatesTags: (_result, error) => error ? [] : ['Templates'],
     }),
+    importTemplateDraft: builder.mutation<Created, Omit<Draft, 'revision'>>({
+      query: (data) => ({ url: path + '/draft-import', method: 'POST', data }),
+      invalidatesTags: (_result, error) => error ? [] : ['Templates'],
+    }),
     copyTemplateVersion: builder.mutation<Created, { templateId: string; sourceVersionId: string }>({
       query: ({ templateId, sourceVersionId }) => ({
         url: path + '/' + templateId + '/versions', method: 'POST', data: { sourceVersionId },
@@ -75,5 +79,5 @@ const templatesApi = eltdApi.injectEndpoints({
 
 export const {
   useTemplatesQuery, useTemplateVersionsQuery, useLazyTemplateVersionQuery, useTemplateCourseOptionsQuery, useTemplatePositionOptionsQuery,
-  useCreateTemplateMutation, useCopyTemplateVersionMutation, useSaveTemplateDraftMutation, usePublishTemplateMutation,
+  useCreateTemplateMutation, useCopyTemplateVersionMutation, useImportTemplateDraftMutation,
 } = templatesApi;

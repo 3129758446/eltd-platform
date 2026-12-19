@@ -759,6 +759,21 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await save().send({ ...fields, revision: 3, stages: [] }).expect(409);
     const listed = (await authGet(path).query({ keyword: fields.name }).expect(200)).body.data.items;
     expect(listed).toEqual([expect.objectContaining({ id: created.templateId, usableForNewPlan: true })]);
+    const importPath = path + '/draft-import';
+    const recovered = { ...fields, name: '冲突恢复副本', stages: [stage] };
+    await authPost(importPath, scopedEditor).send(recovered).expect(403);
+    await authPost(importPath).send({ ...recovered, stages: [{ ...stage, sortOrder: 2 }] }).expect(422);
+    await authGet(path).query({ keyword: recovered.name }).expect(200)
+      .expect(({ body }) => expect(body.data.total).toBe(0));
+    const imported = (await authPost(importPath).send(recovered).expect(201)).body.data;
+    expect(imported.templateId).not.toBe(created.templateId);
+    await authGet('/api/v1/template-versions/' + imported.versionId).expect(200).expect(({ body }) => {
+      expect(body.data).toMatchObject({ status: 'DRAFT', revision: 1, name: recovered.name });
+      expect(body.data.stages[0]).toMatchObject({ id: expect.not.stringMatching(stage.id), tasks: [
+        { id: expect.not.stringMatching(stage.tasks[0].id), courseVersionId: resource.id },
+        { id: expect.not.stringMatching(stage.tasks[1].id), acceptanceCriteria: '运行通过' },
+      ] });
+    });
     await unpublish(resource.id).send({ revision: 3, reason: '课程内容更新' }).expect(200);
     const after = (await authGet(path).query({ keyword: fields.name }).expect(200)).body.data.items;
     expect(after[0]).toMatchObject({ usableForNewPlan: false, unavailableResourceVersionIds: [resource.id] });

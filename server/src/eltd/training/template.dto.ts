@@ -45,11 +45,14 @@ export class TemplateStageDto {
   tasks!: TemplateTaskDto[];
 }
 
-export class TemplateDraftDto extends TemplateCreateDto {
-  @IsInt() @Min(1) @Max(4294967295) revision!: number;
+export class TemplateContentDto extends TemplateCreateDto {
   @IsArray() @ArrayMaxSize(10) @IsDefined({ each: true })
   @ValidateNested({ each: true }) @Type(() => TemplateStageDto)
   stages!: TemplateStageDto[];
+}
+
+export class TemplateDraftDto extends TemplateContentDto {
+  @IsInt() @Min(1) @Max(4294967295) revision!: number;
 }
 
 export class TemplateRevisionDto extends CourseRevisionDto {}

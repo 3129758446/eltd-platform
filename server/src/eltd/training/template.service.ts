@@ -5,7 +5,7 @@ import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
 import { conflict, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
-import { TemplateCourseOptionsDto, TemplateCreateDto, TemplateDraftDto, TemplateListDto, TemplateStageDto, TemplateTaskDto } from './template.dto';
+import { TemplateContentDto, TemplateCourseOptionsDto, TemplateCreateDto, TemplateDraftDto, TemplateListDto, TemplateStageDto, TemplateTaskDto } from './template.dto';
 
 type Version = TemplateCreateDto & {
   id: string; templateId: string; revision: number; versionNo: number; status: 'DRAFT' | 'PUBLISHED';
@@ -53,6 +53,15 @@ export class TemplateService {
     const templateId = randomUUID();
     await access.tx.query('INSERT INTO templates (id, name, position_id) VALUES (?, ?, ?)', [templateId, dto.name, dto.positionId]);
     return this.insertVersion(access.tx, templateId, 1, dto);
+  }
+
+  async importDraft(access: OrganizationAccess, dto: TemplateContentDto) {
+    const created = await this.create(access, dto);
+    this.validateStructure(dto.stages);
+    await this.validateCourses(access.tx, dto.stages);
+    // 副本独立于冲突版本。重新生成节点 ID，失败时连同新建模板一起回滚。
+    await this.insertStructure(access.tx, created.versionId, this.freshStageIds(dto.stages));
+    return created;
   }
 
   async history(access: OrganizationAccess, templateId: string, query: PageDto) {
@@ -140,11 +149,15 @@ export class TemplateService {
     const [{ versionNo }] = await access.tx.query('SELECT MAX(version_no) AS versionNo FROM template_versions WHERE template_id = ?', [templateId]);
     if (versionNo >= 4294967295) conflict('模板版本数量已达到上限');
     const created = await this.insertVersion(access.tx, templateId, versionNo + 1, source);
-    const stages = (await this.structure(access.tx, sourceId)).map((stage) => ({
-      ...stage, id: randomUUID(), tasks: stage.tasks.map((task) => ({ ...task, id: randomUUID() })),
-    }));
+    const stages = this.freshStageIds(await this.structure(access.tx, sourceId));
     await this.insertStructure(access.tx, created.versionId, stages);
     return created;
+  }
+
+  private freshStageIds(stages: TemplateStageDto[]) {
+    return stages.map((stage) => ({
+      ...stage, id: randomUUID(), tasks: stage.tasks.map((task) => ({ ...task, id: randomUUID() })),
+    }));
   }
 
   private async requireMutation(access: OrganizationAccess, permission: string) {
