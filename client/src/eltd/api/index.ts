@@ -8,7 +8,7 @@ type Health = { status: 'UP' | 'DEGRADED' | 'DOWN' };
 export const eltdApi = createApi({
   reducerPath: 'eltdApi',
   baseQuery: createAxiosBaseQuery(eltdHttp, eltdSession),
-  tagTypes: ['CurrentUser', 'Departments', 'Positions', 'Employees', 'Users', 'Roles', 'RoleGrants', 'CourseCategories', 'Courses', 'CourseVersion', 'AuditLogs', 'Templates', 'TemplateVersion', 'Plans', 'PublishJob'],
+  tagTypes: ['CurrentUser', 'Departments', 'Positions', 'Employees', 'Users', 'Roles', 'RoleGrants', 'CourseCategories', 'Courses', 'CourseVersion', 'AuditLogs', 'Templates', 'TemplateVersion', 'Plans', 'PublishJob', 'Learning'],
   endpoints: (builder) => ({
     getReadiness: builder.query<Health, void>({
       query: () => ({ url: '/health/ready', skipRefresh: true }),

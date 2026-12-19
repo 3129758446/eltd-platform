@@ -236,6 +236,7 @@ export class PlanService {
     await this.requireAssignee(access, plan.approverId, approve, members);
     if (practice) {
       validate(plan.mentorId, '包含实践任务的计划必须指定有效导师');
+      validate(!members.some(({ userId }) => userId === plan.mentorId), '导师不能审核自己的实践任务');
       await this.requireAssignee(access, plan.mentorId, mentorPermission, members);
     }
     const reviewUntil = new Date(plan.dueAt.getTime() + (practice ? plan.config.reviewGraceDays ?? 3 : 0) * 86_400_000);
@@ -319,16 +320,22 @@ export class PlanService {
       await this.requireApprovalRead(access, plan);
     }
     const { page = 1, pageSize = 20 } = query;
-    if (plan.status === 'DRAFT' || query.outcome) return { items: [], total: 0, page, pageSize };
+    if (plan.status === 'DRAFT') return { items: [], total: 0, page, pageSize };
     const filter = new ListFilter(query, ['e.display_name', 'e.employee_no']);
     filter.add('m.plan_id = ?', id);
     if (query.deptId) filter.add('m.dept_snapshot_id = ?', query.deptId);
+    if (query.outcome) filter.add('r.outcome = ?', query.outcome);
     const [tasks] = await access.tx.query(`SELECT COUNT(*) AS total FROM template_stages s
       JOIN template_tasks k ON k.stage_id = s.id WHERE s.template_version_id = ?`, [plan.templateVersionId]);
-    const result = await filter.page<MemberSnapshot>(access.tx, `m.id AS id,m.employee_id AS employeeId,e.display_name AS employeeName,
-      m.dept_snapshot_id AS deptSnapshotId,m.dept_snapshot_name AS deptSnapshotName,m.mentor_user_id AS mentorUserId`,
-    'plan_members m JOIN employees e ON e.id = m.employee_id', 'e.employee_no, m.id', query);
-    return { ...result, items: result.items.map((item) => ({ ...item, completedCount: 0, totalCount: Number(tasks.total), outcome: null })) };
+    const result = await filter.page<MemberSnapshot & { completedCount: number | null; totalCount: number | null; outcome: string | null }>(
+      access.tx, `m.id AS id,m.employee_id AS employeeId,e.display_name AS employeeName,
+      m.dept_snapshot_id AS deptSnapshotId,m.dept_snapshot_name AS deptSnapshotName,m.mentor_user_id AS mentorUserId,
+      i.completed_count AS completedCount,i.total_count AS totalCount,r.outcome`,
+      `plan_members m JOIN employees e ON e.id=m.employee_id LEFT JOIN learning_instances i ON i.plan_member_id=m.id
+      LEFT JOIN training_results r ON r.instance_id=i.id`, 'e.employee_no, m.id', query);
+    return { ...result, items: result.items.map((item) => ({
+      ...item, completedCount: item.completedCount ?? 0, totalCount: item.totalCount ?? Number(tasks.total),
+    })) };
   }
 
   async publish(access: OrganizationAccess, id: string, revision: number, key: string, requestId: string, previewId?: string) {
@@ -378,7 +385,9 @@ export class PlanService {
       const members = await this.currentMembers(access, frozen.map(({ id: employeeId }) => employeeId));
       for (const mentorId of new Set(frozen.flatMap((member) => member.mentorId ? [member.mentorId] : []))) {
         const assigned = new Set(frozen.filter((member) => member.mentorId === mentorId).map(({ id: employeeId }) => employeeId));
-        await this.requireAssignee(access, mentorId, mentorPermission, members.filter((member) => assigned.has(member.id)));
+        const learners = members.filter((member) => assigned.has(member.id));
+        validate(!learners.some(({ userId }) => userId === mentorId), '导师不能审核自己的实践任务');
+        await this.requireAssignee(access, mentorId, mentorPermission, learners);
       }
       count = frozen.length;
     }
@@ -658,6 +667,18 @@ export class PlanService {
       }
     }
     const [job] = await access.tx.query("SELECT id FROM async_jobs WHERE type = 'PLAN_PUBLISH' AND business_key = ?", ['publish:' + plan.id]);
+    if (owner && plan.status === 'ACTIVE') {
+      try {
+        const scope = await access.departments('training:plan:close');
+        const count = await this.requireFrozenScope(access, plan.id, scope);
+        const [progress] = await access.tx.query(`SELECT COUNT(i.id) AS instances,COALESCE(SUM(i.status='COMPLETED'),0) AS completed
+          FROM plan_members m LEFT JOIN learning_instances i ON i.plan_member_id=m.id WHERE m.plan_id=?`, [plan.id]);
+        if (count > 0 && Number(progress.instances) === count &&
+          (Number(progress.completed) === count || (plan.reviewUntil && plan.reviewUntil <= await this.now(access)))) allowed.push('CLOSE');
+      } catch (error) {
+        if (!(error instanceof HttpException) || error.getStatus() !== 403) throw error;
+      }
+    }
     return { ...this.summary(plan, allowed), createdBy, templateVersionId: plan.status === 'DRAFT' && !owner ? null : templateVersionId,
       approverId: plan.status === 'DRAFT' && !owner ? null : approverId, mentorId: plan.status === 'DRAFT' && !owner ? null : mentorId,
       activatedAt, closedAt, draft: plan.status === 'DRAFT' && owner ? draft : null, memberCount, approvals, jobId: job?.id ?? null };

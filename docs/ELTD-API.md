@@ -140,12 +140,16 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | 方法与路径 | 请求与响应要点 |
 | --- | --- |
 | GET `/me/training-plans` · GET `/me/training-plans/:id` | 从登录用户推导员工，计划列表/详情、阶段及任务进度 |
-| GET `/me/learning-tasks/:id` | 任务、授权内容或锁定原因，含 `status,displayStatus,revision,allowedCommands,serverNow,nextBoundaryAt` |
+| GET `/me/learning-tasks/:id` | 任务和授权内容，含 `status,displayStatus,revision,allowedCommands,serverNow,nextBoundaryAt`。`lockedReason` 也用于说明关闭归档时最新实践提交仍未审核的未结业原因 |
 | POST `/me/learning-tasks/:id/start` · `/me/learning-tasks/:id/complete` | 携带 revision；完成 READ 携带幂等标识。仅在员工窗口，返回任务和实例进度 |
 | POST `/me/learning-tasks/:id/submissions` | `revision,content,attachmentId?` + 幂等标识，创建实践提交；REWORK 可在截止前重提 |
+| GET `/me/learning-tasks/:id/submissions` | 本人任务的提交及审核历史，按提交轮次倒序分页 |
 | GET `/reviews` · GET `/submissions/:id` | 按计划和分组读取和当前导师相关的待审、到期、通过、退回、历史及详情 |
-| POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`，退回必填 `reason`。仅最新合法提交可审 |
+| GET `/reviews/plan-options` | 分页返回 `{items:[{id,name}],total,page,pageSize}`，可用 `keyword` 按计划名称搜索，最长 120 个字符。候选项来自当前导师及部门权限内存在实践提交的已生效或已关闭计划，覆盖所有审核分组 |
+| POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`。通过时 `reason` 可省略或为 `null`，退回时必填非空原因。仅最新合法提交可审 |
 | GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度；普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED，返回 202、原 jobId 和新 attempt |
+
+员工学习权限由启用的员工账号绑定和已激活的本人计划共同确定。导师须有 `practice:review` 且为该员工当前分配的导师，部门范围按员工当前归属复验。关闭计划须为负责人并具备 `training:plan:close`，且覆盖全部冻结成员的当前部门。实践附件经 `POST /files` 上传并指定 `PRACTICE_ATTACHMENT`。未绑定至提交的实践附件在 24 小时后失效，绑定后的读取按当前员工归属或导师授权校验。
 
 ## 4. M3 专项完善
 

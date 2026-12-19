@@ -8,22 +8,20 @@ import { IsIn } from 'class-validator';
 import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions } from '../organization/organization-access';
-import { COURSE_MANAGE_PERMISSION } from './course-files';
-import { EltdFileService, maxUploadBytes, UploadedAttachment } from './file.service';
+import { EltdFileService, FileUploadPurpose, maxUploadBytes, UploadedAttachment } from './file.service';
 
 class CourseFileUploadDto {
-  @IsIn(['COURSE_RESOURCE']) purpose!: 'COURSE_RESOURCE';
+  @IsIn(['COURSE_RESOURCE', 'PRACTICE_ATTACHMENT']) purpose!: FileUploadPurpose;
 }
 
 @Injectable()
 export class CourseFileUploadGuard implements CanActivate {
-  constructor(private readonly work: OrganizationTransactions) {}
+  constructor(private readonly work: OrganizationTransactions, private readonly files: EltdFileService) {}
 
   async canActivate(context: ExecutionContext) {
     const request = context.switchToHttp().getRequest<Request>();
     await this.work.run(request.get('authorization'), false, async (access) => {
-      await access.scopes('resource:read');
-      await access.requireAll(COURSE_MANAGE_PERMISSION);
+      await this.files.authorizeUpload(access);
     });
     return true;
   }

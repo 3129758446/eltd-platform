@@ -1,0 +1,410 @@
+import { Injectable } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { apiError } from '../auth/auth.errors';
+import { recordAudit } from '../common/audit';
+import { conflict, forbidden, notFound, OrganizationAccess, validate } from '../organization/organization-access';
+import { PageDto } from '../organization/organization.dto';
+import { PlanService } from '../training/plan.service';
+import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto } from './learning.dto';
+
+export const reviewPermission = 'practice:review';
+export const closePermission = 'training:plan:close';
+type Plan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: Date; dueAt: Date; reviewUntil: Date;
+  completedCount: number; totalCount: number; outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
+type Task = { id: string; instanceId: string; planId: string; employeeId: string; userId: string | null; deptId: string;
+  employeeName: string; mentorId: string | null; planStatus: Plan['status']; outcome: Plan['outcome']; startAt: Date; dueAt: Date; reviewUntil: Date;
+  status: 'LOCKED' | 'READY' | 'IN_PROGRESS' | 'SUBMITTED' | 'REWORK' | 'DONE'; revision: number; stageOrder: number;
+  type: 'READ' | 'PRACTICE'; title: string; courseVersionId: string | null; instructions: string | null;
+  acceptanceCriteria: string | null; completedCount: number; totalCount: number };
+type Submission = { id: string; taskId: string; attemptNo: number; content: string; attachmentId: string | null;
+  submittedAt: Date; reviewId: string | null; reviewerId: string | null; decision: 'APPROVE' | 'RETURN' | null;
+  reason: string | null; reviewedAt: Date | null };
+const memberJoins = `JOIN plan_members m ON m.id=i.plan_member_id
+  JOIN training_plans p ON p.id=m.plan_id JOIN employees e ON e.id=m.employee_id
+  LEFT JOIN training_results r ON r.instance_id=i.id`;
+const joins = `learning_instances i ${memberJoins}`;
+const tasks = `learning_tasks t JOIN template_tasks k ON k.id=t.template_task_id JOIN learning_instances i ON i.id=t.instance_id ${memberJoins}`;
+const planFields = `p.id,p.name,p.status,p.start_at AS startAt,p.due_at AS dueAt,p.review_until AS reviewUntil,
+  i.completed_count AS completedCount,i.total_count AS totalCount,r.outcome`;
+const taskFields = `t.id,t.instance_id AS instanceId,p.id AS planId,p.status AS planStatus,
+  e.id AS employeeId,e.user_id AS userId,e.dept_id AS deptId,e.display_name AS employeeName,m.mentor_user_id AS mentorId,
+  p.start_at AS startAt,p.due_at AS dueAt,p.review_until AS reviewUntil,r.outcome,
+  t.status,t.revision,t.stage_order AS stageOrder,k.type,k.title,k.course_version_id AS courseVersionId,k.instructions,
+  k.acceptance_criteria AS acceptanceCriteria,i.completed_count AS completedCount,i.total_count AS totalCount`;
+const fileFields = `f.id,f.original_name AS originalName,f.mime,f.size_bytes AS sizeBytes,f.purpose,f.status`;
+const submissionFields = `s.id,s.task_id AS taskId,s.attempt_no AS attemptNo,s.content,s.attachment_id AS attachmentId,
+  s.submitted_at AS submittedAt,v.id AS reviewId,v.reviewer_id AS reviewerId,v.decision,v.reason,v.reviewed_at AS reviewedAt`;
+const mentorReviewScope = 'm.mentor_user_id=? AND NOT (e.user_id <=> m.mentor_user_id)';
+
+@Injectable()
+export class LearningService {
+  constructor(private readonly plans: PlanService) {}
+
+  async list(access: OrganizationAccess, { page = 1, pageSize = 20, status }: LearningPlanListDto) {
+    const where = `WHERE e.user_id=? AND e.status='ACTIVE' AND p.status IN ('ACTIVE','CLOSED')${status ? ' AND p.status=?' : ''}`;
+    const args = status ? [access.actorId, status] : [access.actorId];
+    const [[{ total }], items] = await Promise.all([
+      access.tx.query(`SELECT COUNT(*) AS total FROM ${joins} ${where}`, args),
+      access.tx.query(`SELECT ${planFields} FROM ${joins} ${where} ORDER BY p.due_at,p.id LIMIT ? OFFSET ?`,
+        [...args, pageSize, (page - 1) * pageSize]),
+    ]);
+    return { items, total: Number(total), page, pageSize };
+  }
+
+  async plan(access: OrganizationAccess, id: string) {
+    const [plan]: (Plan & { instanceId: string; templateVersionId: string })[] = await access.tx.query(
+      `SELECT ${planFields},i.id AS instanceId,p.template_version_id AS templateVersionId FROM ${joins}
+      WHERE p.id=? AND e.user_id=? AND e.status='ACTIVE' AND p.status IN ('ACTIVE','CLOSED')`, [id, access.actorId]);
+    if (!plan) notFound();
+    const { instanceId, templateVersionId, ...summary } = plan;
+    const now = await this.now(access);
+    const stages: { order: number; title: string }[] = await access.tx.query(
+      'SELECT sort_order AS `order`,title FROM template_stages WHERE template_version_id=? ORDER BY sort_order', [templateVersionId]);
+    const rows: Task[] = await access.tx.query(`SELECT ${taskFields} FROM ${tasks} WHERE i.id=? ORDER BY t.stage_order,t.task_order`, [instanceId]);
+    return { ...summary, serverNow: now, nextBoundaryAt: this.boundary(plan.status, now, plan.startAt, plan.dueAt, plan.reviewUntil),
+      stages: stages.map((stage) => {
+        const members = rows.filter((task) => task.stageOrder === stage.order);
+        return { ...stage, totalCount: members.length, completedCount: members.filter(({ status }) => status === 'DONE').length,
+          tasks: members.map((task) => this.summary(task, now)) };
+      }) };
+  }
+
+  async task(access: OrganizationAccess, id: string) {
+    const task = await this.ownedTask(access, id);
+    const now = await this.now(access);
+    const summary = this.summary(task, now);
+    const hidden = task.status === 'LOCKED' || now < task.startAt;
+    const resource = !hidden && task.courseVersionId ? await this.resource(access, task.courseVersionId) : null;
+    const practice = !hidden && task.type === 'PRACTICE' ? { instructions: task.instructions, acceptanceCriteria: task.acceptanceCriteria } : null;
+    const lockedReason = summary.displayStatus === 'NOT_GRADUATED' && task.status === 'SUBMITTED'
+      ? '审核截止时，该实践提交仍未审核'
+      : hidden ? (now < task.startAt ? '培训尚未开始' : '请完成前一阶段')
+        : task.type === 'READ' && !resource ? '课程内容已阻断' : null;
+    return { ...summary, allowedCommands: task.type === 'READ' && !resource ? [] : summary.allowedCommands,
+      planId: task.planId, completedCount: task.completedCount, totalCount: task.totalCount, resource, practice,
+      lockedReason,
+      serverNow: now, nextBoundaryAt: this.boundary(task.planStatus, now, task.startAt, task.dueAt, task.reviewUntil) };
+  }
+
+  async start(access: OrganizationAccess, id: string, { revision }: TaskRevisionDto, requestId: string) {
+    const task = await this.ownedTask(access, id, true);
+    this.employeeWindow(task, await this.now(access));
+    this.checkRevision(task, revision);
+    if (task.status !== 'READY') conflict('仅待学习任务可以开始');
+    if (task.courseVersionId && !await this.resource(access, task.courseVersionId)) conflict('课程内容已阻断');
+    await this.updateTask(access, task, 'IN_PROGRESS');
+    await recordAudit(access, requestId, 'LEARNING_TASK_START', 'LEARNING_TASK', id, { planId: task.planId });
+    return this.task(access, id);
+  }
+
+  async complete(access: OrganizationAccess, id: string, { revision }: TaskRevisionDto, key: string | undefined, requestId: string) {
+    const task = await this.ownedTask(access, id, true);
+    const digest = this.digest({ revision }, key);
+    const replay = await this.replay(access, 'COMPLETE_READ', id, key!, digest);
+    if (replay) return this.task(access, id);
+    const now = await this.now(access);
+    this.employeeWindow(task, now);
+    this.checkRevision(task, revision);
+    if (task.type !== 'READ' || task.status !== 'IN_PROGRESS') conflict('仅学习中的阅读任务可以确认完成');
+    if (!task.courseVersionId || !await this.resource(access, task.courseVersionId)) conflict('课程内容已阻断');
+    await this.finish(access, task, now);
+    await this.remember(access, 'COMPLETE_READ', id, key!, digest, id, now);
+    await recordAudit(access, requestId, 'LEARNING_TASK_COMPLETE', 'LEARNING_TASK', id, { planId: task.planId });
+    return this.task(access, id);
+  }
+
+  async submit(access: OrganizationAccess, id: string, dto: PracticeSubmissionDto, key: string | undefined, requestId: string) {
+    const task = await this.ownedTask(access, id, true);
+    const attachmentId = dto.attachmentId ?? null;
+    const digest = this.digest({ revision: dto.revision, content: dto.content, attachmentId }, key);
+    const existing = await this.replay(access, 'SUBMIT_PRACTICE', id, key!, digest);
+    if (existing) return { data: await this.submission(access, existing), replay: true };
+    const now = await this.now(access);
+    this.employeeWindow(task, now);
+    this.checkRevision(task, dto.revision);
+    if (task.type !== 'PRACTICE' || !['IN_PROGRESS','REWORK'].includes(task.status)) conflict('当前任务不能提交实践成果');
+    if (attachmentId) {
+      const [attachment] = await access.tx.query(`SELECT id FROM files WHERE id=? AND owner_id=? AND purpose='PRACTICE_ATTACHMENT'
+        AND status='AVAILABLE' AND (expires_at IS NULL OR expires_at>?) FOR UPDATE`, [attachmentId, access.actorId, now]);
+      validate(attachment, '实践附件无效或已到期');
+    }
+    const [last] = await access.tx.query('SELECT attempt_no AS attempt FROM practice_submissions WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1', [id]);
+    const submissionId = randomUUID();
+    await access.tx.query(`INSERT INTO practice_submissions (id,task_id,attempt_no,content,attachment_id,submitted_at) VALUES (?,?,?,?,?,?)`,
+      [submissionId, id, (last?.attempt ?? 0) + 1, dto.content, attachmentId, now]);
+    if (attachmentId) await access.tx.query('UPDATE files SET expires_at=NULL WHERE id=?', [attachmentId]);
+    await this.updateTask(access, task, 'SUBMITTED');
+    await this.remember(access, 'SUBMIT_PRACTICE', id, key!, digest, submissionId, now);
+    await recordAudit(access, requestId, 'PRACTICE_SUBMIT', 'LEARNING_TASK', id, { planId: task.planId, submissionId });
+    return { data: await this.submission(access, submissionId), replay: false };
+  }
+
+  async history(access: OrganizationAccess, taskId: string, { page = 1, pageSize = 20 }: PageDto) {
+    const task = await this.ownedTask(access, taskId);
+    const now = await this.now(access);
+    const [[{ total }], rows] = await Promise.all([
+      access.tx.query('SELECT COUNT(*) AS total FROM practice_submissions WHERE task_id=?', [taskId]),
+      access.tx.query(`SELECT ${submissionFields} FROM practice_submissions s LEFT JOIN practice_reviews v ON v.submission_id=s.id
+        WHERE s.task_id=? ORDER BY s.attempt_no DESC LIMIT ? OFFSET ?`, [taskId, pageSize, (page - 1) * pageSize]),
+    ]);
+    const items = await Promise.all((rows as Submission[]).map((record) => this.submissionView(access, task, record, now, false)));
+    return { items, total: Number(total), page, pageSize };
+  }
+
+  async submission(access: OrganizationAccess, id: string) {
+    const evidence = await this.findSubmission(access, id);
+    const task = await this.getTask(access, evidence.taskId);
+    const own = await this.isLearner(access, task);
+    if (!own) await this.requireMentor(access, task);
+    const now = await this.now(access);
+    const latest = await this.latest(access, task.id, id);
+    return this.submissionView(access, task, evidence, now, !own && latest && this.canReview(task, evidence.submittedAt, now));
+  }
+
+  async reviews(access: OrganizationAccess, { page = 1, pageSize = 20, group = 'PENDING', planId }: ReviewListDto) {
+    const scope = await access.departments(reviewPermission);
+    const now = await this.now(access);
+    const latest = 'NOT EXISTS (SELECT 1 FROM practice_submissions newer WHERE newer.task_id=t.id AND newer.attempt_no>s.attempt_no)';
+    const actionable = `v.id IS NULL AND p.status='ACTIVE' AND t.status='SUBMITTED' AND ${latest}
+      AND s.submitted_at<p.due_at AND p.start_at<=? AND p.review_until>?`;
+    const groupFilter = {
+      PENDING: actionable, EXPIRED: `v.id IS NULL AND p.status='ACTIVE' AND t.status='SUBMITTED' AND ${latest} AND p.review_until<=?`,
+      APPROVED: "v.decision='APPROVE'", RETURNED: "v.decision='RETURN'", HISTORY: '1=1',
+    }[group];
+    const from = `FROM ${tasks} JOIN practice_submissions s ON t.id=s.task_id
+      LEFT JOIN practice_reviews v ON v.submission_id=s.id
+      WHERE ${mentorReviewScope} AND p.status IN ('ACTIVE','CLOSED') AND (${groupFilter})
+      ${scope ? 'AND e.dept_id IN (?)' : ''}${planId ? ' AND p.id=?' : ''}`;
+    if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
+    const args = [access.actorId, ...(group === 'PENDING' ? [now, now] : group === 'EXPIRED' ? [now] : []),
+      ...(scope ? [[...scope]] : []), ...(planId ? [planId] : [])];
+    const [[{ total }], rows] = await Promise.all([
+      access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
+      access.tx.query(`SELECT ${taskFields},s.id AS submissionId,s.submitted_at AS submittedAt,v.decision,
+        (${latest}) AS isLatest ${from} ORDER BY s.submitted_at DESC,s.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
+    ]);
+    const items = (rows as (Task & { submissionId: string; submittedAt: Date; decision: Submission['decision']; isLatest: number })[]).map((row) => {
+      const actionableNow = Number(row.isLatest) && !row.decision && this.canReview(row, row.submittedAt, now);
+      const derived = this.summary(row, now).displayStatus;
+      const entryGroup = row.decision === 'APPROVE' ? 'APPROVED' : row.decision === 'RETURN' ? 'RETURNED' :
+        actionableNow ? 'PENDING' : Number(row.isLatest) && derived === 'REVIEW_EXPIRED_PENDING_ARCHIVE' ? 'EXPIRED' : 'HISTORY';
+      return { submissionId: row.submissionId, taskId: row.id, planId: row.planId, employeeName: row.employeeName,
+        taskTitle: row.title, submittedAt: row.submittedAt, group: entryGroup, displayStatus: derived,
+        allowedCommands: actionableNow ? ['REVIEW'] : [], serverNow: now,
+        nextBoundaryAt: this.boundary(row.planStatus, now, row.startAt, row.dueAt, row.reviewUntil) };
+    });
+    return { items, total: Number(total), page, pageSize };
+  }
+
+  async reviewPlanOptions(access: OrganizationAccess, { page = 1, pageSize = 20, keyword }: ReviewPlanOptionsDto) {
+    const scope = await access.departments(reviewPermission);
+    if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
+    const from = `FROM training_plans p WHERE p.status IN ('ACTIVE','CLOSED')
+      ${keyword ? 'AND LOCATE(?, p.name) > 0' : ''}
+      AND EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id=m.employee_id
+        JOIN learning_instances i ON i.plan_member_id=m.id JOIN learning_tasks t ON t.instance_id=i.id
+        JOIN practice_submissions s ON s.task_id=t.id
+        WHERE m.plan_id=p.id AND ${mentorReviewScope} ${scope ? 'AND e.dept_id IN (?)' : ''})`;
+    const args = [...(keyword ? [keyword] : []), access.actorId, ...(scope ? [[...scope]] : [])];
+    const [[{ total }], items] = await Promise.all([
+      access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
+      access.tx.query(`SELECT p.id,p.name ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
+    ]);
+    return { items, total: Number(total), page, pageSize };
+  }
+
+  async review(access: OrganizationAccess, id: string, dto: PracticeReviewDto, requestId: string) {
+    const original = await this.findSubmission(access, id);
+    const task = await this.getTask(access, original.taskId, true);
+    await this.requireMentor(access, task);
+    const evidence = await this.findSubmission(access, id, true);
+    const now = await this.now(access);
+    if (task.planStatus !== 'ACTIVE' || now < task.startAt || now >= task.reviewUntil) {
+      throw apiError(409, 'REVIEW_WINDOW_CLOSED', '当前已超出导师审核窗口');
+    }
+    this.checkRevision(task, dto.revision);
+    if (!this.canReview(task, evidence.submittedAt, now) || evidence.reviewId || !await this.latest(access, task.id, id)) {
+      conflict('只能审核最新且待审核的提交');
+    }
+    await access.tx.query('INSERT INTO practice_reviews (id,submission_id,reviewer_id,decision,reason,reviewed_at) VALUES (?,?,?,?,?,?)',
+      [randomUUID(), id, access.actorId, dto.decision, dto.reason ?? null, now]);
+    if (dto.decision === 'APPROVE') await this.finish(access, task, now);
+    else await this.updateTask(access, task, 'REWORK');
+    await recordAudit(access, requestId, 'PRACTICE_' + dto.decision, 'LEARNING_TASK', task.id, { planId: task.planId, submissionId: id });
+    return this.submission(access, id);
+  }
+
+  async close(access: OrganizationAccess, id: string, revision: number, requestId: string) {
+    const manageScope = await access.departments('training:plan:create');
+    const closeScope = await access.departments(closePermission);
+    const [plan] = await access.tx.query('SELECT owner_id AS ownerId, status, revision, review_until AS reviewUntil FROM training_plans WHERE id=? FOR UPDATE', [id]);
+    if (!plan || plan.ownerId !== access.actorId) notFound();
+    const rows: { deptId: string; instanceId: string | null; status: string | null; completedCount: number; totalCount: number }[] = await access.tx.query(`
+      SELECT e.dept_id AS deptId,i.id AS instanceId,i.status,i.completed_count AS completedCount,i.total_count AS totalCount
+      FROM plan_members m JOIN employees e ON e.id=m.employee_id LEFT JOIN learning_instances i ON i.plan_member_id=m.id WHERE m.plan_id=?`, [id]);
+    if (rows.some(({ deptId }) => (manageScope && !manageScope.has(deptId)) || (closeScope && !closeScope.has(deptId)))) forbidden();
+    if (plan.status !== 'ACTIVE') conflict('仅已激活的计划可以关闭');
+    if (plan.revision !== revision) throw apiError(409, 'VERSION_CONFLICT', '计划已更新，请重新加载', 40901);
+    validate(revision < 4294967295 && rows.length && rows.every(({ instanceId }) => instanceId), '学习实例不完整或计划修订数已达上限');
+    const now = await this.now(access);
+    if (now < plan.reviewUntil && rows.some(({ status }) => status !== 'COMPLETED')) conflict('尚有员工未结业，且审核窗口仍开放');
+    await access.tx.query(`INSERT INTO training_results (id,instance_id,outcome,recorded_at,evidence_summary)
+      SELECT UUID(),i.id,'NOT_GRADUATED',?,JSON_OBJECT('completedCount',i.completed_count,'totalCount',i.total_count,
+        'taskIds',COALESCE((SELECT JSON_ARRAYAGG(t.id) FROM learning_tasks t WHERE t.instance_id=i.id AND t.status='DONE'), JSON_ARRAY()))
+      FROM learning_instances i JOIN plan_members m ON m.id=i.plan_member_id LEFT JOIN training_results r ON r.instance_id=i.id
+      WHERE m.plan_id=? AND r.id IS NULL AND i.status='IN_PROGRESS'`, [now, id]);
+    const [archived] = await access.tx.query(`SELECT COUNT(*) AS total FROM training_results r JOIN learning_instances i ON i.id=r.instance_id
+      JOIN plan_members m ON m.id=i.plan_member_id WHERE m.plan_id=?`, [id]);
+    if (Number(archived.total) !== rows.length) conflict('部分学习实例缺少归档结果');
+    await access.tx.query("UPDATE training_plans SET status='CLOSED',closed_at=?,revision=revision+1 WHERE id=?", [now, id]);
+    await recordAudit(access, requestId, 'TRAINING_PLAN_CLOSE', 'TRAINING_PLAN', id, { revision: revision + 1, memberCount: rows.length });
+    return this.plans.get(access, id);
+  }
+
+  private async now(access: OrganizationAccess): Promise<Date> {
+    return (await access.tx.query('SELECT UTC_TIMESTAMP(3) AS now'))[0].now;
+  }
+
+  private boundary(status: Plan['status'], now: Date, ...times: Date[]) {
+    return status === 'ACTIVE' ? times.find((time) => time > now) ?? null : null;
+  }
+
+  private summary(task: Task, now: Date) {
+    const { id, type, title, status, revision } = task;
+    let displayStatus: string = status;
+    if (status !== 'DONE') {
+      if (task.planStatus === 'CLOSED' && task.outcome === 'NOT_GRADUATED') displayStatus = 'NOT_GRADUATED';
+      else if (now < task.startAt) displayStatus = 'LOCKED';
+      else if (status === 'SUBMITTED' && now >= task.reviewUntil) displayStatus = 'REVIEW_EXPIRED_PENDING_ARCHIVE';
+    }
+    const command = status === 'READY' ? 'START' : type === 'READ' && status === 'IN_PROGRESS' ? 'COMPLETE' :
+      type === 'PRACTICE' && ['IN_PROGRESS','REWORK'].includes(status) ? 'SUBMIT_PRACTICE' : null;
+    return { id, type, title, status, displayStatus, revision,
+      allowedCommands: command && task.planStatus === 'ACTIVE' && now >= task.startAt && now < task.dueAt ? [command] : [] };
+  }
+
+  private async getTask(access: OrganizationAccess, id: string, lock = false): Promise<Task> {
+    if (lock) {
+      const [target] = await access.tx.query(`SELECT p.id AS planId,i.id AS instanceId FROM learning_tasks t
+        JOIN learning_instances i ON i.id=t.instance_id JOIN plan_members m ON m.id=i.plan_member_id
+        JOIN training_plans p ON p.id=m.plan_id WHERE t.id=?`, [id]);
+      if (!target) notFound();
+      await access.tx.query('SELECT id FROM training_plans WHERE id=? FOR UPDATE', [target.planId]);
+      await access.tx.query('SELECT id FROM learning_instances WHERE id=? FOR UPDATE', [target.instanceId]);
+      await access.tx.query('SELECT id FROM learning_tasks WHERE id=? FOR UPDATE', [id]);
+    }
+    const [task]: Task[] = await access.tx.query(`SELECT ${taskFields} FROM ${tasks}
+      WHERE t.id=? AND p.status IN ('ACTIVE','CLOSED')`, [id]);
+    if (!task) notFound();
+    return task;
+  }
+
+  private async isLearner(access: OrganizationAccess, task: Task) {
+    if (task.userId !== access.actorId) return false;
+    const [employee] = await access.tx.query("SELECT id FROM employees WHERE id=? AND status='ACTIVE' AND user_id=?", [task.employeeId, access.actorId]);
+    return Boolean(employee);
+  }
+
+  private async ownedTask(access: OrganizationAccess, id: string, lock = false) {
+    const task = await this.getTask(access, id, lock);
+    if (!await this.isLearner(access, task)) notFound();
+    return task;
+  }
+
+  private async requireMentor(access: OrganizationAccess, task: Task) {
+    if (task.mentorId !== access.actorId) notFound();
+    if (task.userId === access.actorId) forbidden();
+    const scope = await access.departments(reviewPermission);
+    if (scope && !scope.has(task.deptId)) forbidden();
+  }
+
+  private employeeWindow(task: Task, now: Date) {
+    if (task.planStatus !== 'ACTIVE' || now < task.startAt || now >= task.dueAt) {
+      throw apiError(409, 'TRAINING_WINDOW_CLOSED', '当前已超出员工学习窗口');
+    }
+  }
+
+  private canReview(task: Task, submittedAt: Date, now: Date) {
+    return task.type === 'PRACTICE' && task.planStatus === 'ACTIVE' && task.status === 'SUBMITTED'
+      && now >= task.startAt && now < task.reviewUntil && submittedAt >= task.startAt && submittedAt < task.dueAt;
+  }
+
+  private checkRevision(task: Task, revision: number) {
+    if (task.revision !== revision) throw apiError(409, 'VERSION_CONFLICT', '任务已更新，请重新加载', 40901);
+    if (revision >= 4294967295) conflict('任务修订数已达上限');
+  }
+
+  private updateTask(access: OrganizationAccess, task: Task, status: Task['status'], at: Date | null = null) {
+    return access.tx.query('UPDATE learning_tasks SET status=?,revision=revision+1,completed_at=? WHERE id=?', [status, at, task.id]);
+  }
+
+  private async finish(access: OrganizationAccess, task: Task, now: Date) {
+    await this.updateTask(access, task, 'DONE', now);
+    const rows: { id: string; stageOrder: number; status: Task['status'] }[] = await access.tx.query(
+      'SELECT id,stage_order AS stageOrder,status FROM learning_tasks WHERE instance_id=? ORDER BY stage_order,task_order', [task.instanceId]);
+    if (!rows.some((row) => row.stageOrder === task.stageOrder && row.status !== 'DONE')) {
+      await access.tx.query("UPDATE learning_tasks SET status='READY',revision=revision+1 WHERE instance_id=? AND stage_order=? AND status='LOCKED'",
+        [task.instanceId, task.stageOrder + 1]);
+    }
+    const done = rows.filter(({ status }) => status === 'DONE');
+    if (!rows.length || rows.length !== task.totalCount) conflict('学习任务集合不完整');
+    const graduated = done.length === rows.length;
+    await access.tx.query('UPDATE learning_instances SET completed_count=?,status=?,completed_at=? WHERE id=?',
+      [done.length, graduated ? 'COMPLETED' : 'IN_PROGRESS', graduated ? now : null, task.instanceId]);
+    if (graduated) await access.tx.query(`INSERT INTO training_results (id,instance_id,outcome,recorded_at,evidence_summary)
+      VALUES (?,?,'GRADUATED',?,?)`, [randomUUID(), task.instanceId, now,
+      JSON.stringify({ completedCount: done.length, totalCount: rows.length, taskIds: done.map(({ id }) => id) })]);
+  }
+
+  private digest(payload: object, key?: string) {
+    validate(typeof key === 'string' && /^[!-~]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
+    return createHash('sha256').update(JSON.stringify(payload)).digest();
+  }
+
+  private async replay(access: OrganizationAccess, command: string, id: string, key: string, digest: Buffer) {
+    const [row]: { payload: Buffer; ref: string }[] = await access.tx.query(`SELECT payload_hash AS payload,response_ref AS ref
+      FROM idempotency_records WHERE actor_id=? AND command=? AND resource_key=? AND idempotency_key=?`,
+    [access.actorId, command, id, key]);
+    if (row && !row.payload.equals(digest)) throw apiError(409, 'IDEMPOTENCY_KEY_REUSED', '幂等标识已用于其他请求内容');
+    return row?.ref;
+  }
+
+  private remember(access: OrganizationAccess, command: string, id: string, key: string, digest: Buffer, ref: string, now: Date) {
+    return access.tx.query(`INSERT INTO idempotency_records (id,actor_id,command,resource_key,idempotency_key,payload_hash,response_ref,created_at)
+      VALUES (?,?,?,?,?,?,?,?)`, [randomUUID(), access.actorId, command, id, key, digest, ref, now]);
+  }
+
+  private async resource(access: OrganizationAccess, id: string) {
+    const [resource] = await access.tx.query(`SELECT id AS versionId,title,content FROM course_versions WHERE id=?
+      AND status IN ('PUBLISHED','UNPUBLISHED') AND content_blocked_at IS NULL`, [id]);
+    if (!resource) return null;
+    const files = await access.tx.query(`SELECT ${fileFields} FROM course_version_files cvf JOIN files f ON f.id=cvf.file_id
+      WHERE cvf.course_version_id=? AND f.purpose='COURSE_RESOURCE' AND f.status='AVAILABLE'
+      AND (f.expires_at IS NULL OR f.expires_at>UTC_TIMESTAMP(3)) ORDER BY f.id`, [id]);
+    return { ...resource, files: files.map((file: { sizeBytes: string | number }) => ({ ...file, sizeBytes: Number(file.sizeBytes) })) };
+  }
+
+  private async findSubmission(access: OrganizationAccess, id: string, lock = false): Promise<Submission> {
+    if (lock) await access.tx.query('SELECT id FROM practice_submissions WHERE id=? FOR UPDATE', [id]);
+    const [row] = await access.tx.query(`SELECT ${submissionFields} FROM practice_submissions s
+      LEFT JOIN practice_reviews v ON v.submission_id=s.id WHERE s.id=?`, [id]);
+    if (!row) notFound();
+    return row;
+  }
+
+  private async latest(access: OrganizationAccess, taskId: string, submissionId: string) {
+    const [latest] = await access.tx.query('SELECT id FROM practice_submissions WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1', [taskId]);
+    return latest?.id === submissionId;
+  }
+
+  private async submissionView(access: OrganizationAccess, task: Task, evidence: Submission, now: Date, reviewable: boolean) {
+    const { id, taskId, attemptNo, content, submittedAt, reviewId, reviewerId, decision, reason, reviewedAt } = evidence;
+    const [file] = evidence.attachmentId ? await access.tx.query(`SELECT ${fileFields} FROM files f WHERE f.id=?
+      AND f.purpose='PRACTICE_ATTACHMENT' AND f.status='AVAILABLE' AND (f.expires_at IS NULL OR f.expires_at>UTC_TIMESTAMP(3))`, [evidence.attachmentId]) : [];
+    return { id, taskId, attemptNo, content, submittedAt, attachment: file ? { ...file, sizeBytes: Number(file.sizeBytes) } : null,
+      review: reviewId ? { id: reviewId, reviewerId, decision, reason, reviewedAt } : null, taskRevision: task.revision,
+      context: { employeeName: task.employeeName, taskTitle: task.title, instructions: task.instructions, acceptanceCriteria: task.acceptanceCriteria },
+      displayStatus: this.summary(task, now).displayStatus, allowedCommands: reviewable ? ['REVIEW'] : [], serverNow: now,
+      nextBoundaryAt: this.boundary(task.planStatus, now, task.startAt, task.dueAt, task.reviewUntil) };
+  }
+}

@@ -2,6 +2,7 @@ import { Alert, Button, Card, Form, Input, InputNumber, List, Modal, Pagination,
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, Route, Routes, useBlocker, useNavigate, useParams } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
+import { useCloseTrainingPlanMutation } from '../api/learning';
 import {
   useCreatePlanMutation, useDecidePlanMutation, useLazyPlanQuery, usePlanApprovalsQuery, usePlanAssigneeOptionsQuery, usePlanDefinitionOptionsQuery,
   usePlanEmployeeOptionsQuery, usePlanMembersQuery, usePlansQuery, usePreviewSelectionMutation, usePublishJobQuery, usePublishJobState,
@@ -293,6 +294,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   const [memberPage, setMemberPage] = useState(1);
   const [refreshError, setRefreshError] = useState<unknown>();
   const [decide, state] = useDecidePlanMutation();
+  const [closeTraining, closing] = useCloseTrainingPlanMutation();
   const [publish, publishing] = usePublishTrainingPlanMutation();
   const keyFor = useCommandKey();
   const owner = useGetCurrentUserQuery().data?.id === plan.ownerId;
@@ -329,7 +331,8 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         columns={[
           { title: '员工', dataIndex: 'employeeName' },
           { title: '冻结部门', dataIndex: 'deptSnapshotName' },
-          { title: '任务数', dataIndex: 'totalCount' },
+          { title: '任务进度', render: (_, item) => item.completedCount + ' / ' + item.totalCount },
+          { title: '结业结果', render: (_, item) => item.outcome === 'GRADUATED' ? '已结业' : item.outcome === 'NOT_GRADUATED' ? '未结业' : '—' },
         ]} />
       <Pagination current={memberPage} total={members.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setMemberPage} />
     </Card>}
@@ -342,6 +345,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       </List.Item>} />
     </Card>
     <PlanError error={publishing.error} />
+    <PlanError error={closing.error} />
     {owner && plan.jobId && <PublishProgress key={plan.jobId} id={plan.jobId} onStatus={syncJobStatus} />}
     {plan.allowedCommands.includes('PUBLISH') && <Popconfirm title="确认下发已经批准的培训计划？" onConfirm={async () => {
       const result = await publish({ id: plan.id, revision: plan.revision, key: keyFor(String(plan.revision)) });
@@ -350,6 +354,11 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         void reload().then(onTransition).catch(() => undefined);
       }
     }}><Button type="primary" loading={publishing.isLoading}>下发培训</Button></Popconfirm>}
+    {plan.allowedCommands.includes('CLOSE') && <Popconfirm title="关闭培训并归档结果？" onConfirm={async () => {
+      const result = await closeTraining({ id: plan.id, revision: plan.revision });
+      if (result.data) onTransition(result.data);
+      else refresh();
+    }}><Button danger loading={closing.isLoading}>关闭并归档</Button></Popconfirm>}
     <Space>{(['approve','reject','withdraw'] as const).filter((action) => plan.allowedCommands.includes(action.toUpperCase()))
       .map((action) => <Button key={action} type={action === 'approve' ? 'primary' : 'default'}
         onClick={() => setSelection(action)}>{actions[action.toUpperCase() as 'APPROVE' | 'REJECT' | 'WITHDRAW']}</Button>)}</Space>

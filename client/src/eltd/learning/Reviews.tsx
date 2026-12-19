@@ -1,0 +1,102 @@
+import { Button, Card, Descriptions, Input, Modal, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import { useState } from 'react';
+import type { ReactNode } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useDecidePracticeMutation, usePracticeSubmissionQuery, useReviewPlanOptionsQuery, useReviewQueueQuery } from '../api/learning';
+import type { ReviewGroup } from '../api/learning';
+import { QueryError } from '../organization/fields';
+import { EvidenceDownload } from './learning-ui';
+import { statusLabel, timeLabel, useBoundary } from './learning-state';
+
+const root = '/admin/reviews';
+const labels: Record<ReviewGroup, string> = { PENDING: '待审核', EXPIRED: '已截止', APPROVED: '已通过', RETURNED: '已退回', HISTORY: '全部记录' };
+const groups = Object.entries(labels).map(([value, label]) => ({ value: value as ReviewGroup, label }));
+
+export function ReviewQueue() {
+  const [group, setGroup] = useState<ReviewGroup>('PENDING');
+  const [page, setPage] = useState(1);
+  const [plan, setPlan] = useState<{ value: string; label: ReactNode }>();
+  const [optionPage, setOptionPage] = useState(1);
+  const [keyword, setKeyword] = useState('');
+  const plans = useReviewPlanOptionsQuery({ page: optionPage, pageSize: 20, keyword: keyword || undefined },
+    { refetchOnMountOrArgChange: true, pollingInterval: 15_000 });
+  const options = plans.error ? [] : plans.currentData?.items.map(({ id, name }) => ({ value: id, label: name })) ?? [];
+  const optionTotal = plans.error ? 0 : plans.data?.total ?? 0;
+  const searchPlans = (value: string) => {
+    setKeyword(value.trim().slice(0, 120));
+    setOptionPage(1);
+  };
+  const query = useReviewQueueQuery({ page, group, planId: plan?.value }, { refetchOnMountOrArgChange: true, pollingInterval: 15_000 });
+  const rows = query.error ? [] : query.currentData?.items ?? [];
+  const boundary = rows.filter((row) => row.nextBoundaryAt).sort((a, b) => a.nextBoundaryAt!.localeCompare(b.nextBoundaryAt!))[0];
+  useBoundary(boundary, query.refetch);
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space wrap>
+      <Select aria-label="审核状态" value={group} options={groups} onChange={(value) => { setGroup(value); setPage(1); }} />
+      <Select aria-label="培训计划筛选" placeholder="全部培训计划" style={{ minWidth: 220 }} allowClear labelInValue
+        value={plan} options={options} loading={plans.isFetching}
+        showSearch={{ filterOption: false, onSearch: searchPlans }}
+        onOpenChange={(open) => { if (!open) searchPlans(''); }}
+        onChange={(value) => { setPlan(value); searchPlans(''); setPage(1); }}
+        popupRender={(menu) => <>{menu}{optionTotal > 20 && <div onMouseDown={(event) => event.preventDefault()}>
+          <Pagination size="small" current={optionPage} pageSize={20} total={optionTotal} showSizeChanger={false} onChange={setOptionPage} />
+        </div>}</>} />
+    </Space>
+    <QueryError error={plans.error} />
+    <QueryError error={query.error} />
+    <Table rowKey="submissionId" loading={query.isFetching} dataSource={rows} pagination={false}
+      columns={[
+        { title: '实践任务', render: (_, item) => <Link to={root + '/' + item.submissionId}>{item.taskTitle}</Link> },
+        { title: '员工', dataIndex: 'employeeName' },
+        { title: '提交时间', render: (_, item) => timeLabel(item.submittedAt) },
+        { title: '状态', render: (_, item) => labels[item.group] },
+      ]} />
+    <Pagination current={page} total={query.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+  </Space>;
+}
+
+export function ReviewDetails() {
+  const { id = '' } = useParams();
+  const result = usePracticeSubmissionQuery(id, { refetchOnMountOrArgChange: true });
+  const [decide, decision] = useDecidePracticeMutation();
+  const [action, setAction] = useState<'APPROVE' | 'RETURN'>();
+  const [reason, setReason] = useState('');
+  const data = result.error ? undefined : result.currentData;
+  useBoundary(data, result.refetch);
+  if (result.error) return <QueryError error={result.error} />;
+  if (!data || result.isFetching) return <Spin />;
+  const reviewable = data.allowedCommands.includes('REVIEW');
+  const close = () => { setAction(undefined); setReason(''); decision.reset(); };
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Link to={root}>返回导师审核</Link>
+    <Typography.Title level={3}>{data.context.taskTitle} <Tag>{statusLabel[data.displayStatus]}</Tag></Typography.Title>
+    <Descriptions items={[
+      { key: 'employee', label: '员工', children: data.context.employeeName },
+      { key: 'instructions', label: '实践说明', children: data.context.instructions },
+      { key: 'criteria', label: '验收标准', children: data.context.acceptanceCriteria },
+      { key: 'submitted', label: '提交时间', children: timeLabel(data.submittedAt) },
+    ]} />
+    <Card title={'第 ' + data.attemptNo + ' 次提交'}>
+      <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{data.content}</Typography.Paragraph>
+      {data.attachment && <EvidenceDownload file={data.attachment} />}
+      {data.review && <Typography.Text>{data.review.decision === 'APPROVE' ? '已通过' : '已退回'} {data.review.reason}</Typography.Text>}
+    </Card>
+    {reviewable && <Space>
+      <Button type="primary" onClick={() => setAction('APPROVE')}>通过</Button>
+      <Button danger onClick={() => setAction('RETURN')}>退回</Button>
+    </Space>}
+    <Modal title={action === 'RETURN' ? '退回实践成果' : '通过实践验收'} open={Boolean(action)} confirmLoading={decision.isLoading}
+      okButtonProps={{ disabled: !reviewable || (action === 'RETURN' && !reason.trim()) }} onCancel={close}
+      onOk={async () => {
+        if (!action || !reviewable) return;
+        const response = await decide({ id, revision: data.taskRevision, decision: action, ...(action === 'RETURN' ? { reason } : {}) });
+        if (response.data) close();
+        else void result.refetch();
+      }}>
+      <QueryError error={decision.error} />
+      {action === 'RETURN' && <Input.TextArea aria-label="退回原因" maxLength={500} value={reason}
+        onChange={(event) => setReason(event.target.value)} />}
+    </Modal>
+  </Space>;
+}
+

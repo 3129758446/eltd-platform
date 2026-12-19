@@ -19,7 +19,8 @@ export type PlanDetail = PlanSummary & {
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
 type Definition = { id: string; title: string; versionNo: number };
 type Employee = { id: string; displayName: string; employeeNo: string; deptId: string; positionId: string; userId: string };
-type PlanMember = { id: string; employeeName: string; deptSnapshotName: string; completedCount: number; totalCount: number };
+type PlanMember = { id: string; employeeName: string; deptSnapshotName: string; completedCount: number; totalCount: number;
+  outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
 type PublishReceipt = { id: string; jobId: string; jobStatus: string; status: string; revision: number };
 type PublishJob = { id: string; status: string; attempt: number; successCount: number; failedCount: number;
   expectedCount: number | null; failureReason: string | null; allowedCommands: string[] };

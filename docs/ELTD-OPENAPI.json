@@ -1344,11 +1344,22 @@
       }
     },
     "/api/v1/me/learning-tasks/{id}/submissions": {
+      "get": {
+        "operationId": "listMyPracticeSubmissions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PracticeSubmissionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      },
       "post": {
         "operationId": "submitPractice",
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"Idempotency-Key","in":"header","required":true,"schema":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9._:-]+$"}}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/PracticeSubmissionCreate"}}}},
         "responses": {
+          "200": {"description":"Identical submission already accepted","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
           "401": {"$ref":"#/components/responses/Http401"},
@@ -1373,6 +1384,22 @@
           "403": {"$ref":"#/components/responses/Http403"},
           "404": {"$ref":"#/components/responses/Http404"},
           "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/reviews/plan-options": {
+      "get": {
+        "operationId": "listReviewPlanOptions",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":120}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReviewPlanOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
           "422": {"$ref":"#/components/responses/Http422"},
           "429": {"$ref":"#/components/responses/Http429"},
           "500": {"$ref":"#/components/responses/Http500"},
@@ -1755,7 +1782,8 @@
       "ReviewRequest": {"oneOf":[{"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"decision":{"const":"APPROVE"},"reason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]}},"required":["revision","decision"],"additionalProperties":false},{"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"decision":{"const":"RETURN"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","decision","reason"],"additionalProperties":false}]},
       "ReviewGroup": {"type":"string","enum":["PENDING","EXPIRED","APPROVED","RETURNED","HISTORY"]},
       "PracticeReview": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"reviewerId":{"type":"string","format":"uuid"},"decision":{"$ref":"#/components/schemas/ReviewDecision"},"reason":{"anyOf":[{"type":"string","minLength":1,"maxLength":500},{"type":"null"}]},"reviewedAt":{"type":"string","format":"date-time"}},"required":["id","reviewerId","decision","reason","reviewedAt"],"additionalProperties":false},
-      "Submission": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"attemptNo":{"type":"integer","minimum":1,"maximum":4294967295},"content":{"type":"string","minLength":1,"maxLength":10000},"attachment":{"anyOf":[{"$ref":"#/components/schemas/File"},{"type":"null"}]},"submittedAt":{"type":"string","format":"date-time"},"review":{"anyOf":[{"$ref":"#/components/schemas/PracticeReview"},{"type":"null"}]},"taskRevision":{"type":"integer","minimum":1,"maximum":4294967295},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","taskId","attemptNo","content","attachment","submittedAt","review","taskRevision","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
+      "Submission": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"attemptNo":{"type":"integer","minimum":1,"maximum":4294967295},"content":{"type":"string","minLength":1,"maxLength":10000},"attachment":{"anyOf":[{"$ref":"#/components/schemas/File"},{"type":"null"}]},"context":{"type":"object","properties":{"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"instructions":{"type":["string","null"],"maxLength":5000},"acceptanceCriteria":{"type":["string","null"],"maxLength":5000}},"required":["employeeName","taskTitle","instructions","acceptanceCriteria"],"additionalProperties":false},"submittedAt":{"type":"string","format":"date-time"},"review":{"anyOf":[{"$ref":"#/components/schemas/PracticeReview"},{"type":"null"}]},"taskRevision":{"type":"integer","minimum":1,"maximum":4294967295},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","taskId","attemptNo","content","attachment","context","submittedAt","review","taskRevision","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
+      "PracticeSubmissionPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Submission"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "ReviewQueueItem": {"type":"object","properties":{"submissionId":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"planId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"submittedAt":{"type":"string","format":"date-time"},"group":{"$ref":"#/components/schemas/ReviewGroup"},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["submissionId","taskId","planId","employeeName","taskTitle","submittedAt","group","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
       "TrainingProfileItem": {"type":"object","properties":{"plan":{"$ref":"#/components/schemas/LearnerPlan"},"completedTags":{"type":"array","items":{"type":"string","minLength":1,"maxLength":120},"maxItems":100},"evidenceTaskIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true},"recordedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["plan","completedTags","evidenceTaskIds","recordedAt"],"additionalProperties":false},
       "TrainingProfile": {"type":"object","properties":{"employeeId":{"type":"string","format":"uuid"},"items":{"type":"array","items":{"$ref":"#/components/schemas/TrainingProfileItem"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["employeeId","items","total","page","pageSize"],"additionalProperties":false},
@@ -1782,6 +1810,7 @@
       "PlanMemberPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/PlanMember"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "LearnerPlanPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/LearnerPlan"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "ReviewQueueItemPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/ReviewQueueItem"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "ReviewPlanOptionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120}},"required":["id","name"],"additionalProperties":false}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "JobPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Job"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "JobItemPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/JobItem"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "JobFailureReason": {"type":"string","enum":["PUBLISH_DEADLINE_EXCEEDED","OPERATOR_TERMINATED","DISPATCH_EXHAUSTED","TRANSIENT_DEPENDENCY_FAILURE","INVALID_INPUT","RESOURCE_UNAVAILABLE","PROCESSING_FAILED","INTEGRITY_MISMATCH"]}

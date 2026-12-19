@@ -1,17 +1,18 @@
-import { Injectable } from '@nestjs/common';
+import { HttpException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, resolve, win32 } from 'node:path';
 import { EltdDatabaseService } from '../database/eltd-database.service';
-import { OrganizationAccess, OrganizationTransactions, notFound, validate } from '../organization/organization-access';
+import { OrganizationAccess, OrganizationTransactions, forbidden, notFound, validate } from '../organization/organization-access';
 import { COURSE_MANAGE_PERMISSION } from './course-files';
 
 export const maxUploadBytes = 5 * 1024 * 1024;
 
 export type UploadedAttachment = { originalname: string; mimetype: string; buffer: Buffer };
+export type FileUploadPurpose = 'COURSE_RESOURCE' | 'PRACTICE_ATTACHMENT';
 type DownloadRow = {
   objectKey: string; ownerId: string; originalName: string; sizeBytes: number | string; mime: string;
-  purpose: 'COURSE_RESOURCE'; status: 'AVAILABLE';
+  purpose: FileUploadPurpose; status: 'AVAILABLE';
 };
 
 function validType(extension: string, mime: string, bytes: Buffer) {
@@ -31,7 +32,13 @@ function validType(extension: string, mime: string, bytes: Buffer) {
 export class EltdFileService {
   constructor(private readonly work: OrganizationTransactions, private readonly database: EltdDatabaseService) {}
 
-  async upload(authorization: string | undefined, file: UploadedAttachment | undefined, purpose: 'COURSE_RESOURCE') {
+  async authorizeUpload(access: OrganizationAccess, purpose?: FileUploadPurpose) {
+    if (purpose !== 'PRACTICE_ATTACHMENT' && await access.hasAll(COURSE_MANAGE_PERMISSION) && await this.hasResourceRead(access)) return;
+    if (purpose !== 'COURSE_RESOURCE' && await this.isEmployee(access)) return;
+    forbidden();
+  }
+
+  async upload(authorization: string | undefined, file: UploadedAttachment | undefined, purpose: FileUploadPurpose) {
     validate(file && file.buffer.length > 0 && file.buffer.length <= maxUploadBytes, '请选择不超过 5 MiB 的文件');
     const utf8 = Buffer.from(file.originalname, 'latin1').toString('utf8');
     const originalName = basename(win32.basename(utf8.includes('\uFFFD') ? file.originalname : utf8)).replace(/[\x00-\x1f\x7f]/g, '').trim();
@@ -44,13 +51,13 @@ export class EltdFileService {
     let written = false;
     try {
       return await this.work.run(authorization, true, async (access) => {
-        await access.scopes('resource:read');
-        await access.requireAll(COURSE_MANAGE_PERMISSION);
+        await this.authorizeUpload(access, purpose);
         await mkdir(directory, { recursive: true });
         await writeFile(target, file.buffer, { flag: 'wx' });
         written = true;
-        await access.tx.query(`INSERT INTO files (id, owner_id, object_key, original_name, mime, size_bytes, purpose, status)
-          VALUES (?, ?, ?, ?, ?, ?, ?, 'AVAILABLE')`, [id, access.actorId, id, originalName, mime, file.buffer.length, purpose]);
+        await access.tx.query(`INSERT INTO files (id, owner_id, object_key, original_name, mime, size_bytes, purpose, status, expires_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'AVAILABLE', IF(?='PRACTICE_ATTACHMENT',UTC_TIMESTAMP(3)+INTERVAL 1 DAY,NULL))`,
+        [id, access.actorId, id, originalName, mime, file.buffer.length, purpose, purpose]);
         return { id, originalName, mime, sizeBytes: file.buffer.length, purpose, status: 'AVAILABLE' };
       });
     } catch (error) {
@@ -81,21 +88,60 @@ export class EltdFileService {
   }
 
   private async readable(access: OrganizationAccess, id: string) {
-    await access.scopes('resource:read');
     const [file]: DownloadRow[] = await access.tx.query(
       `SELECT object_key AS objectKey, original_name AS originalName, owner_id AS ownerId, size_bytes AS sizeBytes,
-        mime, purpose, status FROM files WHERE id = ? AND purpose = 'COURSE_RESOURCE' AND status = 'AVAILABLE'
+        mime, purpose, status FROM files WHERE id = ? AND purpose IN ('COURSE_RESOURCE','PRACTICE_ATTACHMENT') AND status = 'AVAILABLE'
         AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP(3))`, [id],
     );
     if (!file || file.objectKey !== id) notFound();
+    if (file.purpose === 'PRACTICE_ATTACHMENT') {
+      const links: { deptId: string; learnerId: string | null; mentorId: string | null }[] = await access.tx.query(`
+        SELECT DISTINCT e.dept_id AS deptId, IF(e.status='ACTIVE',e.user_id,NULL) AS learnerId,
+          m.mentor_user_id AS mentorId
+        FROM practice_submissions s JOIN learning_tasks t ON t.id=s.task_id JOIN learning_instances i ON i.id=t.instance_id
+        JOIN plan_members m ON m.id=i.plan_member_id JOIN training_plans p ON p.id=m.plan_id JOIN employees e ON e.id=m.employee_id
+        WHERE s.attachment_id=? AND p.status IN ('ACTIVE','CLOSED')`, [id]);
+      if (!links.length && file.ownerId === access.actorId && await this.isEmployee(access)) return file;
+      if (links.some(({ learnerId }) => learnerId === access.actorId)) return file;
+      const departments = links.filter(({ mentorId }) => mentorId === access.actorId);
+      if (!departments.length) notFound();
+      const scope = await access.departments('practice:review');
+      if (scope && !departments.some(({ deptId }) => scope.has(deptId))) notFound();
+      return file;
+    }
+    if (await this.hasResourceRead(access) && await this.courseManagerCanRead(access, file, id)) return file;
+    const [learner] = await access.tx.query(`SELECT 1 FROM course_version_files f JOIN course_versions v ON v.id=f.course_version_id
+      JOIN template_tasks k ON k.course_version_id=v.id AND k.type='READ' JOIN learning_tasks t ON t.template_task_id=k.id
+      JOIN learning_instances i ON i.id=t.instance_id JOIN plan_members m ON m.id=i.plan_member_id
+      JOIN training_plans p ON p.id=m.plan_id JOIN employees e ON e.id=m.employee_id
+      WHERE f.file_id=? AND v.status IN ('PUBLISHED','UNPUBLISHED') AND v.content_blocked_at IS NULL
+        AND e.user_id=? AND e.status='ACTIVE' AND p.status IN ('ACTIVE','CLOSED')
+        AND UTC_TIMESTAMP(3)>=p.start_at AND t.status<>'LOCKED' LIMIT 1`, [id, access.actorId]);
+    if (!learner) notFound();
+    return file;
+  }
+
+  private async hasResourceRead(access: OrganizationAccess) {
+    try { await access.scopes('resource:read'); return true; }
+    catch (error) {
+      if (error instanceof HttpException && error.getStatus() === 403) return false;
+      throw error;
+    }
+  }
+
+  private async isEmployee(access: OrganizationAccess) {
+    const [employee] = await access.tx.query("SELECT id FROM employees WHERE user_id=? AND status='ACTIVE'", [access.actorId]);
+    return Boolean(employee);
+  }
+
+  private async courseManagerCanRead(access: OrganizationAccess, file: DownloadRow, id: string) {
     const manager = await access.hasAll(COURSE_MANAGE_PERMISSION);
     const [reference]: { linked: number; visible: number | null }[] = await access.tx.query(
       `SELECT COUNT(*) AS linked,
         MAX(v.content_blocked_at IS NULL AND (v.status <> 'DRAFT' OR ?)) AS visible
         FROM course_version_files f JOIN course_versions v ON v.id = f.course_version_id WHERE f.file_id = ?`, [manager, id],
     );
-    if (!(Number(reference.linked) ? Number(reference.visible) : manager && access.actorId === file.ownerId)) notFound();
-    return file;
+    return Number(reference.linked) ? Boolean(Number(reference.visible)) : manager && access.actorId === file.ownerId;
   }
 
   private async directory() {

@@ -11,12 +11,17 @@ const CourseCategories = lazy(() => import('./resources/CourseCategories'));
 const Courses = lazy(() => import('./resources/Courses'));
 const Templates = lazy(() => import('./training/Templates'));
 const Plans = lazy(() => import('./training/Plans'));
+const MyPlans = lazy(() => import('./learning/Learning').then((module) => ({ default: module.MyPlans })));
+const LearnerPlan = lazy(() => import('./learning/Learning').then((module) => ({ default: module.PlanDetails })));
+const LearnerTask = lazy(() => import('./learning/Learning').then((module) => ({ default: module.TaskRoute })));
+const ReviewQueue = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewQueue })));
+const ReviewDetails = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewDetails })));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
 }
 
-function Workspace({ title, learning = false }: { title: string; learning?: boolean }) {
+function Workspace({ title, learning = false, review = false }: { title: string; learning?: boolean; review?: boolean }) {
   const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
   const [logout, logoutState] = useLogoutMutation();
   const dispatch = useDispatch();
@@ -33,7 +38,7 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
   if (error || !user) {
     return <Alert type="error" showIcon title="无法读取登录状态" action={<Button onClick={refetch}>重试</Button>} />;
   }
-  const allowed = learning ? Boolean(user.employeeId) : canManage(user);
+  const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) : canManage(user);
 
   const signOut = async () => {
     const result = await logout();
@@ -62,6 +67,7 @@ function Workspace({ title, learning = false }: { title: string; learning?: bool
             {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve'].includes(code))
               && <Link to={user.permissionCodes.includes('training:plan:create') ? '/admin/plans' : '/admin/plans/approvals'}>培训计划</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
+            {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
             <Button loading={logoutState.isLoading} onClick={() => {
               if (draftChanged.current) setConfirmLogout(true);
@@ -89,7 +95,8 @@ function Login() {
   const submit = async (credentials: { username: string; password: string }) => {
     const result = await login(credentials);
     if ('data' in result && result.data) {
-      navigate(canManage(result.data.user) ? '/admin' : '/learning', { replace: true });
+      const user = result.data.user;
+      navigate(canManage(user) ? '/admin' : user.permissionCodes.includes('practice:review') ? '/admin/reviews' : '/learning', { replace: true });
     }
   };
   const message = state.error && 'message' in state.error ? state.error.message : '登录失败';
@@ -136,8 +143,14 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
       <Route path="plans/*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
     </Route>
+    <Route path="/admin/reviews" element={<Workspace title="导师审核" review />}>
+      <Route index element={<Suspense fallback={<Spin />}><ReviewQueue /></Suspense>} />
+      <Route path=":id" element={<Suspense fallback={<Spin />}><ReviewDetails /></Suspense>} />
+    </Route>
     <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
-      <Route index element={<ServiceStatus />} />
+      <Route index element={<Suspense fallback={<Spin />}><MyPlans /></Suspense>} />
+      <Route path="plans/:id" element={<Suspense fallback={<Spin />}><LearnerPlan /></Suspense>} />
+      <Route path="tasks/:id" element={<Suspense fallback={<Spin />}><LearnerTask /></Suspense>} />
     </Route>
     <Route path="*" element={<Navigate replace to="/admin" />} />
   </>,
