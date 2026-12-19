@@ -2,23 +2,27 @@ import { eltdApi } from './index';
 import type { Page } from './organization';
 
 export type PlanMode = 'QUICK' | 'PHASED';
-export type PlanSelection = { mode: 'EXPLICIT'; ids: string[] };
+export type EmployeeSelectionFilter = { deptId?: string; positionId?: string; keyword?: string; status?: 'ACTIVE' };
+export type PlanSelection = { mode: 'EXPLICIT'; ids: string[] } |
+  { mode: 'ALL_MATCHING'; filter: EmployeeSelectionFilter; excludedIds: string[] };
 type DraftBase = { revision: number; name: string; startAt: string | null; dueAt: string | null; selection: PlanSelection | null };
 export type QuickDraft = DraftBase & { courseVersionIds: string[] };
 export type PhasedDraft = DraftBase & {
   templateVersionId: string | null; approverId: string | null; mentorId: string | null; reviewGraceDays: number | null;
 };
 export type Draft = QuickDraft | PhasedDraft;
-type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'dueAt'> & {
+export type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'dueAt'> & {
   id: string; mode: PlanMode; status: string; ownerId: string; reviewUntil: string | null; allowedCommands: string[];
 };
 type Approval = { id: string; action: 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW'; reason: string | null; createdAt: string };
 export type PlanDetail = PlanSummary & {
   draft: Draft | null; approvals: Approval[]; memberCount: number; templateVersionId: string | null; jobId: string | null;
+  approverId: string | null;
 };
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
 type Definition = { id: string; title: string; versionNo: number };
 type Employee = { id: string; displayName: string; employeeNo: string; deptId: string; positionId: string; userId: string };
+type EmployeeFilters = { departments: { id: string; name: string; parentId: string | null }[]; positions: { id: string; name: string }[] };
 type PlanMember = { id: string; employeeName: string; deptSnapshotName: string; completedCount: number; totalCount: number;
   outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
 type PublishReceipt = { id: string; jobId: string; jobStatus: string; status: string; revision: number };
@@ -48,9 +52,26 @@ const planApi = eltdApi.injectEndpoints({
       query: ({ id, draft }) => ({ url: path + '/' + id + '/draft', method: 'PUT', data: draft }),
       invalidatesTags: (_result, error) => error ? [] : ['Plans'],
     }),
-    planEmployeeOptions: builder.query<Page<Employee>, OptionQuery>({
-      query: (params) => ({ url: path + '/employee-options', params }),
-      providesTags: ['Employees', 'Users', 'Departments'],
+    planEmployeeOptions: builder.query<Page<Employee>, OptionQuery & EmployeeSelectionFilter & { planId: string; revision: number }>({
+      query: ({ planId, page, pageSize, deptId, positionId, keyword, status }) =>
+        ({ url: path + '/employee-options', params: { planId, page, pageSize, deptId, positionId, keyword, status } }),
+      providesTags: ['Employees', 'Users', 'Departments', 'Positions', 'RoleGrants'],
+    }),
+    planEmployeeFilters: builder.query<EmployeeFilters, void>({
+      query: () => ({ url: path + '/employee-filters' }),
+      providesTags: ['Employees', 'Departments', 'Positions', 'RoleGrants'],
+    }),
+    planTransferCandidates: builder.query<Page<PlanSummary>, { page: number; keyword?: string }>({
+      query: (params) => ({ url: path + '/transfer-candidates', params }),
+      providesTags: ['Plans', 'Employees', 'Users', 'RoleGrants'],
+    }),
+    planOwnerOptions: builder.query<Page<{ id: string; displayName: string }>, { id: string; page: number; revision: number; keyword?: string }>({
+      query: ({ id, page, keyword }) => ({ url: path + '/' + id + '/owner-options', params: { page, keyword } }),
+      providesTags: ['Plans', 'Employees', 'Users', 'RoleGrants'],
+    }),
+    transferPlanOwner: builder.mutation<PlanDetail, { id: string; revision: number; newOwnerId: string; reason: string }>({
+      query: ({ id, ...data }) => ({ url: path + '/' + id + '/transfer-owner', method: 'POST', data }),
+      invalidatesTags: (_result, error) => error ? [] : ['Plans'],
     }),
     planDefinitionOptions: builder.query<Page<Definition>, OptionQuery & { id: string }>({
       query: ({ id, ...params }) => ({ url: path + '/' + id + '/definition-options', params }),
@@ -70,7 +91,7 @@ const planApi = eltdApi.injectEndpoints({
       query: ({ id, ...data }) => ({ url: path + '/' + id + '/submit', method: 'POST', data }),
       invalidatesTags: (_result, error) => error ? [] : ['Plans'],
     }),
-    planApprovals: builder.query<Page<PlanSummary>, { page: number; group: 'PENDING' | 'HISTORY' }>({
+    planApprovals: builder.query<Page<PlanSummary>, { page: number; group: 'PENDING' | 'HISTORY'; keyword?: string }>({
       query: (params) => ({ url: '/api/v1/plan-approvals', params }),
       providesTags: ['Plans'],
     }),
@@ -96,10 +117,11 @@ const planApi = eltdApi.injectEndpoints({
 });
 
 export const {
-  usePlansQuery, useLazyPlanQuery, usePlanMembersQuery, useCreatePlanMutation, useSavePlanDraftMutation, usePlanEmployeeOptionsQuery,
+  usePlansQuery, useLazyPlanQuery, usePlanMembersQuery, useCreatePlanMutation, useSavePlanDraftMutation, useLazyPlanEmployeeOptionsQuery,
   usePlanDefinitionOptionsQuery, usePreviewSelectionMutation,
   useSubmitPlanMutation, usePlanApprovalsQuery, useDecidePlanMutation,
   usePublishTrainingPlanMutation, usePublishJobQuery, useRetryPublishJobMutation,
   usePlanAssigneeOptionsQuery,
+  usePlanEmployeeFiltersQuery, usePlanTransferCandidatesQuery, usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation,
 } = planApi;
 export const usePublishJobState = planApi.endpoints.publishJob.useQueryState;

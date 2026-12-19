@@ -356,8 +356,8 @@ QUICK 直接发布时，在同一事务内锁定计划及资源版本、复算�
 ```json
 {
   "mode": "ALL_MATCHING",
-  "filter": {"departmentId": "dept-1", "status": "ACTIVE"},
-  "excludedIds": ["emp-12", "emp-13"]
+  "filter": {"deptId": "8ed1007a-417c-4327-9843-53919e0769d1", "status": "ACTIVE"},
+  "excludedIds": ["90e285a6-bfe3-49d0-8daa-76f251647623", "2a1b82bf-c2e5-48e1-9873-b7242371bc14"]
 }
 ```
 

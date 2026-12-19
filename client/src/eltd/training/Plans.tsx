@@ -5,11 +5,13 @@ import { useGetCurrentUserQuery } from '../api';
 import { useCloseTrainingPlanMutation } from '../api/learning';
 import {
   useCreatePlanMutation, useDecidePlanMutation, useLazyPlanQuery, usePlanApprovalsQuery, usePlanAssigneeOptionsQuery, usePlanDefinitionOptionsQuery,
-  usePlanEmployeeOptionsQuery, usePlanMembersQuery, usePlansQuery, usePreviewSelectionMutation, usePublishJobQuery, usePublishJobState,
+  usePlanMembersQuery, usePlanOwnerOptionsQuery, usePlansQuery, usePlanTransferCandidatesQuery, usePreviewSelectionMutation, usePublishJobQuery, usePublishJobState,
   usePublishTrainingPlanMutation, useRetryPublishJobMutation, useSavePlanDraftMutation, useSubmitPlanMutation,
+  useTransferPlanOwnerMutation,
 } from '../api/plans';
-import type { Draft, PlanDetail, PlanMode } from '../api/plans';
+import type { Draft, PlanDetail, PlanMode, PlanSelection } from '../api/plans';
 import { WorkspaceDraftContext } from '../workspace-draft';
+import { PlanEmployeePicker } from './PlanEmployeePicker';
 
 const root = '/admin/plans';
 const modes: { value: PlanMode; label: string }[] = [
@@ -41,7 +43,7 @@ function PlanError({ error }: { error: unknown }) {
   return <Alert type="error" showIcon title={title} />;
 }
 
-function PlanList({ canApprove }: { canApprove: boolean }) {
+function PlanList({ canApprove, canTransfer }: { canApprove: boolean; canTransfer: boolean }) {
   const [page, setPage] = useState(1);
   const [mode, setMode] = useState<PlanMode>();
   const [keyword, setKeyword] = useState('');
@@ -52,6 +54,7 @@ function PlanList({ canApprove }: { canApprove: boolean }) {
       <Select aria-label="培训模式" placeholder="筛选模式" options={modes} allowClear onChange={(value) => { setMode(value); setPage(1); }} />
       <Link to={root + '/new'}>新建计划</Link>
       {canApprove && <Link to={root + '/approvals'}>计划审批</Link>}
+      {canTransfer && <Link to={root + '/transfers'}>待接管计划</Link>}
     </Space>
     <PlanError error={result.error} />
     <Table rowKey="id" dataSource={result.error ? [] : result.currentData?.items} loading={result.isFetching} pagination={false}
@@ -85,7 +88,7 @@ function CreatePlan() {
 }
 
 type DraftFields = {
-  name: string; startAt?: string; dueAt?: string; employeeIds: string[];
+  name: string; startAt?: string; dueAt?: string; selection: PlanSelection | null;
   courseVersionIds?: string[]; templateVersionId?: string; approverId?: string; mentorId?: string; reviewGraceDays?: number;
 };
 
@@ -98,7 +101,7 @@ function inputDate(value: string | null) {
 
 function formFields(draft: Draft): DraftFields {
   const { name, startAt, dueAt, selection } = draft;
-  const common = { name, startAt: inputDate(startAt), dueAt: inputDate(dueAt), employeeIds: selection?.ids ?? [] };
+  const common = { name, startAt: inputDate(startAt), dueAt: inputDate(dueAt), selection };
   if ('courseVersionIds' in draft) return { ...common, courseVersionIds: draft.courseVersionIds };
   return { ...common, templateVersionId: draft.templateVersionId ?? undefined, approverId: draft.approverId ?? undefined,
     mentorId: draft.mentorId ?? undefined, reviewGraceDays: draft.reviewGraceDays ?? undefined };
@@ -125,7 +128,6 @@ function DraftEditor({ initial, reload, onTransition }: {
   const [dirty, setDirty] = useState(false);
   const [loadError, setLoadError] = useState<unknown>();
   const [loading, setLoading] = useState(false);
-  const [staffKeyword, setStaffKeyword] = useState('');
   const [definitionKeyword, setDefinitionKeyword] = useState('');
   const [form] = Form.useForm<DraftFields>();
   const [save, saving] = useSavePlanDraftMutation();
@@ -134,12 +136,10 @@ function DraftEditor({ initial, reload, onTransition }: {
   const [publish, publishing] = usePublishTrainingPlanMutation();
   const keyFor = useCommandKey();
   const workspace = useContext(WorkspaceDraftContext);
-  const staff = usePlanEmployeeOptionsQuery({ page: 1, pageSize: 50, keyword: staffKeyword || undefined });
   const definitions = usePlanDefinitionOptionsQuery({ id: plan.id, page: 1, pageSize: 50, keyword: definitionKeyword || undefined });
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     Boolean(workspace?.isDirty() ?? dirty) && currentLocation.pathname !== nextLocation.pathname);
   const busy = saving.isLoading || previewState.isLoading || submitting.isLoading || publishing.isLoading || loading;
-  const employeeOptions = staff.currentData?.items.map(({ id, displayName, employeeNo }) => ({ value: id, label: displayName + ' · ' + employeeNo }));
   const definitionOptions = definitions.currentData?.items.map(({ id, title, versionNo }) => ({ value: id, label: title + ' v' + versionNo }));
   const quick = plan.mode === 'QUICK';
   const markDirty = (value: boolean) => { setDirty(value); workspace?.setDirty(value); };
@@ -158,10 +158,10 @@ function DraftEditor({ initial, reload, onTransition }: {
     markDirty(false);
   };
   const saveDraft = async (values: DraftFields) => {
-    const { employeeIds, name, startAt, dueAt } = values;
+    const { selection, name, startAt, dueAt } = values;
     const common = { name, revision: plan.revision, startAt: startAt ? new Date(startAt).toISOString() : null,
       dueAt: dueAt ? new Date(dueAt).toISOString() : null,
-      selection: employeeIds?.length ? { mode: 'EXPLICIT' as const, ids: employeeIds } : null };
+      selection: selection ?? null };
     const draft = quick ? { ...common, courseVersionIds: values.courseVersionIds ?? [] } : { ...common,
       templateVersionId: values.templateVersionId ?? null, approverId: values.approverId ?? null,
       mentorId: values.mentorId ?? null, reviewGraceDays: values.reviewGraceDays ?? null };
@@ -175,7 +175,7 @@ function DraftEditor({ initial, reload, onTransition }: {
     <PlanError error={previewState.error} />
     <PlanError error={submitting.error} />
     <PlanError error={publishing.error} />
-    <PlanError error={staff.error ?? definitions.error} />
+    <PlanError error={definitions.error} />
     <Form<DraftFields> form={form} layout="vertical" initialValues={formFields(plan.draft)} disabled={busy}
       onValuesChange={() => { markDirty(true); previewState.reset(); submitting.reset(); publishing.reset(); }} onFinish={saveDraft}>
       <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
@@ -188,9 +188,8 @@ function DraftEditor({ initial, reload, onTransition }: {
           options={definitionOptions} disabled={busy || Boolean(definitions.error)}
           showSearch={{ filterOption: false, onSearch: (value) => setDefinitionKeyword(value.trim()) }} />
       </Form.Item>
-      <Form.Item name="employeeIds" label="参与员工">
-        <Select mode="multiple" maxCount={1000} allowClear loading={staff.isFetching} disabled={busy || Boolean(staff.error)} options={employeeOptions}
-          showSearch={{ filterOption: false, onSearch: (value) => setStaffKeyword(value.trim()) }} placeholder="按姓名或工号搜索员工" />
+      <Form.Item name="selection" label="参与员工">
+        <PlanEmployeePicker planId={plan.id} revision={plan.revision} disabled={busy} />
       </Form.Item>
       {!quick && <>
         <Form.Item name="approverId" label="审批人">
@@ -239,14 +238,21 @@ function DraftEditor({ initial, reload, onTransition }: {
   </Space>;
 }
 
-function ApprovalList({ canCreate }: { canCreate: boolean }) {
+function ApprovalList({ canCreate, canTransfer }: { canCreate: boolean; canTransfer: boolean }) {
   const [page, setPage] = useState(1);
   const [group, setGroup] = useState<'PENDING' | 'HISTORY'>('PENDING');
-  const result = usePlanApprovalsQuery({ page, group }, { refetchOnMountOrArgChange: true });
+  const [keyword, setKeyword] = useState('');
+  const result = usePlanApprovalsQuery({ page, group, keyword: keyword || undefined },
+    { refetchOnMountOrArgChange: true, pollingInterval: group === 'PENDING' ? 15_000 : 0 });
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    {canCreate && <Link to={root}>我的培训计划</Link>}
-    <Select aria-label="审批范围" value={group} options={[{ value: 'PENDING', label: '待审批' }, { value: 'HISTORY', label: '审批历史' }]}
-      onChange={(value) => { setGroup(value); setPage(1); }} />
+    <Space wrap>
+      {canCreate && <Link to={root}>我的培训计划</Link>}
+      {canTransfer && <Link to={root + '/transfers'}>待接管计划</Link>}
+      <Select aria-label="审批范围" value={group} options={[{ value: 'PENDING', label: '待审批' }, { value: 'HISTORY', label: '审批历史' }]}
+        onChange={(value) => { setGroup(value); setPage(1); }} />
+      <Input.Search aria-label="搜索审批计划" placeholder="按计划名称搜索" maxLength={100}
+        onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
+    </Space>
     <PlanError error={result.error} />
     <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
       columns={[
@@ -256,6 +262,77 @@ function ApprovalList({ canCreate }: { canCreate: boolean }) {
       ]} />
     <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
   </Space>;
+}
+
+function TransferList({ canCreate, canApprove }: { canCreate: boolean; canApprove: boolean }) {
+  const [page, setPage] = useState(1);
+  const [keyword, setKeyword] = useState('');
+  const result = usePlanTransferCandidatesQuery({ page, keyword: keyword || undefined }, { refetchOnMountOrArgChange: true });
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space wrap>
+      {canCreate && <Link to={root}>我的培训计划</Link>}
+      {canApprove && <Link to={root + '/approvals'}>计划审批</Link>}
+      <Input.Search aria-label="搜索待接管计划" placeholder="按计划名称搜索" maxLength={100}
+        onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
+      <Button onClick={() => { void result.refetch(); }} loading={result.isFetching}>刷新待接管计划</Button>
+    </Space>
+    <PlanError error={result.error} />
+    <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
+      columns={[
+        { title: '计划名称', render: (_, plan) => <Link to={root + '/' + plan.id}>{plan.name}</Link> },
+        { title: '状态', render: (_, plan) => statuses[plan.status] ?? plan.status },
+      ]} />
+    <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+  </Space>;
+}
+
+function TransferOwner({ plan, actorId, onTransition, reload }: {
+  plan: PlanDetail; actorId?: string; onTransition: (value: PlanDetail) => void; reload: () => Promise<PlanDetail>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [page, setPage] = useState(1);
+  const [keyword, setKeyword] = useState('');
+  const [reason, setReason] = useState('');
+  const [candidate, setCandidate] = useState<{ id: string; displayName: string }>();
+  const [transfer, state] = useTransferPlanOwnerMutation();
+  const options = usePlanOwnerOptionsQuery({ id: plan.id, revision: plan.revision, page, keyword: keyword || undefined },
+    { skip: !open, refetchOnMountOrArgChange: true });
+  const navigate = useNavigate();
+  const close = () => { setOpen(false); setCandidate(undefined); setReason(''); setPage(1); setKeyword(''); state.reset(); };
+  return <>
+    <Button onClick={() => setOpen(true)}>接管计划</Button>
+    <Modal title="接管培训计划" open={open} onCancel={() => { if (!state.isLoading) close(); }}
+      okText="确认接管" confirmLoading={state.isLoading}
+      okButtonProps={{ disabled: !candidate || !reason.trim() || Boolean(options.error) || options.isFetching }}
+      onOk={async () => {
+        if (!candidate || !reason.trim()) return;
+        const result = await transfer({ id: plan.id, revision: plan.revision, newOwnerId: candidate.id, reason });
+        if (result.data) {
+          close();
+          if (result.data.ownerId === actorId) onTransition(result.data);
+          else navigate(root + '/transfers', { replace: true });
+        } else if ('status' in result.error && result.error.status === 409) {
+          await reload().then(onTransition).catch(() => undefined);
+        }
+      }}>
+      <Space orientation="vertical" style={{ width: '100%' }}>
+        <PlanError error={options.error ?? state.error} />
+        <Input.Search aria-label="搜索新负责人" placeholder="按姓名或账号搜索" maxLength={100}
+          onSearch={(text) => { setKeyword(text.trim()); setPage(1); }} />
+        {candidate && <Typography.Text>已选新负责人 {candidate.displayName}</Typography.Text>}
+        {!options.isFetching && !options.error && options.currentData?.total === 0 && !keyword && <Alert type="warning"
+          title="当前没有覆盖全部目标且职责符合要求的账号，请由管理员核对角色与部门授权。" />}
+        <Table rowKey="id" size="small" pagination={false} loading={options.isFetching}
+          dataSource={options.error ? [] : options.currentData?.items}
+          columns={[{ title: '新负责人', dataIndex: 'displayName' }]}
+          rowSelection={{ type: 'radio', selectedRowKeys: candidate ? [candidate.id] : [],
+            onSelect: (value) => setCandidate(value), getCheckboxProps: () => ({ disabled: state.isLoading || options.isFetching }) }} />
+        <Pagination current={page} total={options.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+        <Input.TextArea aria-label="接管原因" placeholder="填写接管原因" maxLength={500} disabled={state.isLoading}
+          value={reason} onChange={(event) => setReason(event.target.value)} />
+      </Space>
+    </Modal>
+  </>;
 }
 
 function PublishProgress({ id, onStatus }: { id: string; onStatus: (status: string) => void }) {
@@ -297,8 +374,11 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   const [closeTraining, closing] = useCloseTrainingPlanMutation();
   const [publish, publishing] = usePublishTrainingPlanMutation();
   const keyFor = useCommandKey();
-  const owner = useGetCurrentUserQuery().data?.id === plan.ownerId;
-  const members = usePlanMembersQuery({ id: plan.id, page: memberPage }, { skip: !plan.memberCount });
+  const actorId = useGetCurrentUserQuery().data?.id;
+  const owner = actorId === plan.ownerId;
+  const canTransfer = plan.allowedCommands.includes('TRANSFER_OWNER');
+  const canReadMembers = owner || canApprove && actorId === plan.approverId;
+  const members = usePlanMembersQuery({ id: plan.id, page: memberPage }, { skip: !plan.memberCount || !canReadMembers });
   const reasonNeeded = selection === 'reject' || selection === 'withdraw';
   const dateLabel = (value: string | null) => value ? new Date(value).toLocaleString() : '—';
   const close = () => { setSelection(undefined); setReason(''); state.reset(); };
@@ -311,8 +391,9 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   }, [plan.status, refresh]);
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space>
-      <Link to={owner || !canApprove ? root : root + '/approvals'}>返回列表</Link>
+      <Link to={canTransfer ? root + '/transfers' : owner || !canApprove ? root : root + '/approvals'}>返回列表</Link>
       <Button onClick={refresh} disabled={publishing.isLoading || state.isLoading}>刷新计划</Button>
+      {canTransfer && <TransferOwner plan={plan} actorId={actorId} onTransition={onTransition} reload={reload} />}
     </Space>
     <Typography.Title level={3}>{plan.name} · {statuses[plan.status] ?? plan.status}</Typography.Title>
     <PlanError error={refreshError} />
@@ -325,7 +406,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         {plan.templateVersionId && <Typography.Text>模板版本 {plan.templateVersionId}</Typography.Text>}
       </Space>
     </Card>
-    {plan.memberCount > 0 && <Card title="冻结名单">
+    {plan.memberCount > 0 && canReadMembers && <Card title="冻结名单">
       <PlanError error={members.error} />
       <Table rowKey="id" pagination={false} loading={members.isFetching} dataSource={members.error ? [] : members.currentData?.items}
         columns={[
@@ -363,12 +444,14 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       .map((action) => <Button key={action} type={action === 'approve' ? 'primary' : 'default'}
         onClick={() => setSelection(action)}>{actions[action.toUpperCase() as 'APPROVE' | 'REJECT' | 'WITHDRAW']}</Button>)}</Space>
     <Modal title={selection ? actions[selection.toUpperCase() as 'APPROVE' | 'REJECT' | 'WITHDRAW'] : undefined} open={Boolean(selection)}
-      confirmLoading={state.isLoading} okButtonProps={{ disabled: reasonNeeded && !reason.trim() }}
+      confirmLoading={state.isLoading} okButtonProps={{ disabled: (reasonNeeded && !reason.trim()) ||
+        !selection || !plan.allowedCommands.includes(selection.toUpperCase()) }}
       onCancel={() => { if (!state.isLoading) close(); }}
       onOk={async () => {
         if (!selection) return;
         const result = await decide({ id: plan.id, revision: plan.revision, action: selection, ...(reasonNeeded ? { reason } : {}) });
         if (result.data) { close(); onTransition(result.data); }
+        else if ('status' in result.error && result.error.status === 409) refresh();
       }}>
       <PlanError error={state.error} />
       {reasonNeeded && <Input.TextArea aria-label="原因" placeholder="请填写原因" maxLength={500} value={reason}
@@ -407,11 +490,14 @@ export default function Plans() {
   const { data } = useGetCurrentUserQuery();
   const canCreate = Boolean(data?.permissionCodes.includes('training:plan:create'));
   const canApprove = Boolean(data?.permissionCodes.includes('training:plan:approve'));
-  if (!canCreate && !canApprove) return <Alert type="warning" title="无培训计划权限" />;
+  const canTransfer = Boolean(data?.permissionCodes.includes('training:plan:transfer-owner'));
+  if (!canCreate && !canApprove && !canTransfer) return <Alert type="warning" title="无培训计划权限" />;
   return <Routes>
-    <Route index element={canCreate ? <PlanList canApprove={canApprove} /> : <ApprovalList canCreate={canCreate} />} />
+    <Route index element={canCreate ? <PlanList canApprove={canApprove} canTransfer={canTransfer} /> :
+      canApprove ? <ApprovalList canCreate={canCreate} canTransfer={canTransfer} /> : <TransferList canCreate={false} canApprove={false} />} />
     {canCreate && <Route path="new" element={<CreatePlan />} />}
-    {canApprove && <Route path="approvals" element={<ApprovalList canCreate={canCreate} />} />}
+    {canApprove && <Route path="approvals" element={<ApprovalList canCreate={canCreate} canTransfer={canTransfer} />} />}
+    {canTransfer && <Route path="transfers" element={<TransferList canCreate={canCreate} canApprove={canApprove} />} />}
     <Route path=":id" element={<PlanRoute />} />
   </Routes>;
 }

@@ -96,20 +96,21 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 模板库和岗位选项使用全局 `training:template:read`。创建、保存和复制另需 `training:template:manage`，发布另需 `training:template:publish`。草稿可为空，最多 10 个阶段和总计 100 项任务。存在的阶段至少含一项任务，阶段与任务序号从 1 连续排列。同一任务 ID 可保留原有下架引用供修订，无论该任务是否移动阶段。新增任务或更换课程版本时须重新校验，发布前复验全部课程引用。
 | POST `/employees/selection-preview` | `planId,revision,selection` → `previewId,count,expiresAt,sample`，样本只包含授权可见字段 |
 
-`selection` 使用 `{mode:"EXPLICIT",ids:[]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。M2 首先实现 `EXPLICIT`、服务端预览以及提交时校验 `previewId`。M3 保持同一端点，扩展跨页选择、筛选全选及排除项。预览和名单接口统一使用 `deptId`。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数，不使用客户端估计。
+`selection` 使用 `{mode:"EXPLICIT",ids:[员工ID]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。筛选字段可省略，部门精确匹配，`status` 仅接受 `ACTIVE`，参与员工还须绑定启用账号。全选保存时记录该筛选的授权部门上限，接管或仅修改排除项不扩大范围。预览最多接受 1000 人。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数。
 
 ### 3.2 计划查询与命令
 
 | 方法与路径 | 请求 | 结果和限制 |
 | --- | --- | --- |
 | GET / POST `/training-plans` | 列表按模式、状态与负责范围筛选；创建传 `name,mode` | 列表受范围约束；创建返回 `PlanDetail` |
-| GET `/training-plans/employee-options` | 员工名或工号搜索与分页 | 返回当前计划创建权限范围内的在职员工，且须绑定启用账号。返回员工 ID、工号、姓名、部门和岗位 ID、绑定账号 ID |
+| GET `/training-plans/employee-options` | `planId,deptId,positionId,status,keyword,page,pageSize` 均可选，按部门或岗位筛选，员工名与工号搜索 | 返回当前计划创建权限范围内的在职员工，且须绑定启用账号。传入本人草稿的 `planId` 且沿用已保存的全选筛选时，分页与预览使用同一部门授权上限。默认每页 20 人 |
 | GET `/training-plans/:id/definition-options` | 版本标题搜索与分页 | 按本人草稿模式返回可引用的课程或模板版本，每项含版本 ID、标题与版本号 |
 | GET `/training-plans/:id/assignee-options` | `kind=APPROVER\|MENTOR`，可按姓名或账号搜索、分页 | 返回本人阶段培养草稿可选的启用账号 ID 和显示名。有已保存名单时按全部目标部门筛选，无名单时按计划创建者当前范围提供候选。候选账号可以未绑定员工 |
+| GET `/training-plans/employee-filters` | 无查询参数 | 返回当前计划管理权限内的部门树节点和可选员工的岗位 |
 | PUT `/training-plans/:id/draft` | `revision,name,startAt,dueAt,selection`，再按落库 mode 使用 `QuickPlanDraft` 或 `PhasedPlanDraft` | 仅 DRAFT 可完整替换。未填写的字段用 `null`，空课程列表用 `[]`。冻结后禁止编辑 |
 | GET `/training-plans/:id` · GET `/training-plans/:id/members` | 查询计划、审批时间线、成员和进度 | 返回 `ownerId,status,revision,allowedCommands`，成员分页和摘要均受当前授权约束 |
 | POST `/training-plans/:id/submit` | `revision,previewId` | PHASED DRAFT → PENDING，事务校验资源、冻结配置和人员、写入提交事实 |
-| GET `/plan-approvals` | `group=PENDING\|HISTORY` 和可选 `planId` | 审核人的可操作待审及授权审批历史 |
+| GET `/plan-approvals` | `group=PENDING\|HISTORY`，可选 `planId,keyword,page,pageSize` | 审核人的可操作待审及授权审批历史。回到草稿的计划只按可见审批快照名称搜索 |
 | POST `/training-plans/:id/approve` · `/training-plans/:id/reject` · `/training-plans/:id/withdraw` | `revision`，拒绝和撤回另需 `reason` | 通过为 APPROVED，否则按允许状态回 DRAFT。拒绝原提交人和当前负责人的自审 |
 | POST `/training-plans/:id/publish` | `revision`、幂等标识 | 仅 PHASED APPROVED。校验当前范围、员工及导师可用性，保留受普通下架影响之前已冻结的版本 |
 | POST `/training-plans/:id/direct-publish` | `revision,previewId`、幂等标识 | 仅 QUICK DRAFT，独立直接发布权限，1–10 个有效版本，原子写入私有定义、名单和作业 |
@@ -158,7 +159,8 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 
 | M3-B 端点 | 请求与业务约束 |
 | --- | --- |
-| POST `/training-plans/:id/transfer-owner` | `revision,newOwnerId,reason`。独立接管权限，旧负责人失权，当前操作者及目标负责人覆盖全部目标人员，拒绝本轮审核人/有效批准人作为目标。仅更新 owner、revision、审计，返回 `allowedCommands` |
+| GET `/training-plans/transfer-candidates` · GET `/training-plans/:id/owner-options` | 独立接管权限下按名称分页查找符合接管条件的计划及目标账号。空草稿要求全组织接管权限 |
+| POST `/training-plans/:id/transfer-owner` | `revision,newOwnerId,reason`。原负责人须失权。目标账号须启用，并具备计划管理权限和当前状态所需操作权限。ACTIVE 需要关闭归档权限，其余可接管状态需要对应模式的下发权限。两项权限各自覆盖全部目标。待审或已批准计划排除本轮审核人及有效批准人。更新 owner、revision、审计并返回当前操作者的 `allowedCommands` |
 | POST `/training-plans/:id/cancel` | `revision,reason`。仅 DRAFT/PENDING/APPROVED 或已确认无运行作业的终态发布失败。取消后禁止重试或生成结果 |
 | POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。ACTIVE、未结业、在审核窗口结束前，重新鉴权；历史审核人不变 |
 | GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |

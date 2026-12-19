@@ -5,7 +5,7 @@ import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions } from '../organization/organization-access';
 import { PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto, PlanMembersDto,
-  PlanReasonDto, PlanRevisionDto, PlanSubmitDto, RetryPublishDto, SelectionPreviewDto } from './plan.dto';
+  PlanReasonDto, PlanRevisionDto, PlanRosterOptionsDto, PlanSubmitDto, RetryPublishDto, SelectionPreviewDto, TransferPlanOwnerDto } from './plan.dto';
 import { PlanService } from './plan.service';
 
 @Controller('api/v1')
@@ -24,8 +24,23 @@ export class PlanController {
   }
 
   @Get('training-plans/employee-options')
-  async employees(@Headers('authorization') auth: string | undefined, @Query() query: PlanEmployeeOptionsDto) {
+  async employees(@Headers('authorization') auth: string | undefined, @Query() query: PlanRosterOptionsDto) {
     return success(await this.work.run(auth, false, (access) => this.plans.employees(access, query)));
+  }
+
+  @Get('training-plans/employee-filters')
+  async employeeFilters(@Headers('authorization') auth: string | undefined) {
+    return success(await this.work.run(auth, false, (access) => this.plans.employeeFilters(access)));
+  }
+
+  @Get('training-plans/transfer-candidates')
+  async transferCandidates(@Headers('authorization') auth: string | undefined, @Query() query: PlanEmployeeOptionsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.transferCandidates(access, query)));
+  }
+
+  @Get('training-plans/:id/owner-options')
+  async ownerOptions(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Query() query: PlanEmployeeOptionsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.ownerOptions(access, id, query)));
   }
 
   @Get('training-plans/:id/definition-options')
@@ -88,6 +103,13 @@ export class PlanController {
   @HttpCode(200)
   async withdraw(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Body() dto: PlanReasonDto) {
     return success(await this.work.run(auth, true, (access) => this.plans.decide(access, id, dto.revision, 'WITHDRAW', dto.reason)));
+  }
+
+  @Post('training-plans/:id/transfer-owner')
+  @HttpCode(200)
+  async transferOwner(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Body() dto: TransferPlanOwnerDto) {
+    const requestId = randomUUID();
+    return success(await this.work.run(auth, true, (access) => this.plans.transferOwner(access, id, dto, requestId)), requestId);
   }
 
   @Post('training-plans/:id/publish')

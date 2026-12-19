@@ -64,8 +64,8 @@ function Workspace({ title, learning = false, review = false }: { title: string;
               && <Link to="/admin/resources/courses">课程管理</Link>}
             {canManage(user) && user.globalPermissionCodes.includes('training:template:read')
               && <Link to="/admin/templates">培养模板</Link>}
-            {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve'].includes(code))
-              && <Link to={user.permissionCodes.includes('training:plan:create') ? '/admin/plans' : '/admin/plans/approvals'}>培训计划</Link>}
+            {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'training:plan:transfer-owner'].includes(code))
+              && <Link to="/admin/plans">培训计划</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>

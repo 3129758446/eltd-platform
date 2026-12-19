@@ -10,6 +10,7 @@ import request from 'supertest';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
+import { EltdAuthService } from '../../src/eltd/auth/auth.service';
 import { hashPassword } from '../../src/eltd/auth/password';
 import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
@@ -44,6 +45,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let scopedPlanner: string;
   let approverOnly: string;
   let scopedApprover: string;
+  let transferOperator: string;
+  let scopedTransferOperator: string;
   let learnerA: string;
   let learnerB: string;
   let mentor: string;
@@ -97,8 +100,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         await db!.query('INSERT INTO role_scopes (id, user_role_id, scope_type, department_id) VALUES (?, ?, ?, ?)',
           [randomUUID(), grantId, scoped ? 'DEPARTMENT' : 'ALL', scoped ? departmentId : null]);
       }
-      const { body } = await http().post('/api/v1/auth/login').set('Origin', origin).send({ username, password }).expect(200);
-      return `Bearer ${body.data.accessToken}`;
+      // 业务用例直接建立真实会话，HTTP 登录限流由认证集成套件覆盖。
+      const { accessToken } = await module.get(EltdAuthService).login(username, password);
+      return `Bearer ${accessToken}`;
     };
     const read = ['resource:read'];
     const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read',
@@ -115,6 +119,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     scopedPlanner = await createSession('scoped-planner', ['training:plan:create'], true);
     approverOnly = await createSession('plan-approver', ['training:plan:approve']);
     scopedApprover = await createSession('scoped-plan-approver', ['training:plan:approve'], true);
+    transferOperator = await createSession('plan-takeover', ['training:plan:transfer-owner', 'training:plan:create',
+      'training:plan:publish', 'training:plan:direct-publish']);
+    scopedTransferOperator = await createSession('scoped-plan-takeover', ['training:plan:transfer-owner'], true);
     learnerA = await createSession('learning-a', []);
     learnerB = await createSession('learning-b', []);
     mentor = await createSession('learning-mentor', ['practice:review'], true);
@@ -545,6 +552,232 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .send({ name: '按岗位培养', positionId, description: '' }).expect(201);
   });
 
+  it('pages scoped staff and freezes matching selections only after rechecking exclusions, scope and roster drift', async () => {
+    const base = '/api/v1/training-plans';
+    const previewPath = '/api/v1/employees/selection-preview';
+    const position = randomUUID(), outside = randomUUID();
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'matching-position','批量选人岗位')", [position]);
+    await db!.query("INSERT INTO departments (id,name) VALUES (?,'批量选人授权外部门')", [outside]);
+    const ids: string[] = [];
+    for (const index of [1, 2, 3, 4]) {
+      const userId = randomUUID(), employeeId = randomUUID(), no = 'MATCH-' + index;
+      await db!.query(`INSERT INTO users (id,username,password_hash,display_name)
+        SELECT ?,?,password_hash,? FROM users WHERE username='category-reader'`, [userId, no, no]);
+      await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,?,?,?,?,?)',
+        [employeeId, no, no, userId, index === 4 ? outside : plannerDepartment, position]);
+      ids.push(employeeId);
+    }
+    await authGet(base + '/employee-filters', scopedPlanner).expect(200).expect(({ body }) => {
+      expect(body.data.departments.map(({ id }: { id: string }) => id)).toEqual([plannerDepartment]);
+      expect(body.data.positions).toContainEqual({ id: position, name: '批量选人岗位' });
+    });
+    await authGet(base + '/employee-filters', reader).expect(403);
+    await authGet(base + '/employee-options', scopedPlanner).query({ keyword: 'MATCH-', deptId: plannerDepartment, positionId: position,
+      page: 2, pageSize: 1 }).expect(200).expect(({ body }) => {
+      expect(body.data).toMatchObject({ items: [{ id: ids[1] }], total: 3, page: 2, pageSize: 1 });
+    });
+    const { course } = await courseFixture('批量审批资源');
+    const resource = await newVersion(course.id);
+    await save(resource.id).send({ revision: 1, title: '批量审批资源', content: '阅读说明', summary: '', estimatedMinutes: 0, fileIds: [] }).expect(200);
+    await publish(resource.id).send({ revision: 2 }).expect(200);
+    const fields = { name: '批量审批模板', positionId: null, description: '' };
+    const template = (await authPost('/api/v1/templates').send(fields).expect(201)).body.data;
+    const version = '/api/v1/template-versions/' + template.versionId;
+    await http().put(version + '/draft').set('Authorization', editor).send({ ...fields, revision: 1, stages: [{
+      id: randomUUID(), title: '阅读', suggestedDays: null, sortOrder: 1,
+      tasks: [{ id: randomUUID(), type: 'READ', courseVersionId: resource.id, title: '阅读', sortOrder: 1 }],
+    }] }).expect(200);
+    await authPost(version + '/publish').send({ revision: 2 }).expect(200);
+    const [approver] = await db!.query("SELECT id FROM users WHERE username='plan-approver'");
+    const [target] = await db!.query("SELECT id FROM users WHERE username='plan-takeover'");
+    const plan = (await authPost(base, scopedPlanner).send({ name: '范围全选审批', mode: 'PHASED' }).expect(201)).body.data;
+    const url = base + '/' + plan.id;
+    await authPost(url + '/transfer-owner', scopedTransferOperator).send({ revision: 1, newOwnerId: target.id, reason: '没有目标的草稿' }).expect(403);
+    const selection = { mode: 'ALL_MATCHING', filter: { keyword: 'MATCH-', positionId: position }, excludedIds: [ids[1]] };
+    const draft = { revision: 1, name: plan.name, startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(),
+      selection, templateVersionId: template.versionId, approverId: approver.id, mentorId: null, reviewGraceDays: 0 };
+    const saveDraft = () => http().put(url + '/draft').set('Authorization', scopedPlanner);
+    await saveDraft().send({ ...draft, selection: { ...selection, ids: [ids[0]] } }).expect(422);
+    await saveDraft().send({ ...draft, selection: { ...selection, filter: { deptId: outside } } }).expect(403);
+    await saveDraft().send(draft).expect(200);
+    await authGet(base, scopedPlanner).query({ keyword: plan.name }).expect(200)
+      .expect(({ body }) => expect(body.data.items[0].id).toBe(plan.id));
+    const preview = (token: string, revision: number) => authPost(previewPath, token).send({ planId: plan.id, revision, selection });
+    const original = (await preview(scopedPlanner, 2).expect(200)).body.data;
+    expect(original.sample.map(({ id }: { id: string }) => id).sort()).toEqual([ids[0], ids[2]].sort());
+    await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [outside, ids[2]]);
+    await authPost(url + '/submit', scopedPlanner).send({ revision: 2, previewId: original.previewId }).expect(409)
+      .expect(({ body }) => expect(body.data.reason).toBe('SELECTION_CHANGED'));
+    await authPost(url + '/transfer-owner', transferOperator).send({ revision: 2, newOwnerId: target.id, reason: '原负责人缺少下发权限' }).expect(200);
+    await authPost(url + '/submit', transferOperator).send({ revision: 3, previewId: original.previewId }).expect(409)
+      .expect(({ body }) => expect(body.data.reason).toBe('PREVIEW_EXPIRED'));
+    // 新负责人有全组织权限，原筛选的部门授权上限仍然有效。
+    const refreshed = (await preview(transferOperator, 3).expect(200)).body.data;
+    expect(refreshed.sample.map(({ id }: { id: string }) => id)).toEqual([ids[0]]);
+    await authGet(base + '/employee-options', transferOperator).query({ planId: plan.id, keyword: 'MATCH-', positionId: position })
+      .expect(200).expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([ids[0], ids[1]]));
+    await authPost(url + '/submit', transferOperator).send({ revision: 3, previewId: refreshed.previewId }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'PENDING', memberCount: 1 }));
+    await authGet('/api/v1/plan-approvals', approverOnly).query({ keyword: plan.name }).expect(200)
+      .expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([plan.id]));
+    const [next] = await db!.query("SELECT id FROM users WHERE username='category-editor'");
+    const [role] = await db!.query("SELECT id FROM roles WHERE code='plan-takeover'");
+    const [permission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:publish'");
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [role.id, permission.id]);
+    try {
+      await authPost(url + '/transfer-owner', scopedTransferOperator).send({ revision: 4, newOwnerId: next.id, reason: '待审时负责人失权' })
+        .expect(200).expect(({ body }) => expect(body.data).toMatchObject({ status: 'PENDING', revision: 5, ownerId: next.id,
+          approvals: [{ action: 'SUBMIT', actorId: target.id }] }));
+    } finally { await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [role.id, permission.id]); }
+    await authPost(url + '/approve', approverOnly).send({ revision: 4 }).expect(409);
+    await authPost(url + '/approve', approverOnly).send({ revision: 5 }).expect(200);
+  });
+
+  it('transfers an approved plan once, with distinct scope, reviewer separation and unchanged frozen facts', async () => {
+    const base = '/api/v1/training-plans';
+    const [creator] = await db!.query("SELECT id FROM users WHERE username='category-editor'");
+    const [receiver] = await db!.query("SELECT id FROM users WHERE username='plan-takeover'");
+    const [reviewer] = await db!.query("SELECT id FROM users WHERE username='plan-approver'");
+    const position = randomUUID(), department = randomUUID(), employee = randomUUID(), user = randomUUID(), planId = randomUUID();
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'transfer-position','接管测试岗位')", [position]);
+    await db!.query("INSERT INTO departments (id,name) VALUES (?,'接管权限外部门')", [department]);
+    await db!.query(`INSERT INTO users (id,username,password_hash,display_name)
+      SELECT ?,'transfer-staff',password_hash,'接管员工' FROM users WHERE username='category-reader'`, [user]);
+    await db!.query("INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,'TRANSFER','接管员工',?,?,?)",
+      [employee, user, department, position]);
+    const template = (await authPost('/api/v1/templates').send({ name: '接管事实模板', positionId: null, description: '' }).expect(201)).body.data;
+    await db!.query(`INSERT INTO training_plans (id,name,mode,template_version_id,draft_config,created_by,owner_id,approver_id,
+      start_at,due_at,review_until,status,revision,submitted_revision)
+      VALUES (?,'审批后接管计划','PHASED',?,JSON_OBJECT(),?,?,?,UTC_TIMESTAMP(3)-INTERVAL 1 DAY,UTC_TIMESTAMP(3)+INTERVAL 1 DAY,
+        UTC_TIMESTAMP(3)+INTERVAL 1 DAY,'APPROVED',5,2)`, [planId, template.versionId, creator.id, creator.id, reviewer.id]);
+    await db!.query(`INSERT INTO plan_members (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot)
+      VALUES (?,?,?,?,'历史部门',?)`, [randomUUID(), planId, employee, plannerDepartment, position]);
+    await db!.query(`INSERT INTO plan_approvals (id,plan_id,submission_revision,actor_id,action,created_at)
+      VALUES (?,?,2,?,'SUBMIT',UTC_TIMESTAMP(3)),(?,?,2,?,'APPROVE',UTC_TIMESTAMP(3))`,
+    [randomUUID(), planId, creator.id, randomUUID(), planId, reviewer.id]);
+    const url = base + '/' + planId;
+    const takeover = (token: string, newOwnerId = receiver.id) => authPost(url + '/transfer-owner', token)
+      .send({ revision: 5, newOwnerId, reason: '原负责人被撤回培训下发权限' });
+    await takeover(transferOperator).expect(409).expect(({ body }) => expect(body.data.reason).toBe('OWNER_STILL_ELIGIBLE'));
+    const inactiveBinding = randomUUID();
+    await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
+      VALUES (?,'TRANSFER-OLD','停用负责人',?,?,?,'INACTIVE')`, [inactiveBinding, creator.id, department, position]);
+    try {
+      await authGet(base + '/transfer-candidates', transferOperator).query({ keyword: '审批后接管' }).expect(200)
+        .expect(({ body }) => expect(body.data.items[0].id).toBe(planId));
+      await authGet(url, editor).expect(401);
+    } finally { await db!.query('UPDATE employees SET user_id=NULL WHERE id=?', [inactiveBinding]); }
+    await takeover(scopedTransferOperator).expect(403);
+    await takeover(editor).expect(403);
+    const [role] = await db!.query("SELECT id FROM roles WHERE code='category-editor'");
+    const [permission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:publish'");
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [role.id, permission.id]);
+    try {
+      await authGet(base + '/transfer-candidates', transferOperator).query({ keyword: '审批后接管' }).expect(200)
+        .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ id: planId, allowedCommands: ['TRANSFER_OWNER'] }));
+      await authGet(url + '/owner-options', transferOperator).query({ keyword: 'plan-takeover' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toEqual([{ id: receiver.id, displayName: 'plan-takeover' }]));
+      await takeover(transferOperator, reviewer.id).expect(422)
+        .expect(({ body }) => expect(body.data.reason).toBe('APPROVER_OWNER_CONFLICT'));
+      const [outsideCandidate] = await db!.query("SELECT id FROM users WHERE username='category-scoped'");
+      await takeover(transferOperator, outsideCandidate.id).expect(422)
+        .expect(({ body }) => expect(body.data.reason).toBe('INVALID_NEW_OWNER'));
+      const snapshot = () => db!.query('SELECT id,employee_id,dept_snapshot_id,dept_snapshot_name FROM plan_members WHERE plan_id=?', [planId]);
+      const before = await snapshot();
+      const replies = await Promise.all([takeover(transferOperator), takeover(transferOperator)]);
+      expect(replies.map(({ status }) => status).sort()).toEqual([200, 409]);
+      const result = replies.find(({ status }) => status === 200)!.body.data;
+      expect(result).toMatchObject({ status: 'APPROVED', revision: 6, createdBy: creator.id, ownerId: receiver.id, memberCount: 1 });
+      expect(result.approvals.map(({ actorId }: { actorId: string }) => actorId)).toEqual([creator.id, reviewer.id]);
+      expect(await snapshot()).toEqual(before);
+      await authPost(url + '/withdraw', editor).send({ revision: 6, reason: '旧负责人命令' }).expect(403);
+      await authGet(url, editor).expect(404);
+      const [audit] = await db!.query("SELECT actor_id AS actorId,safe_detail AS detail FROM audit_logs WHERE resource_id=? AND action='TRAINING_PLAN_TRANSFER_OWNER'", [planId]);
+      expect(audit).toMatchObject({ actorId: receiver.id, detail: { previousOwnerId: creator.id, newOwnerId: receiver.id, reason: '原负责人被撤回培训下发权限' } });
+    } finally { await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [role.id, permission.id]); }
+  });
+
+  it('transfers an active plan to a scoped owner who can archive it after the previous owner loses close permission', async () => {
+    const [creator] = await db!.query("SELECT id FROM users WHERE username='category-editor'");
+    const [closer] = await db!.query("SELECT id FROM users WHERE username='category-scoped'");
+    const [publisher] = await db!.query("SELECT id FROM users WHERE username='plan-takeover'");
+    const [sourceRole] = await db!.query("SELECT id FROM roles WHERE code='category-editor'");
+    const [targetRole] = await db!.query("SELECT id FROM roles WHERE code='category-scoped'");
+    const [close] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:close'");
+    const [publishPermission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:direct-publish'");
+    const planId = randomUUID(), position = randomUUID(), employee = randomUUID(), member = randomUUID(), instance = randomUUID();
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'close-takeover-role','归档测试岗位')", [position]);
+    await db!.query("INSERT INTO employees (id,employee_no,display_name,dept_id,position_id) VALUES (?,'CLOSE-TRANSFER','归档员工',?,?)",
+      [employee, plannerDepartment, position]);
+    const template = (await authPost('/api/v1/templates').send({ name: '归档接管模板', positionId: null, description: '' }).expect(201)).body.data;
+    await db!.query(`INSERT INTO training_plans (id,name,mode,template_version_id,draft_config,created_by,owner_id,
+      start_at,due_at,review_until,status,revision,activated_at)
+      VALUES (?,'归档接管计划','QUICK',?,JSON_OBJECT(),?,?,UTC_TIMESTAMP(3)-INTERVAL 3 DAY,UTC_TIMESTAMP(3)-INTERVAL 1 DAY,
+        UTC_TIMESTAMP(3)-INTERVAL 1 DAY,'ACTIVE',5,UTC_TIMESTAMP(3)-INTERVAL 2 DAY)`,
+    [planId, template.versionId, creator.id, creator.id]);
+    await db!.query(`INSERT INTO plan_members (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot)
+      VALUES (?,?,?,?,'归档部门',?)`, [member, planId, employee, plannerDepartment, position]);
+    await db!.query('INSERT INTO learning_instances (id,plan_member_id,total_count) VALUES (?,?,1)', [instance, member]);
+    const base = '/api/v1/training-plans', url = base + '/' + planId;
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [sourceRole.id, close.id]);
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [targetRole.id, publishPermission.id]);
+    try {
+      await authPost(url + '/close', editor).send({ revision: 5 }).expect(403);
+      await authGet(base + '/transfer-candidates', scopedTransferOperator).query({ keyword: '归档接管计划' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: planId, allowedCommands: ['TRANSFER_OWNER'] }]));
+      await authGet(url, scopedTransferOperator).expect(200)
+        .expect(({ body }) => expect(body.data.allowedCommands).toContain('TRANSFER_OWNER'));
+      await authGet(url + '/owner-options', scopedTransferOperator).expect(200)
+        .expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([closer.id]));
+      const transfer = (newOwnerId: string) => authPost(url + '/transfer-owner', scopedTransferOperator)
+        .send({ revision: 5, newOwnerId, reason: '原负责人失去归档权限' });
+      await transfer(publisher.id).expect(422).expect(({ body }) => expect(body.data.reason).toBe('INVALID_NEW_OWNER'));
+      await transfer(closer.id).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ ownerId: closer.id, revision: 6 }));
+      await authGet(url, scopedEditor).expect(200).expect(({ body }) => expect(body.data.allowedCommands).toContain('CLOSE'));
+      await authPost(url + '/close', scopedEditor).send({ revision: 6 }).expect(200)
+        .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CLOSED', revision: 7 }));
+      expect(await db!.query('SELECT outcome FROM training_results WHERE instance_id=?', [instance])).toEqual([{ outcome: 'NOT_GRADUATED' }]);
+    } finally {
+      await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?),(?,?)',
+        [sourceRole.id, close.id, targetRole.id, publishPermission.id]);
+    }
+  });
+
+  it('pages eligible transfers across matching names without querying each plan and owner separately', async () => {
+    const [owner] = await db!.query("SELECT id FROM users WHERE username='scoped-planner'");
+    const [fixture] = await db!.query("SELECT u.password_hash AS passwordHash, r.id AS roleId FROM users u CROSS JOIN roles r WHERE u.username='category-reader' AND r.code='category-editor'");
+    const ids = Array.from({ length: 101 }, () => randomUUID()).sort();
+    const userIds = Array.from({ length: 101 }, () => randomUUID()).sort();
+    const roleGrants = userIds.map((id) => [randomUUID(), id, fixture.roleId]);
+    const position = randomUUID(), employee = randomUUID();
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'transfer-batch-position','批量接管岗位')", [position]);
+    await db!.query("INSERT INTO employees (id,employee_no,display_name,dept_id,position_id) VALUES (?,'TRANSFER-BATCH','批量接管员工',?,?)",
+      [employee, plannerDepartment, position]);
+    const explicit = JSON.stringify({ selection: { mode: 'EXPLICIT', ids: [employee] } });
+    await db!.query('INSERT INTO training_plans (id,name,mode,draft_config,created_by,owner_id) VALUES ?',
+      [ids.map((id, index) => [id, '接管批量分页', 'QUICK', index === 0 || index === 100 ? explicit : '{}', owner.id, owner.id])]);
+    await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES ?',
+      [userIds.map((id, index) => [id, 'bulk-owner-' + index, '接管候选批量', fixture.passwordHash])]);
+    await db!.query('INSERT INTO user_roles (id,user_id,role_id) VALUES ?', [roleGrants]);
+    await db!.query('INSERT INTO role_scopes (id,user_role_id,scope_type) VALUES ?',
+      [roleGrants.map(([id]) => [randomUUID(), id, 'ALL'])]);
+    const queries = jest.spyOn(db!.logger, 'logQuery');
+    try {
+      await authGet('/api/v1/training-plans/transfer-candidates', transferOperator)
+        .query({ keyword: '接管批量分页', page: 2, pageSize: 100 }).expect(200)
+        .expect(({ body }) => expect(body.data).toMatchObject({ total: 101, page: 2, items: [{ id: ids[100] }] }));
+      expect(queries.mock.calls.length).toBeLessThan(20);
+      await authGet('/api/v1/training-plans/transfer-candidates', scopedTransferOperator)
+        .query({ keyword: '接管批量分页' }).expect(200)
+        .expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([ids[0], ids[100]]));
+      queries.mockClear();
+      await authGet('/api/v1/training-plans/' + ids[0] + '/owner-options', transferOperator)
+        .query({ keyword: '接管候选批量', page: 2, pageSize: 100 }).expect(200)
+        .expect(({ body }) => expect(body.data).toMatchObject({ total: 101, page: 2, items: [{ id: userIds[100] }] }));
+      expect(queries.mock.calls.length).toBeLessThan(20);
+    } finally { queries.mockRestore(); }
+  });
+
   (redisTestUrl ? it : it.skip)('dispatches a quick plan to two employees through Redis, deduplicates requests, and converges after the deadline', async () => {
     const { course } = await courseFixture('队列资料');
     const resource = await newVersion(course.id);
@@ -574,11 +807,11 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     };
     const send = (plan: Awaited<ReturnType<typeof createDraft>>, revision = 2, key = plan.key) => authPost(plan.url + '/direct-publish')
       .set('Idempotency-Key', key).send({ revision, previewId: plan.previewId });
-    const finish = async (jobId: string, expected: string) => {
+    const finish = async (jobId: string, expected: string, token = editor) => {
       const stop = Date.now() + 12000;
       let last: unknown;
       while (Date.now() < stop) {
-        const { body } = await authGet('/api/v1/jobs/' + jobId).expect(200);
+        const { body } = await authGet('/api/v1/jobs/' + jobId, token).expect(200);
         last = body.data;
         if (body.data.status === expected) return body.data;
         await new Promise((resolve) => setTimeout(resolve, 150));
@@ -622,6 +855,26 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     }
     const queue = new Queue(queueName, { prefix: schema, connection: { ...publishConnection(redisTestUrl!), commandTimeout: 2500 } });
     try {
+      await queue.pause();
+      const transferring = await createDraft(60);
+      const queued = (await send(transferring).expect(202)).body.data;
+      const [publishPermission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:direct-publish'");
+      const [newOwner] = await db!.query("SELECT id FROM users WHERE username='plan-takeover'");
+      const jobFacts = () => db!.query('SELECT id,requester_id,attempt,input_json FROM async_jobs WHERE id=?', [queued.jobId]);
+      const originalJob = await jobFacts();
+      await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [editorRole.id, publishPermission.id]);
+      try {
+        await authPost(transferring.url + '/transfer-owner', transferOperator).send({ revision: queued.revision,
+          newOwnerId: newOwner.id, reason: '下发期间原负责人失权' }).expect(200)
+          .expect(({ body }) => expect(body.data).toMatchObject({ status: 'PUBLISHING', jobId: queued.jobId, ownerId: newOwner.id }));
+      } finally {
+        await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [editorRole.id, publishPermission.id]);
+      }
+      expect(await jobFacts()).toEqual(originalJob);
+      await authGet('/api/v1/jobs/' + queued.jobId, editor).expect(404);
+      await authGet('/api/v1/jobs/' + queued.jobId, transferOperator).expect(200);
+      await queue.resume();
+      expect(await finish(queued.jobId, 'SUCCEEDED', transferOperator)).toMatchObject({ successCount: 2, attempt: 1 });
       await queue.pause();
       const expiring = await createDraft(3);
       const { jobId } = (await send(expiring).expect(202)).body.data;
@@ -715,8 +968,12 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data).toMatchObject({ status: 'DRAFT', revision: 6, draft: null }));
     await db!.query("UPDATE training_plans SET name = '负责人编辑中的方案' WHERE id = ?", [plan.id]);
     await authGet(url, approverOnly).expect(404);
-    await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'HISTORY' }).expect(200)
+    await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'HISTORY', planId: plan.id }).expect(200)
       .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ name: plan.name, allowedCommands: [] }));
+    await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'HISTORY', keyword: '编辑中的方案' }).expect(200)
+      .expect(({ body }) => expect(body.data.items).toEqual([]));
+    await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'HISTORY', keyword: plan.name }).expect(200)
+      .expect(({ body }) => expect(body.data.items[0].id).toBe(plan.id));
     await db!.query('UPDATE training_plans SET name = ? WHERE id = ?', [plan.name, plan.id]);
     const second = (await submit(6, await previewFor(6)).expect(200)).body.data;
     expect(second.approvals.map(({ action }: { action: string }) => action)).toEqual(['SUBMIT','REJECT','SUBMIT']);

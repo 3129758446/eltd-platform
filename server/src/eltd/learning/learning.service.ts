@@ -4,11 +4,10 @@ import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
 import { conflict, forbidden, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
-import { PlanService } from '../training/plan.service';
+import { closePermission, PlanService } from '../training/plan.service';
 import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto } from './learning.dto';
 
 export const reviewPermission = 'practice:review';
-export const closePermission = 'training:plan:close';
 type Plan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: Date; dueAt: Date; reviewUntil: Date;
   completedCount: number; totalCount: number; outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
 type Task = { id: string; instanceId: string; planId: string; employeeId: string; userId: string | null; deptId: string;
