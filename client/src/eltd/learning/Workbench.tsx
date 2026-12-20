@@ -1,0 +1,76 @@
+import { Button, Card, Pagination, Space, Statistic, Table, Typography } from 'antd';
+import { useState } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
+import { useGetCurrentUserQuery } from '../api';
+import { useWorkbenchClosuresQuery, useWorkbenchExpiredReviewsQuery, useWorkbenchTodosQuery } from '../api/workbench';
+import { QueryError } from '../organization/fields';
+import { PlanScopeFilters } from '../training/PlanScopeFilters';
+import { timeLabel } from './learning-state';
+
+const polling = { pollingInterval: 15_000, refetchOnMountOrArgChange: true };
+
+export default function Workbench() {
+  const { section } = useParams();
+  const [params] = useSearchParams();
+  return <WorkbenchView key={section + ':' + params.toString()} section={section} params={params} />;
+}
+
+function WorkbenchView({ section, params }: { section?: string; params: URLSearchParams }) {
+  const [page, setPage] = useState(1);
+  const permissions = useGetCurrentUserQuery().data?.permissionCodes ?? [];
+  const approve = permissions.includes('training:plan:approve');
+  const review = permissions.includes('practice:review');
+  const manage = permissions.includes('training:plan:create');
+  const close = manage && permissions.includes('training:plan:close');
+  const filters = { planId: params.get('planId') || undefined, deptId: params.get('deptId') || undefined };
+  const suffix = params.size ? '?' + params.toString() : '';
+  const showExpired = section === 'expired-reviews' && (review || manage);
+  const showClosures = section === 'closures' && close;
+  const todos = useWorkbenchTodosQuery(filters, { ...polling, skip: section !== undefined });
+  const expired = useWorkbenchExpiredReviewsQuery({ page, ...filters }, { ...polling, skip: !showExpired });
+  const closures = useWorkbenchClosuresQuery({ page, ...filters }, { ...polling, skip: !showClosures });
+  const cards = [
+    { key: 'pendingApprovals', label: '待审批计划', href: '/admin/plans/approvals', visible: approve },
+    { key: 'pendingReviews', label: '待审核实践', href: '/admin/reviews', visible: review },
+    { key: 'expiredReviews', label: '审核已截止', href: '/workbench/expired-reviews', visible: review || manage },
+    { key: 'pendingClosures', label: '待关闭计划', href: '/workbench/closures', visible: close },
+  ] as const;
+
+  if (!section) return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space wrap>
+      <Button onClick={todos.refetch} loading={todos.isFetching}>刷新待办</Button>
+      {!todos.error && todos.currentData && <Typography.Text type="secondary">统计时间 {timeLabel(todos.currentData.asOf)}</Typography.Text>}
+    </Space>
+    <PlanScopeFilters />
+    <QueryError error={todos.error} />
+    <Space wrap size="middle">
+      {!todos.error && todos.currentData && cards.filter(({ visible }) => visible).map(({ key, label, href }) =>
+        <Card key={key} size="small"><Statistic title={<Link to={href + suffix}>{label}</Link>} value={todos.currentData![key]} /></Card>)}
+    </Space>
+  </Space>;
+
+  const query = showClosures ? closures : expired;
+  if (!showClosures && !showExpired) return <Link to={'/workbench' + suffix}>返回待办工作台</Link>;
+  return <Space orientation="vertical" style={{ width: '100%' }}>
+    <Space>
+      <Link to={'/workbench' + suffix}>返回待办工作台</Link>
+      <Button onClick={query.refetch} loading={query.isFetching}>刷新列表</Button>
+      {!query.error && query.currentData && <Typography.Text type="secondary">统计时间 {timeLabel(query.currentData.asOf)}</Typography.Text>}
+    </Space>
+    <Typography.Title level={3}>{showClosures ? '待关闭计划' : '审核已截止，待归档'}</Typography.Title>
+    <PlanScopeFilters />
+    <QueryError error={query.error} />
+    {showClosures ? <Table rowKey="id" dataSource={closures.error ? [] : closures.currentData?.items} pagination={false} loading={closures.isFetching}
+      columns={[{ title: '培训计划', render: (_, row) => <Link to={'/admin/plans/' + row.id}>{row.name}</Link> },
+        { title: '审核截止', render: (_, row) => timeLabel(row.reviewUntil) }]} /> :
+      <Table rowKey="id" dataSource={expired.error ? [] : expired.currentData?.items} pagination={false} loading={expired.isFetching}
+        columns={[{ title: '培训计划', render: (_, row) => row.canReadPlan ? <Link to={'/admin/plans/' + row.planId}>{row.planName}</Link> : row.planName },
+          { title: '员工', dataIndex: 'employeeName' },
+          { title: '实践任务', render: (_, row) => row.canReadSubmission ? <Link to={'/admin/reviews/' + row.id}>{row.taskTitle}</Link> : row.taskTitle },
+          { title: '提交时间', render: (_, row) => timeLabel(row.submittedAt) },
+          { title: '审核截止', render: (_, row) => timeLabel(row.reviewUntil) }]} />}
+    <Pagination current={page} total={query.error ? 0 : query.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+    {page > 1 && query.currentData && !query.currentData.items.length && !query.isFetching &&
+      <Button onClick={() => setPage(1)}>返回第一页</Button>}
+  </Space>;
+}

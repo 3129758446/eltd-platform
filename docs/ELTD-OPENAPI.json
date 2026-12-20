@@ -1126,7 +1126,7 @@
     "/api/v1/plan-approvals": {
       "get": {
         "operationId": "listPlanApprovals",
-        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"group","in":"query","schema":{"type":"string","enum":["PENDING","HISTORY"]}},{"name":"planId","in":"query","schema":{"type":"string","format":"uuid"}}],
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}},{"name":"group","in":"query","schema":{"type":"string","enum":["PENDING","HISTORY"]}},{"name":"planId","in":"query","schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanSummaryPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
@@ -1474,7 +1474,7 @@
       "get": {
         "operationId": "listReviews",
         "description": "Pending and expired submissions require the current mentor. Historical groups also include submissions the caller personally reviewed within their current department scope.",
-        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"group","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ReviewGroup","default":"PENDING"}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"group","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ReviewGroup","default":"PENDING"}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReviewQueueItemPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
@@ -1583,6 +1583,7 @@
     "/api/v1/workbench/todos": {
       "get": {
         "operationId": "getWorkbench",
+        "parameters": [{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Workbench"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
@@ -1592,6 +1593,38 @@
           "409": {"$ref":"#/components/responses/Http409"},
           "422": {"$ref":"#/components/responses/Http422"},
           "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/workbench/closures": {
+      "get": {
+        "operationId": "listWorkbenchClosures",
+        "description": "Owner-scoped active plans eligible to close at the server snapshot time.",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/WorkbenchClosurePage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/workbench/expired-reviews": {
+      "get": {
+        "operationId": "listWorkbenchExpiredReviews",
+        "description": "Unreviewed expired practice submissions visible to the current mentor or authorized plan owner.",
+        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}},{"name":"deptId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/WorkbenchExpiredReviewPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"},
           "500": {"$ref":"#/components/responses/Http500"},
           "503": {"$ref":"#/components/responses/Http503"}
         }
@@ -1913,6 +1946,8 @@
       "AnalyticsFilter": {"type":"object","properties":{"planId":{"type":"string","format":"uuid"},"deptId":{"type":"string","format":"uuid"}},"required":[],"additionalProperties":false},
       "Analytics": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"rows":{"type":"array","items":{"type":"object","properties":{"deptSnapshotId":{"type":"string","format":"uuid"},"deptSnapshotName":{"type":"string","minLength":1,"maxLength":120},"memberCount":{"type":"integer","minimum":0},"graduatedCount":{"type":"integer","minimum":0},"completionRate":{"anyOf":[{"type":"number","minimum":0,"maximum":1},{"type":"null"}]},"overdueCount":{"type":"integer","minimum":0},"notGraduatedCount":{"type":"integer","minimum":0}},"required":["deptSnapshotId","deptSnapshotName","memberCount","graduatedCount","completionRate","overdueCount","notGraduatedCount"],"additionalProperties":false}}},"required":["asOf","rows"],"additionalProperties":false},
       "Workbench": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"pendingApprovals":{"type":"integer","minimum":0},"pendingReviews":{"type":"integer","minimum":0},"expiredReviews":{"type":"integer","minimum":0},"pendingClosures":{"type":"integer","minimum":0}},"required":["asOf","pendingApprovals","pendingReviews","expiredReviews","pendingClosures"],"additionalProperties":false},
+      "WorkbenchClosurePage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"reviewUntil":{"type":"string","format":"date-time"}},"required":["id","name","reviewUntil"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100},"asOf":{"type":"string","format":"date-time"}},"required":["items","total","page","pageSize","asOf"],"additionalProperties":false},
+      "WorkbenchExpiredReviewPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"planId":{"type":"string","format":"uuid"},"planName":{"type":"string","minLength":1,"maxLength":120},"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"submittedAt":{"type":"string","format":"date-time"},"reviewUntil":{"type":"string","format":"date-time"},"canReadSubmission":{"type":"boolean"},"canReadPlan":{"type":"boolean"}},"required":["id","planId","planName","employeeName","taskTitle","submittedAt","reviewUntil","canReadSubmission","canReadPlan"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100},"asOf":{"type":"string","format":"date-time"}},"required":["items","total","page","pageSize","asOf"],"additionalProperties":false},
       "JobAccepted": {"type":"object","properties":{"jobId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/JobStatus"},"attempt":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["jobId","status","attempt"],"additionalProperties":false},
       "Job": {"type":"object","properties":{"planName":{"type":"string","minLength":1,"maxLength":120},"id":{"type":"string","format":"uuid"},"type":{"$ref":"#/components/schemas/JobType"},"status":{"$ref":"#/components/schemas/JobStatus"},"attempt":{"type":"integer","minimum":1,"maximum":4294967295},"planId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"expectedCount":{"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]},"successCount":{"type":"integer","minimum":0},"failedCount":{"type":"integer","minimum":0},"failureReason":{"anyOf":[{"$ref":"#/components/schemas/JobFailureReason"},{"type":"null"}]},"retryable":{"type":"boolean"},"resultFileId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"errorFileId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/JobCommand"}},"startedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"finishedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"createdAt":{"type":"string","format":"date-time"},"requesterId":{"type":"string","format":"uuid"}},"required":["planName","id","type","status","attempt","planId","expectedCount","successCount","failedCount","failureReason","retryable","resultFileId","errorFileId","allowedCommands","startedAt","finishedAt","createdAt","requesterId"],"additionalProperties":false},
       "JobItem": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"itemKey":{"type":"string","minLength":1,"maxLength":128},"status":{"type":"string","enum":["SUCCEEDED","FAILED"]},"errorCode":{"anyOf":[{"type":"string","minLength":1,"maxLength":64},{"type":"null"}]},"updatedAt":{"type":"string","format":"date-time"}},"required":["id","itemKey","status","errorCode","updatedAt"],"additionalProperties":false},

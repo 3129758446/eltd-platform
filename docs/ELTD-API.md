@@ -168,7 +168,9 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET `/training-plans/:id/members/:memberId/mentor-options` | 按 `page,pageSize,keyword` 返回候选导师的 `id,displayName`。候选须为有效账号，具备覆盖成员当前部门的实践审核权限，并且与当前导师及员工不同 |
 | POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。要求独立的 `training:plan:reassign-mentor` 权限覆盖该成员，计划 ACTIVE、成员未结业且有实践，严格早于审核截止。返回 `id,memberId,mentorUserId,revision`，历史审核人及提交证据保留 |
 | GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |
-| GET `/workbench/todos` · GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |
+| GET `/workbench/todos` | 支持 `planId,deptId`，按同一个服务端 `asOf` 返回待审批、待审核、审核已截止和待关闭计数。审批和审核按当前操作权限、归属及部门计算；已截止明细面向当前导师或有范围权限的计划负责人，重合时只计一次。待关闭计划必须由有计划管理和关闭权限的负责人负责，且全员结业或审核窗口已结束 |
+| GET `/workbench/expired-reviews` · GET `/workbench/closures` | 支持 `planId,deptId,page,pageSize`，分别返回同口径的已截止实践和待关闭计划明细及 `asOf`。部门筛选使用员工当前部门，计划级动作仍需覆盖全部成员。已截止明细按已授权的资源关系提供计划或实践详情入口 |
+| GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |
 | GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |
 | POST `/jobs/employee-import` | `fileId` + 幂等标识，202。逐行校验，允许部分成功，修正永久错误使用新上传文件 |
 | POST `/jobs/result-export` | 规范化筛选条件 + 幂等标识，202。Worker 执行及文件下载时重新授权 |

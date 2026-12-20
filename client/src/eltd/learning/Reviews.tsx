@@ -1,10 +1,12 @@
 import { Button, Card, Descriptions, Input, Modal, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useDecidePracticeMutation, usePracticeSubmissionQuery, useReviewPlanOptionsQuery, useReviewQueueQuery } from '../api/learning';
 import type { ReviewGroup } from '../api/learning';
 import { QueryError } from '../organization/fields';
+import { PlanScopeFilters } from '../training/PlanScopeFilters';
+import { usePlanListLocation } from '../training/plan-list-location';
 import { EvidenceDownload } from './learning-ui';
 import { statusLabel, timeLabel, useBoundary } from './learning-state';
 
@@ -13,8 +15,9 @@ const labels: Record<ReviewGroup, string> = { PENDING: '待审核', EXPIRED: '�
 const groups = Object.entries(labels).map(([value, label]) => ({ value: value as ReviewGroup, label }));
 
 export function ReviewQueue() {
-  const [group, setGroup] = useState<ReviewGroup>('PENDING');
-  const [page, setPage] = useState(1);
+  const { params, page, setPage, setFilter } = usePlanListLocation();
+  const group = groups.find(({ value }) => value === params.get('group'))?.value ?? 'PENDING';
+  const planId = params.get('planId') || undefined;
   const [plan, setPlan] = useState<{ value: string; label: ReactNode }>();
   const [optionPage, setOptionPage] = useState(1);
   const [keyword, setKeyword] = useState('');
@@ -26,49 +29,60 @@ export function ReviewQueue() {
     setKeyword(value.trim().slice(0, 120));
     setOptionPage(1);
   };
-  const query = useReviewQueueQuery({ page, group, planId: plan?.value }, { refetchOnMountOrArgChange: true, pollingInterval: 15_000 });
+  const query = useReviewQueueQuery({ page, group, planId, deptId: params.get('deptId') || undefined },
+    { refetchOnMountOrArgChange: true, pollingInterval: 15_000 });
   const rows = query.error ? [] : query.currentData?.items ?? [];
   const boundary = rows.filter((row) => row.nextBoundaryAt).sort((a, b) => a.nextBoundaryAt!.localeCompare(b.nextBoundaryAt!))[0];
   useBoundary(boundary, query.refetch);
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      <Select aria-label="审核状态" value={group} options={groups} onChange={(value) => { setGroup(value); setPage(1); }} />
+      <Select aria-label="审核状态" value={group} options={groups} onChange={(value) => setFilter('group', value)} />
       <Select aria-label="培训计划筛选" placeholder="全部培训计划" style={{ minWidth: 220 }} allowClear labelInValue
-        value={plan} options={options} loading={plans.isFetching}
+        value={planId ? { value: planId, label: plan?.value === planId ? plan.label : options.find(({ value }) => value === planId)?.label ?? '指定培训计划' } : undefined}
+        options={options} loading={plans.isFetching}
         showSearch={{ filterOption: false, onSearch: searchPlans }}
         onOpenChange={(open) => { if (!open) searchPlans(''); }}
-        onChange={(value) => { setPlan(value); searchPlans(''); setPage(1); }}
+        onChange={(value) => {
+          setPlan(value);
+          setFilter('planId', value?.value);
+          searchPlans('');
+        }}
         popupRender={(menu) => <>{menu}{optionTotal > 20 && <div onMouseDown={(event) => event.preventDefault()}>
           <Pagination size="small" current={optionPage} pageSize={20} total={optionTotal} showSizeChanger={false} onChange={setOptionPage} />
         </div>}</>} />
     </Space>
+    <PlanScopeFilters planName={options.find(({ value }) => value === planId)?.label} />
     <QueryError error={plans.error} />
     <QueryError error={query.error} />
     <Table rowKey="submissionId" loading={query.isFetching} dataSource={rows} pagination={false}
       columns={[
-        { title: '实践任务', render: (_, item) => <Link to={root + '/' + item.submissionId}>{item.taskTitle}</Link> },
+        { title: '实践任务', render: (_, item) => <Link to={{ pathname: root + '/' + item.submissionId, search: params.toString() }}>{item.taskTitle}</Link> },
         { title: '员工', dataIndex: 'employeeName' },
         { title: '提交时间', render: (_, item) => timeLabel(item.submittedAt) },
         { title: '状态', render: (_, item) => labels[item.group] },
       ]} />
     <Pagination current={page} total={query.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+    {page > 1 && !query.error && query.currentData && !query.isFetching && !rows.length &&
+      <Button onClick={() => setPage(1)}>返回第一页</Button>}
   </Space>;
 }
 
 export function ReviewDetails() {
   const { id = '' } = useParams();
+  const [params] = useSearchParams();
   const result = usePracticeSubmissionQuery(id, { refetchOnMountOrArgChange: true });
   const [decide, decision] = useDecidePracticeMutation();
   const [action, setAction] = useState<'APPROVE' | 'RETURN'>();
   const [reason, setReason] = useState('');
   const data = result.error ? undefined : result.currentData;
   useBoundary(data, result.refetch);
-  if (result.error) return <QueryError error={result.error} />;
+  const back = <Link to={{ pathname: root, search: params.toString() }}>返回导师审核</Link>;
+  if (result.error) return <Space orientation="vertical">{back}<QueryError error={result.error} /></Space>;
   if (!data || result.isFetching) return <Spin />;
   const reviewable = data.allowedCommands.includes('REVIEW');
   const close = () => { setAction(undefined); setReason(''); decision.reset(); };
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={root}>返回导师审核</Link>
+    {back}
     <Typography.Title level={3}>{data.context.taskTitle} <Tag>{statusLabel[data.displayStatus]}</Tag></Typography.Title>
     <Descriptions items={[
       { key: 'employee', label: '员工', children: data.context.employeeName },

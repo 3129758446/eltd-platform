@@ -12,6 +12,8 @@ import {
 import type { Draft, PlanDetail, PlanMode, PlanSelection } from '../api/plans';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { PlanEmployeePicker } from './PlanEmployeePicker';
+import { PlanScopeFilters } from './PlanScopeFilters';
+import { usePlanListLocation } from './plan-list-location';
 import { failureLabels, jobStatuses } from './publish-job-labels';
 
 const root = '/admin/plans';
@@ -264,20 +266,23 @@ function DraftEditor({ initial, reload, onTransition }: {
 }
 
 function ApprovalList({ canCreate, canTransfer }: { canCreate: boolean; canTransfer: boolean }) {
-  const [page, setPage] = useState(1);
-  const [group, setGroup] = useState<'PENDING' | 'HISTORY'>('PENDING');
-  const [keyword, setKeyword] = useState('');
-  const result = usePlanApprovalsQuery({ page, group, keyword: keyword || undefined },
+  const { params, page, setPage, setFilter } = usePlanListLocation();
+  const group = params.get('group') === 'HISTORY' ? 'HISTORY' : 'PENDING';
+  const keyword = params.get('keyword') || undefined;
+  const planId = params.get('planId') || undefined;
+  const result = usePlanApprovalsQuery({ page, group, keyword, planId,
+    deptId: params.get('deptId') || undefined },
     { refetchOnMountOrArgChange: true, pollingInterval: group === 'PENDING' ? 15_000 : 0 });
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
       {canCreate && <Link to={root}>我的培训计划</Link>}
       {canTransfer && <Link to={root + '/transfers'}>待接管计划</Link>}
       <Select aria-label="审批范围" value={group} options={[{ value: 'PENDING', label: '待审批' }, { value: 'HISTORY', label: '审批历史' }]}
-        onChange={(value) => { setGroup(value); setPage(1); }} />
-      <Input.Search aria-label="搜索审批计划" placeholder="按计划名称搜索" maxLength={100}
-        onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
+        onChange={(value) => setFilter('group', value)} />
+      <Input.Search key={keyword} defaultValue={keyword} aria-label="搜索审批计划" placeholder="按计划名称搜索" maxLength={100}
+        onSearch={(value) => setFilter('keyword', value.trim())} />
     </Space>
+    <PlanScopeFilters planName={result.error ? undefined : result.currentData?.items.find(({ id }) => id === planId)?.name} />
     <PlanError error={result.error} />
     <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
       columns={[
@@ -286,6 +291,8 @@ function ApprovalList({ canCreate, canTransfer }: { canCreate: boolean; canTrans
         { title: '培训截止时间', render: (_, plan) => plan.dueAt ? new Date(plan.dueAt).toLocaleString() : '—' },
       ]} />
     <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
+    {page > 1 && !result.error && result.currentData && !result.isFetching && !result.currentData.items.length &&
+      <Button onClick={() => setPage(1)}>返回第一页</Button>}
   </Space>;
 }
 

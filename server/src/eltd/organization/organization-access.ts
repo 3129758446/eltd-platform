@@ -113,7 +113,14 @@ export class OrganizationAccess {
   }
 
   async departments(permission: string, tree?: Department[]) {
-    const scopes = await this.scopes(permission);
+    const scope = await this.departmentScope(permission, tree);
+    if (scope === undefined) forbidden();
+    return scope;
+  }
+
+  async departmentScope(permission: string, tree?: Department[]) {
+    const scopes = await this.permissionScopes(permission);
+    if (!scopes.length) return undefined;
     if (scopes.some((scope) => scope.scopeType === 'ALL')) return null;
     const departments: Department[] = tree ?? await this.tx.query(departmentSql);
     const ids = new Set<string>();
@@ -143,7 +150,7 @@ export class OrganizationTransactions {
 
 export class ListFilter {
   private readonly predicates: string[] = [];
-  private readonly values: (string | number)[] = [];
+  private readonly values: (string | number | Date)[] = [];
 
   constructor(query: ListDto, keywordColumns: string[]) {
     if (query.status) this.add('status = ?', query.status);
@@ -153,21 +160,30 @@ export class ListFilter {
     );
   }
 
-  add(predicate: string, ...values: (string | number)[]) {
+  add(predicate: string, ...values: (string | number | Date)[]) {
     this.predicates.push(predicate);
     this.values.push(...values);
   }
 
-  async page<T>(tx: EntityManager, fields: string, table: string, order: string, query: ListDto) {
+  async count(tx: EntityManager, table: string) {
+    const [{ total }] = await tx.query(`SELECT COUNT(*) AS total FROM ${table}${this.where()}`, this.values);
+    return Number(total);
+  }
+
+  private where() {
+    return this.predicates.length ? ' WHERE ' + this.predicates.join(' AND ') : '';
+  }
+
+  async page<T>(tx: EntityManager, fields: string, table: string, order: string, query: ListDto,
+    selectValues: (string | number | Date)[] = []) {
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
-    const where = this.predicates.length ? ' WHERE ' + this.predicates.join(' AND ') : '';
-    const [[{ total }], items] = await Promise.all([
-      tx.query(`SELECT COUNT(*) AS total FROM ${table}${where}`, this.values),
-      tx.query(`SELECT ${fields} FROM ${table}${where} ORDER BY ${order}, id LIMIT ? OFFSET ?`,
-        [...this.values, pageSize, (page - 1) * pageSize]),
+    const [total, items] = await Promise.all([
+      this.count(tx, table),
+      tx.query(`SELECT ${fields} FROM ${table}${this.where()} ORDER BY ${order}, id LIMIT ? OFFSET ?`,
+        [...selectValues, ...this.values, pageSize, (page - 1) * pageSize]),
     ]);
-    return { items: items as T[], total: Number(total), page, pageSize };
+    return { items: items as T[], total, page, pageSize };
   }
 }
 

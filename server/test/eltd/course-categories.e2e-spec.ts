@@ -383,6 +383,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const plan = '/api/v1/me/training-plans/' + planId;
     let planRevision = 5;
     const planPath = '/api/v1/training-plans/' + planId;
+    const workbench = (token: string, query: { planId: string; deptId?: string } = { planId }) =>
+      authGet('/api/v1/workbench/todos', token).query(query);
     const close = () => authPost(planPath + '/close').send({ revision: planRevision });
     const assign = (id: string, revision: number, mentorUserId = replacementMentor.id, token = mentorOperator) =>
       authPost(planPath + '/members/' + id + '/reassign-mentor', token).send({ revision, mentorUserId, reason: '原导师无法继续审核' });
@@ -512,8 +514,16 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet('/api/v1/files/' + pendingFile.id + '/download', nextMentor).expect(200);
     await review(previousSubmission.id, 6, 'APPROVE').expect(404);
     await review(pending.id, 6, 'APPROVE').expect(404);
+    await workbench(reader).expect(403);
+    await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      asOf: expect.any(String), pendingApprovals: 0, pendingReviews: 1, expiredReviews: 0, pendingClosures: 0,
+    }));
+    await workbench(mentor).expect(200).expect(({ body }) => expect(body.data.pendingReviews).toBe(0));
+    await workbench(editor).expect(200).expect(({ body }) => expect(body.data.pendingClosures).toBe(0));
+    await authGet('/api/v1/workbench/closures', nextMentor).expect(403);
     await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [outside, b.id]);
     try {
+      await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data.pendingReviews).toBe(0));
       await authGet('/api/v1/submissions/' + previousSubmission.id, mentor).expect(403);
       await authGet('/api/v1/files/' + previousFile.id + '/download', mentor).expect(404);
       await authGet('/api/v1/reviews', mentor).query({ group: 'RETURNED', planId }).expect(200)
@@ -527,6 +537,15 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     expect(audit.detail).toEqual({ planId, previousMentorId: reviewer.id, newMentorId: replacementMentor.id, reason: '原导师无法继续审核' });
     await db!.query('UPDATE training_plans SET review_until=UTC_TIMESTAMP(3) WHERE id=?', [planId]);
     await assign(b.member, planRevision, reviewer.id).expect(409).expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
+    await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 1, pendingClosures: 0 }));
+    await workbench(editor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 1, pendingClosures: 1 }));
+    await workbench(editor, { planId, deptId: outside }).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ expiredReviews: 0, pendingClosures: 0 }));
+    await authGet('/api/v1/workbench/expired-reviews', editor).query({ planId, deptId: plannerDepartment }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 1, items: [{ id: pending.id, canReadPlan: true, canReadSubmission: false }] }));
+    await authGet('/api/v1/workbench/expired-reviews', nextMentor).query({ planId }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 1, items: [{ id: pending.id, canReadPlan: false, canReadSubmission: true }] }));
+    await authGet('/api/v1/workbench/closures', editor).query({ planId }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 1, items: [{ id: planId }] }));
     await authGet('/api/v1/reviews', mentor).query({ group: 'PENDING', planId }).expect(200)
       .expect(({ body }) => expect(body.data.items).toEqual([]));
     await authGet('/api/v1/reviews', nextMentor).query({ group: 'EXPIRED', planId }).expect(200)
@@ -536,6 +555,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const [closed, lateReview] = await Promise.all([close(), review(pending.id, 6, 'APPROVE', null, nextMentor)]);
     expect(closed.status).toBe(200);
     expect(lateReview.status).toBe(409);
+    await workbench(editor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ expiredReviews: 0, pendingClosures: 0 }));
     await close().expect(409);
     await authGet(plan, learnerB).expect(200).expect(({ body }) => expect(body.data.outcome).toBe('NOT_GRADUATED'));
     await authGet(task(b.practice), learnerB).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
@@ -805,6 +825,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [targetRole.id, publishPermission.id]);
     try {
       await authPost(url + '/close', editor).send({ revision: 5 }).expect(403);
+      await authGet('/api/v1/workbench/todos', editor).query({ planId }).expect(200)
+        .expect(({ body }) => expect(body.data.pendingClosures).toBe(0));
       await authGet(base + '/transfer-candidates', scopedTransferOperator).query({ keyword: '归档接管计划' }).expect(200)
         .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: planId, allowedCommands: ['TRANSFER_OWNER'] }]));
       await authGet(url, scopedTransferOperator).expect(200)
@@ -815,6 +837,20 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .send({ revision: 5, newOwnerId, reason: '原负责人失去归档权限' });
       await transfer(publisher.id).expect(422).expect(({ body }) => expect(body.data.reason).toBe('INVALID_NEW_OWNER'));
       await transfer(closer.id).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ ownerId: closer.id, revision: 6 }));
+      await authGet('/api/v1/workbench/todos', scopedEditor).query({ planId, deptId: plannerDepartment }).expect(200)
+        .expect(({ body }) => expect(body.data.pendingClosures).toBe(1));
+      // 模拟仍有审核宽限的计划，只有全员结业时才进入待关闭。
+      await db!.query('UPDATE training_plans SET review_until=UTC_TIMESTAMP(3)+INTERVAL 1 DAY WHERE id=?', [planId]);
+      await authGet('/api/v1/workbench/closures', scopedEditor).query({ planId }).expect(200)
+        .expect(({ body }) => expect(body.data.total).toBe(0));
+      await db!.query("UPDATE learning_instances SET status='COMPLETED',completed_count=1,completed_at=UTC_TIMESTAMP(3) WHERE id=?", [instance]);
+      try {
+        await authGet('/api/v1/workbench/closures', scopedEditor).query({ planId }).expect(200)
+          .expect(({ body }) => expect(body.data).toMatchObject({ total: 1, items: [{ id: planId }] }));
+      } finally {
+        await db!.query("UPDATE learning_instances SET status='IN_PROGRESS',completed_count=0,completed_at=NULL WHERE id=?", [instance]);
+        await db!.query('UPDATE training_plans SET review_until=due_at WHERE id=?', [planId]);
+      }
       await authGet(url, scopedEditor).expect(200).expect(({ body }) => expect(body.data.allowedCommands).toContain('CLOSE'));
       await authPost(url + '/close', scopedEditor).send({ revision: 6 }).expect(200)
         .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CLOSED', revision: 7 }));
@@ -1169,6 +1205,12 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const first = (await submit(4, await previewFor(4)).expect(200)).body.data;
     expect(first).toMatchObject({ status: 'PENDING', memberCount: 1, revision: 5, draft: null });
     expect(first.reviewUntil).toBe(first.dueAt);
+    await authGet('/api/v1/workbench/todos', approverOnly).query({ planId: plan.id, deptId: department }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ pendingApprovals: 1, pendingReviews: 0, expiredReviews: 0, pendingClosures: 0 }));
+    await authGet('/api/v1/workbench/todos', scopedApprover).query({ planId: plan.id }).expect(200)
+      .expect(({ body }) => expect(body.data.pendingApprovals).toBe(0));
+    await authGet('/api/v1/plan-approvals', approverOnly).query({ planId: plan.id, deptId: plannerDepartment }).expect(200)
+      .expect(({ body }) => expect(body.data.total).toBe(0));
     const [snapshot] = await db!.query('SELECT dept_snapshot_name AS deptSnapshotName FROM plan_members WHERE plan_id = ?', [plan.id]);
     expect(snapshot.deptSnapshotName).toBe('冻结部门调整');
     await authGet(url + '/members', approverOnly).expect(200)
@@ -1253,6 +1295,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
     await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'PENDING' }).expect(200)
       .expect(({ body }) => expect(body.data.items).toEqual([]));
+    await authGet('/api/v1/workbench/todos', approverOnly).query({ planId: plan.id }).expect(200)
+      .expect(({ body }) => expect(body.data.pendingApprovals).toBe(0));
     const pending = (await authGet(url).expect(200)).body.data;
     await authPost(url + '/cancel').send({ revision: pending.revision, reason: '审批窗口已关闭' }).expect(200)
       .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', approvals: pending.approvals, memberCount: 1 }));

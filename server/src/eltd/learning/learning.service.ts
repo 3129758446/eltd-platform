@@ -2,12 +2,15 @@ import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
-import { conflict, forbidden, notFound, OrganizationAccess, validate } from '../organization/organization-access';
+import { conflict, forbidden, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
-import { closePermission, PlanService } from '../training/plan.service';
-import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto } from './learning.dto';
+import { approvePermission, closePermission, PlanService } from '../training/plan.service';
+import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto,
+  WorkbenchFiltersDto, WorkbenchPageDto } from './learning.dto';
 
 export const reviewPermission = 'practice:review';
+const planManagePermission = 'training:plan:create';
+type Scope = Set<string> | null | undefined;
 type Plan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: Date; dueAt: Date; reviewUntil: Date;
   completedCount: number; totalCount: number; outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
 type Task = { id: string; instanceId: string; planId: string; employeeId: string; userId: string | null; deptId: string;
@@ -35,6 +38,12 @@ const submissionFields = `s.id,s.task_id AS taskId,s.attempt_no AS attemptNo,s.c
   s.submitted_at AS submittedAt,v.id AS reviewId,v.reviewer_id AS reviewerId,v.decision,v.reason,v.reviewed_at AS reviewedAt`;
 const mentorReviewScope = '(m.mentor_user_id=? AND NOT (e.user_id <=> m.mentor_user_id))';
 const ownReviewHistory = '(v.reviewer_id=? AND NOT (e.user_id <=> v.reviewer_id))';
+const latestSubmission = 'NOT EXISTS (SELECT 1 FROM practice_submissions newer WHERE newer.task_id=t.id AND newer.attempt_no>s.attempt_no)';
+const reviewPopulation = `${tasks} JOIN practice_submissions s ON t.id=s.task_id LEFT JOIN practice_reviews v ON v.submission_id=s.id`;
+const unprocessedPractice = `v.id IS NULL AND p.status='ACTIVE' AND k.type='PRACTICE' AND t.status='SUBMITTED'
+  AND ${latestSubmission} AND s.submitted_at>=p.start_at AND s.submitted_at<p.due_at`;
+const pendingPractice = `${unprocessedPractice} AND t.revision<4294967295 AND p.start_at<=? AND p.review_until>?`;
+const expiredPractice = `${unprocessedPractice} AND p.review_until<=?`;
 
 @Injectable()
 export class LearningService {
@@ -167,30 +176,26 @@ export class LearningService {
       !own && currentMentor && !evidence.reviewId && latest && this.canReview(task, evidence.submittedAt, now));
   }
 
-  async reviews(access: OrganizationAccess, { page = 1, pageSize = 20, group = 'PENDING', planId }: ReviewListDto) {
+  async reviews(access: OrganizationAccess, { page = 1, pageSize = 20, group = 'PENDING', planId, deptId }: ReviewListDto) {
     const scope = await access.departments(reviewPermission);
     const now = await this.now(access);
-    const latest = 'NOT EXISTS (SELECT 1 FROM practice_submissions newer WHERE newer.task_id=t.id AND newer.attempt_no>s.attempt_no)';
-    const actionable = `v.id IS NULL AND p.status='ACTIVE' AND t.status='SUBMITTED' AND ${latest}
-      AND s.submitted_at<p.due_at AND p.start_at<=? AND p.review_until>?`;
     const groupFilter = {
-      PENDING: actionable, EXPIRED: `v.id IS NULL AND p.status='ACTIVE' AND t.status='SUBMITTED' AND ${latest} AND p.review_until<=?`,
+      PENDING: pendingPractice, EXPIRED: expiredPractice,
       APPROVED: "v.decision='APPROVE'", RETURNED: "v.decision='RETURN'", HISTORY: '1=1',
     }[group];
     const includeOwnHistory = group === 'APPROVED' || group === 'RETURNED' || group === 'HISTORY';
-    const from = `FROM ${tasks} JOIN practice_submissions s ON t.id=s.task_id
-      LEFT JOIN practice_reviews v ON v.submission_id=s.id
+    const from = `FROM ${reviewPopulation}
       WHERE (${mentorReviewScope}${includeOwnHistory ? ` OR ${ownReviewHistory}` : ''})
       AND p.status IN ('ACTIVE','CLOSED') AND (${groupFilter})
-      ${scope ? 'AND e.dept_id IN (?)' : ''}${planId ? ' AND p.id=?' : ''}`;
+      ${scope ? 'AND e.dept_id IN (?)' : ''}${planId ? ' AND p.id=?' : ''}${deptId ? ' AND e.dept_id=?' : ''}`;
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
     const args = [access.actorId, ...(includeOwnHistory ? [access.actorId] : []),
       ...(group === 'PENDING' ? [now, now] : group === 'EXPIRED' ? [now] : []),
-      ...(scope ? [[...scope]] : []), ...(planId ? [planId] : [])];
+      ...(scope ? [[...scope]] : []), ...(planId ? [planId] : []), ...(deptId ? [deptId] : [])];
     const [[{ total }], rows] = await Promise.all([
       access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
       access.tx.query(`SELECT ${taskFields},s.id AS submissionId,s.submitted_at AS submittedAt,v.decision,
-        (${latest}) AS isLatest ${from} ORDER BY s.submitted_at DESC,s.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
+        (${latestSubmission}) AS isLatest ${from} ORDER BY s.submitted_at DESC,s.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
     ]);
     const items = (rows as (Task & { submissionId: string; submittedAt: Date; decision: Submission['decision']; isLatest: number })[]).map((row) => {
       const actionableNow = row.mentorId === access.actorId && Number(row.isLatest) && !row.decision && this.canReview(row, row.submittedAt, now);
@@ -203,6 +208,76 @@ export class LearningService {
         nextBoundaryAt: this.boundary(row.planStatus, now, row.startAt, row.dueAt, row.reviewUntil) };
     });
     return { items, total: Number(total), page, pageSize };
+  }
+
+  async workbench(access: OrganizationAccess, query: WorkbenchFiltersDto) {
+    const asOf = await this.now(access);
+    const [approval, review, management, closing] = await Promise.all([access.departmentScope(approvePermission),
+      access.departmentScope(reviewPermission), access.departmentScope(planManagePermission), access.departmentScope(closePermission)]);
+    if (approval === undefined && review === undefined && management === undefined) forbidden();
+    const pending = new ListFilter({}, []);
+    pending.add(pendingPractice, asOf, asOf);
+    this.addReviewFilters(pending, query);
+    const mentor = this.mentorScopePredicate(access, review);
+    pending.add(mentor.sql, ...mentor.args);
+    const { filter: expired } = this.expiredReviewFilter(access, query, asOf, review, management);
+    const [pendingApprovals, pendingReviews, expiredReviews, pendingClosures] = await Promise.all([
+      approval === undefined ? 0 : this.plans.pendingApprovalCount(access, query, approval, asOf),
+      review === undefined ? 0 : pending.count(access.tx, reviewPopulation),
+      review === undefined && management === undefined ? 0 : expired.count(access.tx, reviewPopulation),
+      management === undefined || closing === undefined ? 0 :
+        this.plans.pendingClosureFilter(access, query, management, closing, asOf).count(access.tx, 'training_plans'),
+    ]);
+    return { asOf, pendingApprovals, pendingReviews, expiredReviews, pendingClosures };
+  }
+
+  async workbenchClosures(access: OrganizationAccess, query: WorkbenchPageDto) {
+    const management = await access.departments(planManagePermission);
+    const closing = await access.departments(closePermission);
+    const asOf = await this.now(access);
+    const page = await this.plans.pendingClosureFilter(access, query, management, closing, asOf)
+      .page(access.tx, 'id,name,review_until AS reviewUntil', 'training_plans', 'review_until', query);
+    return { ...page, asOf };
+  }
+
+  async workbenchExpiredReviews(access: OrganizationAccess, query: WorkbenchPageDto) {
+    const [review, management] = await Promise.all([access.departmentScope(reviewPermission), access.departmentScope(planManagePermission)]);
+    if (review === undefined && management === undefined) forbidden();
+    const asOf = await this.now(access);
+    const { filter, manager } = this.expiredReviewFilter(access, query, asOf, review, management);
+    const mentor = this.mentorScopePredicate(access, review);
+    // 由 SQL 同时判断两类关联，交集中的记录只出现一次，链接也沿用各自资源权限。
+    const page = await filter.page<{ canReadPlan: number; canReadSubmission: number }>(access.tx,
+      `s.id AS id,p.id AS planId,p.name AS planName,e.display_name AS employeeName,k.title AS taskTitle,
+      s.submitted_at AS submittedAt,p.review_until AS reviewUntil,(${mentor.sql}) AS canReadSubmission,(${manager.sql}) AS canReadPlan`,
+    reviewPopulation, 'p.review_until,s.id', query, [...mentor.args, ...manager.args]);
+    return { ...page, items: page.items.map((row) => ({ ...row, canReadPlan: Number(row.canReadPlan) === 1,
+      canReadSubmission: Number(row.canReadSubmission) === 1 })), asOf };
+  }
+
+  private addReviewFilters(filter: ListFilter, query: WorkbenchFiltersDto) {
+    if (query.planId) filter.add('p.id=?', query.planId);
+    if (query.deptId) filter.add('e.dept_id=?', query.deptId);
+  }
+
+  private mentorScopePredicate(access: OrganizationAccess, scope: Scope) {
+    if (scope === undefined || scope?.size === 0) return { sql: 'FALSE', args: [] };
+    return { sql: `${mentorReviewScope}${scope ? ` AND e.dept_id IN (${[...scope].map(() => '?').join(',')})` : ''}`,
+      args: [access.actorId, ...(scope ?? [])] };
+  }
+
+  private expiredReviewFilter(access: OrganizationAccess, query: WorkbenchFiltersDto, asOf: Date, review: Scope, management: Scope) {
+    const filter = new ListFilter({}, []);
+    const mentor = this.mentorScopePredicate(access, review);
+    const manager = management === undefined || management?.size === 0 ? { sql: 'FALSE', args: [] } : {
+      sql: `p.owner_id=?${management ? ` AND NOT EXISTS (SELECT 1 FROM plan_members pm JOIN employees pe ON pe.id=pm.employee_id
+        WHERE pm.plan_id=p.id AND pe.dept_id NOT IN (${[...management].map(() => '?').join(',')}))` : ''}`,
+      args: [access.actorId, ...(management ?? [])],
+    };
+    filter.add(expiredPractice, asOf);
+    filter.add(`((${mentor.sql}) OR (${manager.sql}))`, ...mentor.args, ...manager.args);
+    this.addReviewFilters(filter, query);
+    return { filter, manager };
   }
 
   async reviewPlanOptions(access: OrganizationAccess, { page = 1, pageSize = 20, keyword }: ReviewPlanOptionsDto) {
@@ -339,7 +414,8 @@ export class LearningService {
 
   private canReview(task: Task, submittedAt: Date, now: Date) {
     return task.type === 'PRACTICE' && task.planStatus === 'ACTIVE' && task.status === 'SUBMITTED'
-      && now >= task.startAt && now < task.reviewUntil && submittedAt >= task.startAt && submittedAt < task.dueAt;
+      && task.revision < 4294967295 && now >= task.startAt && now < task.reviewUntil
+      && submittedAt >= task.startAt && submittedAt < task.dueAt;
   }
 
   private checkRevision(task: Task, revision: number) {

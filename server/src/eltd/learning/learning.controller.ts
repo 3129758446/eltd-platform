@@ -5,7 +5,8 @@ import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
-import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto } from './learning.dto';
+import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto,
+  WorkbenchFiltersDto, WorkbenchPageDto } from './learning.dto';
 import { LearningService } from './learning.service';
 
 @Controller('api/v1')
@@ -64,6 +65,21 @@ export class LearningController {
   @Get('reviews/plan-options')
   async reviewPlanOptions(@Headers('authorization') auth: string | undefined, @Query() query: ReviewPlanOptionsDto) {
     return success(await this.work.run(auth, false, (access) => this.learning.reviewPlanOptions(access, query)));
+  }
+
+  @Get('workbench/todos')
+  async workbench(@Headers('authorization') auth: string | undefined, @Query() query: WorkbenchFiltersDto) {
+    return success(await this.work.run(auth, false, (access) => this.learning.workbench(access, query)));
+  }
+
+  @Get('workbench/closures')
+  async workbenchClosures(@Headers('authorization') auth: string | undefined, @Query() query: WorkbenchPageDto) {
+    return success(await this.work.run(auth, false, (access) => this.learning.workbenchClosures(access, query)));
+  }
+
+  @Get('workbench/expired-reviews')
+  async workbenchExpiredReviews(@Headers('authorization') auth: string | undefined, @Query() query: WorkbenchPageDto) {
+    return success(await this.work.run(auth, false, (access) => this.learning.workbenchExpiredReviews(access, query)));
   }
 
   @Get('submissions/:id')

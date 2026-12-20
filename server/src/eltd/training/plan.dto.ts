@@ -142,6 +142,7 @@ export class BatchRetryPublishDto {
 export class PlanApprovalListDto extends PageDto {
   @Optional() @IsIn(['PENDING', 'HISTORY']) group?: 'PENDING' | 'HISTORY';
   @Optional() @Uuid() planId?: string;
+  @Optional() @Uuid() deptId?: string;
   @Optional() @Text(100) keyword?: string;
 }
 

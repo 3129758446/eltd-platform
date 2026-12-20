@@ -24,6 +24,17 @@ export const reviewGroups = ['PENDING', 'EXPIRED', 'APPROVED', 'RETURNED', 'HIST
 export class ReviewListDto extends PageDto {
   @Optional() @IsIn(reviewGroups) group?: typeof reviewGroups[number];
   @Optional() @Uuid() planId?: string;
+  @Optional() @Uuid() deptId?: string;
+}
+
+export class WorkbenchFiltersDto {
+  @Optional() @Uuid() planId?: string;
+  @Optional() @Uuid() deptId?: string;
+}
+
+export class WorkbenchPageDto extends PageDto implements WorkbenchFiltersDto {
+  @Optional() @Uuid() planId?: string;
+  @Optional() @Uuid() deptId?: string;
 }
 
 export class ReviewPlanOptionsDto extends PageDto {

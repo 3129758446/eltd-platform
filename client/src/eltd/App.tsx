@@ -18,12 +18,23 @@ const LearnerPlan = lazy(() => import('./learning/Learning').then((module) => ({
 const LearnerTask = lazy(() => import('./learning/Learning').then((module) => ({ default: module.TaskRoute })));
 const ReviewQueue = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewQueue })));
 const ReviewDetails = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewDetails })));
+const Workbench = lazy(() => import('./learning/Workbench'));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
 }
 
-function Workspace({ title, learning = false, review = false }: { title: string; learning?: boolean; review?: boolean }) {
+function canUsePlans(user: CurrentUser) {
+  return user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'training:plan:transfer-owner'].includes(code));
+}
+
+function canUseWorkbench(user: CurrentUser) {
+  return user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'practice:review'].includes(code));
+}
+
+function Workspace({ title, learning = false, review = false, workbench = false, plans = false }: {
+  title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean;
+}) {
   const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
   const [logout, logoutState] = useLogoutMutation();
   const dispatch = useDispatch();
@@ -40,7 +51,8 @@ function Workspace({ title, learning = false, review = false }: { title: string;
   if (error || !user) {
     return <Alert type="error" showIcon title="无法读取登录状态" action={<Button onClick={refetch}>重试</Button>} />;
   }
-  const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) : canManage(user);
+  const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) :
+    workbench ? canUseWorkbench(user) : plans ? canUsePlans(user) : canManage(user);
 
   const signOut = async () => {
     const result = await logout();
@@ -57,6 +69,7 @@ function Workspace({ title, learning = false, review = false }: { title: string;
         <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
           <Space>
             {canManage(user) && <Link to="/admin">管理端</Link>}
+            {canUseWorkbench(user) && <Link to="/workbench">待办工作台</Link>}
             {canManage(user) && (user.permissionCodes.some((code) => ['org:read', 'employee:read'].includes(code))
               || user.globalPermissionCodes.some((code) => ['system:users', 'system:roles', 'system:audit:read'].includes(code)))
               && <Link to="/admin/organization">组织人员</Link>}
@@ -66,8 +79,7 @@ function Workspace({ title, learning = false, review = false }: { title: string;
               && <Link to="/admin/resources/courses">课程管理</Link>}
             {canManage(user) && user.globalPermissionCodes.includes('training:template:read')
               && <Link to="/admin/templates">培养模板</Link>}
-            {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'training:plan:transfer-owner'].includes(code))
-              && <Link to="/admin/plans">培训计划</Link>}
+            {canUsePlans(user) && <Link to="/admin/plans">培训计划</Link>}
             {canManage(user) && user.permissionCodes.includes('training:plan:create') && <Link to="/admin/jobs">作业任务中心</Link>}
             {canManage(user) && user.permissionCodes.includes('training:plan:reassign-mentor') && <Link to="/admin/mentor-assignments">导师替换</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
@@ -100,7 +112,8 @@ function Login() {
     const result = await login(credentials);
     if ('data' in result && result.data) {
       const user = result.data.user;
-      navigate(canManage(user) ? '/admin' : user.permissionCodes.includes('practice:review') ? '/admin/reviews' : '/learning', { replace: true });
+      navigate(canUseWorkbench(user) ? '/workbench' : canManage(user) ? '/admin' : user.employeeId ? '/learning' :
+        canUsePlans(user) ? '/admin/plans' : '/learning', { replace: true });
     }
   };
   const message = state.error && 'message' in state.error ? state.error.message : '登录失败';
@@ -145,9 +158,15 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
-      <Route path="plans/*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
       <Route path="mentor-assignments" element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />
       <Route path="jobs/*" element={<Suspense fallback={<Spin />}><Jobs /></Suspense>} />
+    </Route>
+    <Route path="/admin/plans" element={<Workspace title="培训管理端" plans />}>
+      <Route path="*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
+    </Route>
+    <Route path="/workbench" element={<Workspace title="待办工作台" workbench />}>
+      <Route index element={<Suspense fallback={<Spin />}><Workbench /></Suspense>} />
+      <Route path=":section" element={<Suspense fallback={<Spin />}><Workbench /></Suspense>} />
     </Route>
     <Route path="/admin/reviews" element={<Workspace title="导师审核" review />}>
       <Route index element={<Suspense fallback={<Spin />}><ReviewQueue /></Suspense>} />

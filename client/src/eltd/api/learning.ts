@@ -49,7 +49,7 @@ const learningApi = eltdApi.injectEndpoints({
       query: ({ id, key, ...data }) => ({ url: taskPath + id + '/submissions', method: 'POST', data, headers: { 'Idempotency-Key': key } }),
       invalidatesTags: (_result, error) => error ? [] : ['Learning'],
     }),
-    reviewQueue: builder.query<Page<ReviewRow>, { page: number; group: ReviewGroup; planId?: string }>({
+    reviewQueue: builder.query<Page<ReviewRow>, { page: number; group: ReviewGroup; planId?: string; deptId?: string }>({
       query: (params) => ({ url: root + '/reviews', params }),
       providesTags: ['Learning'],
     }),

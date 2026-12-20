@@ -115,7 +115,7 @@ const planApi = eltdApi.injectEndpoints({
       query: ({ id, ...data }) => ({ url: path + '/' + id + '/submit', method: 'POST', data }),
       invalidatesTags: (_result, error) => error ? [] : ['Plans'],
     }),
-    planApprovals: builder.query<Page<PlanSummary>, { page: number; group: 'PENDING' | 'HISTORY'; keyword?: string }>({
+    planApprovals: builder.query<Page<PlanSummary>, { page: number; group: 'PENDING' | 'HISTORY'; keyword?: string; planId?: string; deptId?: string }>({
       query: (params) => ({ url: '/api/v1/plan-approvals', params }),
       providesTags: ['Plans'],
     }),

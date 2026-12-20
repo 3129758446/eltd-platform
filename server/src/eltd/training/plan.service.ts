@@ -9,7 +9,8 @@ import { EmployeeSelectionFilterDto, MentorAssignmentListDto, PlanApprovalListDt
 import { availableCourseVersion } from './template.service';
 
 const manage = 'training:plan:create';
-const approve = 'training:plan:approve';
+export const approvePermission = 'training:plan:approve';
+const approve = approvePermission;
 const mentorPermission = 'practice:review';
 const publishPermission = 'training:plan:publish';
 const directPublishPermission = 'training:plan:direct-publish';
@@ -695,8 +696,7 @@ export class PlanService {
     return ids;
   }
 
-  async approvals(access: OrganizationAccess, query: PlanApprovalListDto) {
-    const scope = await access.departments(approve);
+  private approvalFilter(access: OrganizationAccess, query: PlanApprovalListDto, scope: Scope, asOf: Date) {
     const filter = new ListFilter({}, []);
     if (query.group === 'HISTORY') {
       filter.add(`EXISTS (SELECT 1 FROM plan_approvals a WHERE a.plan_id = training_plans.id
@@ -711,24 +711,49 @@ export class PlanService {
           ORDER BY a.submission_revision DESC,a.id DESC LIMIT 1))>0))`, query.keyword, query.keyword, access.actorId);
       }
     } else {
-      filter.add("status = 'PENDING' AND approver_id = ? AND owner_id <> ? AND UTC_TIMESTAMP(3) < due_at", access.actorId, access.actorId);
+      filter.add("status = 'PENDING' AND revision<4294967295 AND approver_id = ? AND owner_id <> ? AND ? < due_at", access.actorId, access.actorId, asOf);
       if (query.keyword) filter.add('LOCATE(?,name) > 0', query.keyword);
       filter.add(`EXISTS (SELECT 1 FROM plan_approvals a WHERE a.plan_id=training_plans.id
         AND a.submission_revision=training_plans.submitted_revision AND a.action='SUBMIT' AND a.actor_id<>?)`, access.actorId);
     }
     if (query.planId) filter.add('id = ?', query.planId);
-    filter.add('EXISTS (SELECT 1 FROM plan_members m WHERE m.plan_id = training_plans.id)');
-    if (scope) {
-      if (!scope.size) return { items: [], total: 0, page: query.page ?? 1, pageSize: query.pageSize ?? 20 };
-      filter.add(`NOT EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id = m.employee_id
-        WHERE m.plan_id = training_plans.id AND e.dept_id NOT IN (${[...scope].map(() => '?').join(',')}))`, ...scope);
-    }
-    const page = await filter.page<Plan>(access.tx, planFields, 'training_plans', 'due_at, name', query);
+    this.addMemberScopeFilter(filter, scope, query.deptId);
+    return filter;
+  }
+
+  private addMemberScopeFilter(filter: ListFilter, scope: Scope, deptId?: string) {
+    if (scope?.size === 0) { filter.add('1=0'); return; }
+    if (deptId) filter.add(`EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id=m.employee_id
+      WHERE m.plan_id=training_plans.id AND e.dept_id=?)`, deptId);
+    else filter.add('EXISTS (SELECT 1 FROM plan_members m WHERE m.plan_id=training_plans.id)');
+    if (scope) filter.add(`NOT EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id=m.employee_id
+      WHERE m.plan_id=training_plans.id AND e.dept_id NOT IN (${[...scope].map(() => '?').join(',')}))`, ...scope);
+  }
+
+  pendingApprovalCount(access: OrganizationAccess, query: PlanApprovalListDto, scope: Scope, asOf: Date) {
+    return this.approvalFilter(access, { ...query, group: 'PENDING' }, scope, asOf).count(access.tx, 'training_plans');
+  }
+
+  async approvals(access: OrganizationAccess, query: PlanApprovalListDto) {
+    const scope = await access.departments(approve);
     const now = await this.now(access);
+    const filter = this.approvalFilter(access, query, scope, now);
+    const page = await filter.page<Plan>(access.tx, planFields, 'training_plans', 'due_at, name', query);
     const draftIds = page.items.filter(usesDraftScope).map((plan) => plan.id);
     const history = draftIds.length ? await this.approvalSnapshots(access, draftIds) : new Map();
     return { ...page, items: page.items.map((plan) => usesDraftScope(plan)
       ? history.get(plan.id) : this.summary(plan, this.approvalCommands(access, plan, now))).filter(Boolean) };
+  }
+
+  pendingClosureFilter(access: OrganizationAccess, query: { planId?: string; deptId?: string }, manageScope: Scope, closeScope: Scope, asOf: Date) {
+    const filter = new ListFilter({}, []);
+    const scope = manageScope && closeScope ? new Set([...manageScope].filter((id) => closeScope.has(id))) : manageScope ?? closeScope;
+    this.addMemberScopeFilter(filter, scope, query.deptId);
+    if (query.planId) filter.add('id=?', query.planId);
+    filter.add(`owner_id=? AND status='ACTIVE' AND revision<4294967295
+      AND NOT EXISTS (SELECT 1 FROM plan_members m LEFT JOIN learning_instances i ON i.plan_member_id=m.id
+        WHERE m.plan_id=training_plans.id AND (i.id IS NULL OR (review_until>? AND i.status<>'COMPLETED')))`, access.actorId, asOf);
+    return filter;
   }
 
   async members(access: OrganizationAccess, id: string, query: PlanMembersDto) {
@@ -1169,7 +1194,7 @@ export class PlanService {
   }
 
   private approvalCommands(access: OrganizationAccess, plan: Plan, now: Date) {
-    return plan.status === 'PENDING' && plan.dueAt && plan.dueAt > now && plan.approverId === access.actorId
+    return plan.status === 'PENDING' && plan.revision < 4294967295 && plan.dueAt && plan.dueAt > now && plan.approverId === access.actorId
       && plan.ownerId !== access.actorId ? ['APPROVE', 'REJECT'] : [];
   }
 
@@ -1223,15 +1248,10 @@ export class PlanService {
       }
     }
     if (owner && plan.status === 'ACTIVE') {
-      try {
-        const scope = await access.departments(closePermission);
-        const count = await this.requireFrozenScope(access, plan.id, scope);
-        const [progress] = await access.tx.query(`SELECT COUNT(i.id) AS instances,COALESCE(SUM(i.status='COMPLETED'),0) AS completed
-          FROM plan_members m LEFT JOIN learning_instances i ON i.plan_member_id=m.id WHERE m.plan_id=?`, [plan.id]);
-        if (count > 0 && Number(progress.instances) === count &&
-          (Number(progress.completed) === count || (plan.reviewUntil && plan.reviewUntil <= await this.now(access)))) allowed.push('CLOSE');
-      } catch (error) {
-        if (!(error instanceof HttpException) || error.getStatus() !== 403) throw error;
+      const [management, closing] = await Promise.all([access.departmentScope(manage), access.departmentScope(closePermission)]);
+      if (management !== undefined && closing !== undefined && (await this.pendingClosureFilter(access, { planId: plan.id },
+        management, closing, await this.now(access)).count(access.tx, 'training_plans'))) {
+        allowed.push('CLOSE');
       }
     }
     return { ...this.summary(plan, allowed), createdBy, templateVersionId: plan.status === 'DRAFT' && !owner ? null : templateVersionId,
