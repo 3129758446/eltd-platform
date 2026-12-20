@@ -27,9 +27,11 @@ import { LearningController } from './learning/learning.controller';
 import { LearningService } from './learning/learning.service';
 import { TrainingProfileController } from './learning/profile.controller';
 import { TrainingProfileService } from './learning/profile.service';
+import { AnalyticsController } from './analytics/analytics.controller';
+import { AnalyticsService } from './analytics/analytics.service';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController, TemplateController, PlanController, LearningController, TrainingProfileController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController, TemplateController, PlanController, LearningController, TrainingProfileController, AnalyticsController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -47,6 +49,7 @@ import { TrainingProfileService } from './learning/profile.service';
     PublishQueue,
     LearningService,
     TrainingProfileService,
+    AnalyticsService,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

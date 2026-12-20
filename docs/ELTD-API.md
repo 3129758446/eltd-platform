@@ -171,7 +171,8 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET 档案路径下的 `/plans/:planId/tasks` · `/plans/:planId/tasks/:taskId/submissions` | 按相同权限分页读取计划任务、实践各次提交和审核事实。服务端校验员工、计划、任务归属。已绑定附件沿用文件下载入口，下载时重新校验当前人员范围 |
 | GET `/workbench/todos` | 支持 `planId,deptId`，按同一个服务端 `asOf` 返回待审批、待审核、审核已截止和待关闭计数。审批和审核按当前操作权限、归属及部门计算；已截止明细面向当前导师或有范围权限的计划负责人，重合时只计一次。待关闭计划必须由有计划管理和关闭权限的负责人负责，且全员结业或审核窗口已结束 |
 | GET `/workbench/expired-reviews` · GET `/workbench/closures` | 支持 `planId,deptId,page,pageSize`，分别返回同口径的已截止实践和待关闭计划明细及 `asOf`。部门筛选使用员工当前部门，计划级动作仍需覆盖全部成员。已截止明细按已授权的资源关系提供计划或实践详情入口 |
-| GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |
+| GET `/analytics/training` | `analytics:read` 按员工当前部门授权，`planId,deptId` 分别筛选计划与冻结部门。一次 `asOf` 返回总览和部门汇总，分母为 ACTIVE/CLOSED 计划授权冻结成员的人次。按冻结部门 ID 合并，部门名称取筛选范围内最近激活的快照。没有参与人次时结业率为 `null` |
+| GET `/analytics/training/members` · GET `/analytics/training/plan-options` | 成员明细接受 `planId,deptId,metric,page,pageSize`，使用汇总的相同范围和状态定义，返回该次查询的 `asOf`。逾期区分审核窗口开放与待归档，关闭后才计入已归档未结业。计划选项按同一权限分页搜索，只返回有范围内成员的 ACTIVE/CLOSED 计划 |
 | GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |
 | POST `/jobs/employee-import` | `fileId` + 幂等标识，202。逐行校验，允许部分成功，修正永久错误使用新上传文件 |
 | POST `/jobs/result-export` | 规范化筛选条件 + 幂等标识，202。Worker 执行及文件下载时重新授权 |

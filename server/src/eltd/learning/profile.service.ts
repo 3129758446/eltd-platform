@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { forbidden, ListFilter, notFound, OrganizationAccess } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
+import { archivedProgress } from './archived-progress';
 import { profileReadScope } from './profile-access';
 
 type ProfilePlan = { id: string; name: string; mode: 'QUICK' | 'PHASED'; status: 'ACTIVE' | 'CLOSED'; startAt: Date; dueAt: Date;
   reviewUntil: Date; outcome: 'GRADUATED' | 'NOT_GRADUATED' | null; completedCount: number; totalCount: number };
-type PlanRow = ProfilePlan & { instanceId: string; positionLabel: string | null; recordedAt: Date | null;
-  evidenceSummary: { completedCount?: number; totalCount?: number } | null };
+type PlanRow = ProfilePlan & { instanceId: string; positionLabel: string | null; recordedAt: Date | null; evidenceSummary: unknown };
 type CompletedTask = { id: string; instanceId: string; courseTitle: string | null };
 const visiblePlans = `learning_instances i JOIN plan_members m ON m.id=i.plan_member_id JOIN training_plans p ON p.id=m.plan_id`;
 const visible = "m.employee_id=? AND p.status IN ('ACTIVE','CLOSED')";
@@ -38,10 +38,7 @@ export class TrainingProfileService {
     return { employeeId: employee.id, employeeName: employee.name, ...page,
       items: items.map(({ instanceId, positionLabel, recordedAt, evidenceSummary, ...plan }) => {
         // 归档进度独立于学习实例在旧数据修整时的状态。缺少有效快照的旧档案沿用实例进度。
-        const { completedCount, totalCount } = evidenceSummary ?? {};
-        const hasProgress = typeof completedCount === 'number' && typeof totalCount === 'number' &&
-          Number.isInteger(completedCount) && Number.isInteger(totalCount) && totalCount > 0 && completedCount >= 0 && completedCount <= totalCount;
-        const progress = hasProgress ? { ...plan, completedCount, totalCount } : plan;
+        const progress = { ...plan, ...archivedProgress(evidenceSummary) };
         const evidence = completed.get(instanceId) ?? [];
         const completedTags = plan.outcome === 'GRADUATED' ? [...new Set([positionLabel, ...evidence.map(({ courseTitle }) => courseTitle)]
           .filter((title): title is string => Boolean(title)))] : [];
