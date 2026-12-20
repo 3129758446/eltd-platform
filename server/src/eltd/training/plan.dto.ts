@@ -104,6 +104,15 @@ export class TransferPlanOwnerDto extends PlanReasonDto {
   @Uuid() newOwnerId!: string;
 }
 
+export class ReassignMentorDto extends PlanReasonDto {
+  @Uuid() mentorUserId!: string;
+}
+
+export class MentorAssignmentListDto extends PageDto {
+  @Optional() @Uuid() planId?: string;
+  @Optional() @Text(100) keyword?: string;
+}
+
 export class RetryPublishDto {
   @IsInt() @Min(1) @Max(4294967295) expectedAttempt!: number;
 }

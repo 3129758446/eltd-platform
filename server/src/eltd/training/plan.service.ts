@@ -3,9 +3,9 @@ import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
 import { conflict, Department, departmentSql, descendants, forbidden, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
-import { EmployeeSelectionFilterDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto,
+import { EmployeeSelectionFilterDto, MentorAssignmentListDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto,
   PlanMembersDto, PlanMode, PlanReasonDto, PlanRosterOptionsDto, PlanSelection, PlanSelectionDto, PlanSubmitDto, planStatuses, SelectionPreviewDto,
-  PublishJobItemsDto, PublishJobsDto, TransferPlanOwnerDto } from './plan.dto';
+  PublishJobItemsDto, PublishJobsDto, ReassignMentorDto, TransferPlanOwnerDto } from './plan.dto';
 import { availableCourseVersion } from './template.service';
 
 const manage = 'training:plan:create';
@@ -15,13 +15,15 @@ const publishPermission = 'training:plan:publish';
 const directPublishPermission = 'training:plan:direct-publish';
 const transferPermission = 'training:plan:transfer-owner';
 const cancelPermission = 'training:plan:cancel';
+const reassignMentorPermission = 'training:plan:reassign-mentor';
+const maxRevisionBeforeMentorReassignment = 4294967293;
 export const closePermission = 'training:plan:close';
 const terminalPlan = (status: Plan['status']) => status === 'CLOSED' || status === 'CANCELLED';
 const cancellable = ['DRAFT', 'PENDING', 'APPROVED', 'PUBLISH_FAILED'] as const;
 const draftScopeSql = "(status = 'DRAFT' OR COALESCE(cancelled_from_status = 'DRAFT', FALSE))";
 const usesDraftScope = (plan: Plan) => plan.status === 'DRAFT' || plan.cancelledFromStatus === 'DRAFT';
-// 与登录资格一致，停用员工绑定的账号即使仍保留授权，也无法承担计划管理。
-const usableOwner = "u.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')";
+// 与登录资格一致，停用员工绑定的账号即使仍保留授权，也不能成为负责人或导师。
+const usableAccount = "u.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')";
 const planFields = `id,name,mode,status,revision,owner_id AS ownerId,created_by AS createdBy,start_at AS startAt,
   due_at AS dueAt,review_until AS reviewUntil,template_version_id AS templateVersionId,approver_id AS approverId,
   mentor_id AS mentorId,activated_at AS activatedAt,closed_at AS closedAt,draft_config AS config,
@@ -44,6 +46,9 @@ const transferBatchSize = 100;
 type ApprovalAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW';
 type FrozenMember = Employee & { deptName: string };
 type MemberSnapshot = { id: string; employeeId: string; employeeName: string; deptSnapshotId: string; deptSnapshotName: string; mentorUserId: string | null };
+type MentorMember = { deptId: string; userId: string | null; mentorUserId: string | null; instanceStatus: string; hasPractice: number };
+const practiceExists = `EXISTS (SELECT 1 FROM learning_tasks t JOIN template_tasks k ON k.id=t.template_task_id
+  WHERE t.instance_id=i.id AND k.type='PRACTICE')`;
 type JobRecord = {
   id: string; type: 'PLAN_PUBLISH'; status: string; attempt: number; planId: string; requesterId: string;
   expectedCount: number; successCount: number; failedCount: number; failureReason: string | null;
@@ -417,8 +422,8 @@ export class PlanService {
     async (batch) => {
       const targets = await this.transferTargets(access, batch);
       const candidates = batch.filter(({ id }) => this.coversDepartments(scope, targets.get(id) ?? []));
-      const grants = await this.readOwnerScopes(access, candidates.map(({ ownerId }) => ownerId),
-        candidates.map(ownerOperation));
+      const grants = await this.readPermissionScopes(access, candidates.map(({ ownerId }) => ownerId),
+        [manage, ...candidates.map(ownerOperation)]);
       return candidates.filter((plan) => !this.ownerEligible(grants, plan.ownerId, plan, targets.get(plan.id) ?? []))
         .map((plan) => this.summary(plan, ['TRANSFER_OWNER']));
     });
@@ -436,14 +441,14 @@ export class PlanService {
       access.tx.query(`SELECT u.id,u.display_name AS name
         FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.status='ACTIVE'
         JOIN role_permissions rp ON rp.role_id=r.id JOIN permissions p ON p.id=rp.permission_id
-        WHERE ${usableOwner} AND u.id NOT IN (?) AND p.code IN (?,?)
+        WHERE ${usableAccount} AND u.id NOT IN (?) AND p.code IN (?,?)
           ${keyword ? 'AND (LOCATE(?, u.display_name)>0 OR LOCATE(?, u.username)>0)' : ''}
           ${after ? 'AND (u.display_name > ? OR (u.display_name = ? AND u.id > ?))' : ''}
         GROUP BY u.id,u.display_name HAVING COUNT(DISTINCT p.code)=2 ORDER BY u.display_name,u.id LIMIT ?`,
       [[...excluded], manage, operation, ...(keyword ? [keyword, keyword] : []),
         ...(after ? [after.name, after.name, after.id] : []), transferBatchSize]),
     async (batch) => {
-      const grants = await this.readOwnerScopes(access, batch.map(({ id }) => id), [operation]);
+      const grants = await this.readPermissionScopes(access, batch.map(({ id }) => id), [manage, operation]);
       return batch.filter(({ id }) => this.ownerEligible(grants, id, plan, targets))
         .map(({ id, name }) => ({ id, displayName: name }));
     });
@@ -461,7 +466,7 @@ export class PlanService {
     if ((await this.approvalOwners(access, plan)).has(dto.newOwnerId)) {
       throw apiError(422, 'APPROVER_OWNER_CONFLICT', '本轮审核人或有效批准人不能成为负责人');
     }
-    const grants = await this.readOwnerScopes(access, [dto.newOwnerId], [ownerOperation(plan)]);
+    const grants = await this.readPermissionScopes(access, [dto.newOwnerId], [manage, ownerOperation(plan)]);
     if (dto.newOwnerId === plan.ownerId || !this.ownerEligible(grants, dto.newOwnerId, plan, targets)) {
       throw apiError(422, 'INVALID_NEW_OWNER', '新负责人须为有效账号，并具备覆盖全部目标的计划管理权限及当前状态所需的操作权限');
     }
@@ -487,6 +492,87 @@ export class PlanService {
     await recordAudit(access, requestId, 'TRAINING_PLAN_CANCEL', 'TRAINING_PLAN', id,
       { previousStatus: plan.status, reason: dto.reason, jobId: jobs[0]?.id ?? null });
     return this.detail(access, await this.loadPlan(access, id), true, false);
+  }
+
+  async mentorAssignments(access: OrganizationAccess, query: MentorAssignmentListDto) {
+    const scope = await access.departments(reassignMentorPermission);
+    const filter = new ListFilter(query, ['p.name', 'e.display_name', 'e.employee_no']);
+    filter.add(`p.status='ACTIVE' AND p.revision<=? AND UTC_TIMESTAMP(3)<p.review_until
+      AND i.status='IN_PROGRESS' AND ${practiceExists}`, maxRevisionBeforeMentorReassignment);
+    if (scope?.size === 0) return { items: [], total: 0, page: query.page ?? 1, pageSize: query.pageSize ?? 20 };
+    if (scope) filter.add(`e.dept_id IN (${[...scope].map(() => '?').join(',')})`, ...scope);
+    if (query.planId) filter.add('p.id=?', query.planId);
+    return filter.page(access.tx, `m.id AS id,p.id AS planId,p.name AS planName,p.revision,e.display_name AS employeeName,
+      d.name AS deptName,u.display_name AS mentorName,p.review_until AS reviewUntil`,
+    `plan_members m JOIN training_plans p ON p.id=m.plan_id JOIN employees e ON e.id=m.employee_id
+      JOIN departments d ON d.id=e.dept_id JOIN learning_instances i ON i.plan_member_id=m.id LEFT JOIN users u ON u.id=m.mentor_user_id`,
+    'p.review_until,p.id,e.employee_no,m.id', query);
+  }
+
+  async replacementMentors(access: OrganizationAccess, id: string, memberId: string, { keyword, page = 1, pageSize = 20 }: PlanEmployeeOptionsDto) {
+    const scope = await access.departments(reassignMentorPermission);
+    const plan = await this.loadPlan(access, id);
+    const member = await this.requireMentorMember(access, plan, memberId, scope);
+    return pageEligible<TransferCursor, { id: string; displayName: string }>(page, pageSize, (after) =>
+      access.tx.query(`SELECT DISTINCT u.id,u.display_name AS name FROM users u
+        JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.status='ACTIVE'
+        JOIN role_permissions rp ON rp.role_id=r.id JOIN permissions p ON p.id=rp.permission_id
+        WHERE ${usableAccount} AND p.code=? AND NOT (u.id <=> ?) AND NOT (u.id <=> ?)
+          ${keyword ? 'AND (LOCATE(?,u.display_name)>0 OR LOCATE(?,u.username)>0)' : ''}
+          ${after ? 'AND (u.display_name > ? OR (u.display_name = ? AND u.id > ?))' : ''}
+        ORDER BY u.display_name,u.id LIMIT ?`,
+      [mentorPermission, member.userId, member.mentorUserId, ...(keyword ? [keyword, keyword] : []),
+        ...(after ? [after.name, after.name, after.id] : []), transferBatchSize]), async (batch) => {
+      const grants = await this.readPermissionScopes(access, batch.map(({ id }) => id), [mentorPermission]);
+      return batch.filter(({ id }) => this.mentorCovers(grants, id, member.deptId)).map(({ id, name }) => ({ id, displayName: name }));
+    });
+  }
+
+  async reassignMentor(access: OrganizationAccess, id: string, memberId: string, dto: ReassignMentorDto, requestId: string) {
+    const scope = await access.departments(reassignMentorPermission);
+    const plan = await this.loadPlan(access, id, true);
+    // 与审核共用计划和实例的锁顺序，确保在锁内读取当前导师和结业状态。
+    const member = await this.requireMentorMember(access, plan, memberId, scope, true);
+    this.checkRevision(plan, dto.revision);
+    const grants = await this.readPermissionScopes(access, [dto.mentorUserId], [mentorPermission]);
+    if (dto.mentorUserId === member.userId || dto.mentorUserId === member.mentorUserId ||
+        !this.mentorCovers(grants, dto.mentorUserId, member.deptId)) {
+      throw apiError(422, 'INVALID_NEW_MENTOR', '新导师须为不同的有效账号，并具备该成员所在部门的实践审核权限');
+    }
+    const revision = this.nextRevision(plan);
+    const changed = await access.tx.query(`UPDATE training_plans SET revision=? WHERE id=? AND UTC_TIMESTAMP(3)<review_until`, [revision, id]);
+    if (!changed.affectedRows) throw apiError(409, 'REVIEW_WINDOW_CLOSED', '已达到导师审核截止时间');
+    await access.tx.query('UPDATE plan_members SET mentor_user_id=? WHERE id=?', [dto.mentorUserId, memberId]);
+    await recordAudit(access, requestId, 'TRAINING_PLAN_REASSIGN_MENTOR', 'PLAN_MEMBER', memberId,
+      { planId: id, previousMentorId: member.mentorUserId, newMentorId: dto.mentorUserId, reason: dto.reason });
+    return { id, memberId, revision, mentorUserId: dto.mentorUserId };
+  }
+
+  private async requireMentorMember(access: OrganizationAccess, plan: Plan, memberId: string, scope: Scope, lock = false) {
+    const [relationship]: { deptId: string }[] = await access.tx.query(`SELECT e.dept_id AS deptId FROM plan_members m
+      JOIN employees e ON e.id=m.employee_id WHERE m.id=? AND m.plan_id=?`, [memberId, plan.id]);
+    if (!relationship) notFound();
+    if (scope && !scope.has(relationship.deptId)) forbidden();
+    if (plan.status !== 'ACTIVE') conflict('当前计划不能替换导师');
+    // 替换后还要保留一次修订，供计划关闭归档。
+    if (plan.revision > maxRevisionBeforeMentorReassignment) conflict('须为计划关闭保留修订数');
+    if (lock) {
+      await access.tx.query('SELECT id FROM learning_instances WHERE plan_member_id=? FOR UPDATE', [memberId]);
+      await access.tx.query('SELECT id FROM plan_members WHERE id=? FOR UPDATE', [memberId]);
+    }
+    if (!plan.reviewUntil || plan.reviewUntil <= await this.now(access)) {
+      throw apiError(409, 'REVIEW_WINDOW_CLOSED', '已达到导师审核截止时间');
+    }
+    const [member]: MentorMember[] = await access.tx.query(`SELECT e.dept_id AS deptId,e.user_id AS userId,m.mentor_user_id AS mentorUserId,
+      i.status AS instanceStatus,${practiceExists} AS hasPractice FROM plan_members m JOIN employees e ON e.id=m.employee_id
+      JOIN learning_instances i ON i.plan_member_id=m.id WHERE m.id=?`, [memberId]);
+    if (!member || member.instanceStatus !== 'IN_PROGRESS' || !Number(member.hasPractice)) conflict('仅有实践任务的未结业成员可替换导师');
+    return member;
+  }
+
+  private mentorCovers(grants: OwnerScopes, id: string, deptId: string) {
+    const scope = grants.get(id)?.get(mentorPermission);
+    return scope === null || scope?.has(deptId) === true;
   }
 
   private planPublishJobs(access: OrganizationAccess, id: string, lock = false): Promise<{ id: string; status: string }[]> {
@@ -531,7 +617,7 @@ export class PlanService {
     return scope === null || targets.length > 0 && targets.every((id) => scope.has(id));
   }
 
-  private async readOwnerScopes(access: OrganizationAccess, ids: string[], operations: string[]): Promise<OwnerScopes> {
+  private async readPermissionScopes(access: OrganizationAccess, ids: string[], operations: string[]): Promise<OwnerScopes> {
     const result: OwnerScopes = new Map();
     if (!ids.length) return result;
     const grants: (Omit<CandidateScope, 'displayName'> & { code: string })[] = await access.tx.query(`
@@ -539,8 +625,8 @@ export class PlanService {
       FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.status='ACTIVE'
       JOIN role_permissions rp ON rp.role_id=r.id JOIN permissions p ON p.id=rp.permission_id
       JOIN role_scopes s ON s.user_role_id=ur.id
-      WHERE ${usableOwner} AND u.id IN (?) AND p.code IN (?)`,
-    [[...new Set(ids)], [manage, ...new Set(operations)]]);
+      WHERE ${usableAccount} AND u.id IN (?) AND p.code IN (?)`,
+    [[...new Set(ids)], [...new Set(operations)]]);
     const tree: Department[] = grants.some(({ scopeType }) => scopeType === 'DEPARTMENT_TREE') ? await access.tx.query(departmentSql) : [];
     const subtrees = new Map<string, Set<string>>();
     for (const { id, code, scopeType, departmentId } of grants) {
@@ -579,7 +665,7 @@ export class PlanService {
   private async requireTransfer(access: OrganizationAccess, plan: Plan, scope: Scope, targets: string[]) {
     if (plan.ownerId === access.actorId || !this.coversDepartments(scope, targets)) forbidden();
     if (terminalPlan(plan.status)) conflict('已关闭或取消的计划不能接管');
-    const grants = await this.readOwnerScopes(access, [plan.ownerId], [ownerOperation(plan)]);
+    const grants = await this.readPermissionScopes(access, [plan.ownerId], [manage, ownerOperation(plan)]);
     if (this.ownerEligible(grants, plan.ownerId, plan, targets)) {
       throw apiError(409, 'OWNER_STILL_ELIGIBLE', '原负责人仍具备完整管理权限');
     }
@@ -591,7 +677,7 @@ export class PlanService {
       const scope = await access.departments(transferPermission);
       const targets = await this.transferDepartments(access, plan);
       if (!this.coversDepartments(scope, targets)) return false;
-      const grants = await this.readOwnerScopes(access, [plan.ownerId], [ownerOperation(plan)]);
+      const grants = await this.readPermissionScopes(access, [plan.ownerId], [manage, ownerOperation(plan)]);
       return !this.ownerEligible(grants, plan.ownerId, plan, targets);
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() === 403) return false;

@@ -400,7 +400,8 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   const [closeTraining, closing] = useCloseTrainingPlanMutation();
   const [publish, publishing] = usePublishTrainingPlanMutation();
   const keyFor = useCommandKey();
-  const actorId = useGetCurrentUserQuery().data?.id;
+  const actor = useGetCurrentUserQuery().data;
+  const actorId = actor?.id;
   const owner = actorId === plan.ownerId;
   const canTransfer = plan.allowedCommands.includes('TRANSFER_OWNER');
   const canReadMembers = owner || canApprove && actorId === plan.approverId;
@@ -422,6 +423,8 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       <Button onClick={refresh} disabled={publishing.isLoading || state.isLoading}>刷新计划</Button>
       {canTransfer && <TransferOwner plan={plan} actorId={actorId} onTransition={onTransition} reload={reload} />}
       <CancelPlan plan={plan} disabled={publishing.isLoading || state.isLoading} onTransition={onTransition} onConflict={refresh} />
+      {plan.status === 'ACTIVE' && actor?.permissionCodes.includes('training:plan:reassign-mentor') &&
+        <Link to={'/admin/mentor-assignments?planId=' + plan.id}>替换成员导师</Link>}
     </Space>
     <Typography.Title level={3}>{plan.name} · {statuses[plan.status] ?? plan.status}</Typography.Title>
     <PlanError error={refreshError} />

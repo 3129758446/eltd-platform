@@ -33,7 +33,8 @@ const taskFields = `t.id,t.instance_id AS instanceId,p.id AS planId,p.status AS 
 const fileFields = `f.id,f.original_name AS originalName,f.mime,f.size_bytes AS sizeBytes,f.purpose,f.status`;
 const submissionFields = `s.id,s.task_id AS taskId,s.attempt_no AS attemptNo,s.content,s.attachment_id AS attachmentId,
   s.submitted_at AS submittedAt,v.id AS reviewId,v.reviewer_id AS reviewerId,v.decision,v.reason,v.reviewed_at AS reviewedAt`;
-const mentorReviewScope = 'm.mentor_user_id=? AND NOT (e.user_id <=> m.mentor_user_id)';
+const mentorReviewScope = '(m.mentor_user_id=? AND NOT (e.user_id <=> m.mentor_user_id))';
+const ownReviewHistory = '(v.reviewer_id=? AND NOT (e.user_id <=> v.reviewer_id))';
 
 @Injectable()
 export class LearningService {
@@ -154,10 +155,16 @@ export class LearningService {
     const evidence = await this.findSubmission(access, id);
     const task = await this.getTask(access, evidence.taskId);
     const own = await this.isLearner(access, task);
-    if (!own) await this.requireMentor(access, task);
+    const currentMentor = task.mentorId === access.actorId;
+    if (!own) {
+      // 换导师后，原审核人仅能只读自己已处理的提交，且仍须覆盖成员当前部门。
+      if (!currentMentor && evidence.reviewerId !== access.actorId) notFound();
+      await this.requireReviewScope(access, task);
+    }
     const now = await this.now(access);
     const latest = await this.latest(access, task.id, id);
-    return this.submissionView(access, task, evidence, now, !own && latest && this.canReview(task, evidence.submittedAt, now));
+    return this.submissionView(access, task, evidence, now,
+      !own && currentMentor && !evidence.reviewId && latest && this.canReview(task, evidence.submittedAt, now));
   }
 
   async reviews(access: OrganizationAccess, { page = 1, pageSize = 20, group = 'PENDING', planId }: ReviewListDto) {
@@ -170,12 +177,15 @@ export class LearningService {
       PENDING: actionable, EXPIRED: `v.id IS NULL AND p.status='ACTIVE' AND t.status='SUBMITTED' AND ${latest} AND p.review_until<=?`,
       APPROVED: "v.decision='APPROVE'", RETURNED: "v.decision='RETURN'", HISTORY: '1=1',
     }[group];
+    const includeOwnHistory = group === 'APPROVED' || group === 'RETURNED' || group === 'HISTORY';
     const from = `FROM ${tasks} JOIN practice_submissions s ON t.id=s.task_id
       LEFT JOIN practice_reviews v ON v.submission_id=s.id
-      WHERE ${mentorReviewScope} AND p.status IN ('ACTIVE','CLOSED') AND (${groupFilter})
+      WHERE (${mentorReviewScope}${includeOwnHistory ? ` OR ${ownReviewHistory}` : ''})
+      AND p.status IN ('ACTIVE','CLOSED') AND (${groupFilter})
       ${scope ? 'AND e.dept_id IN (?)' : ''}${planId ? ' AND p.id=?' : ''}`;
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
-    const args = [access.actorId, ...(group === 'PENDING' ? [now, now] : group === 'EXPIRED' ? [now] : []),
+    const args = [access.actorId, ...(includeOwnHistory ? [access.actorId] : []),
+      ...(group === 'PENDING' ? [now, now] : group === 'EXPIRED' ? [now] : []),
       ...(scope ? [[...scope]] : []), ...(planId ? [planId] : [])];
     const [[{ total }], rows] = await Promise.all([
       access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
@@ -183,7 +193,7 @@ export class LearningService {
         (${latest}) AS isLatest ${from} ORDER BY s.submitted_at DESC,s.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
     ]);
     const items = (rows as (Task & { submissionId: string; submittedAt: Date; decision: Submission['decision']; isLatest: number })[]).map((row) => {
-      const actionableNow = Number(row.isLatest) && !row.decision && this.canReview(row, row.submittedAt, now);
+      const actionableNow = row.mentorId === access.actorId && Number(row.isLatest) && !row.decision && this.canReview(row, row.submittedAt, now);
       const derived = this.summary(row, now).displayStatus;
       const entryGroup = row.decision === 'APPROVE' ? 'APPROVED' : row.decision === 'RETURN' ? 'RETURNED' :
         actionableNow ? 'PENDING' : Number(row.isLatest) && derived === 'REVIEW_EXPIRED_PENDING_ARCHIVE' ? 'EXPIRED' : 'HISTORY';
@@ -202,9 +212,9 @@ export class LearningService {
       ${keyword ? 'AND LOCATE(?, p.name) > 0' : ''}
       AND EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id=m.employee_id
         JOIN learning_instances i ON i.plan_member_id=m.id JOIN learning_tasks t ON t.instance_id=i.id
-        JOIN practice_submissions s ON s.task_id=t.id
-        WHERE m.plan_id=p.id AND ${mentorReviewScope} ${scope ? 'AND e.dept_id IN (?)' : ''})`;
-    const args = [...(keyword ? [keyword] : []), access.actorId, ...(scope ? [[...scope]] : [])];
+        JOIN practice_submissions s ON s.task_id=t.id LEFT JOIN practice_reviews v ON v.submission_id=s.id
+        WHERE m.plan_id=p.id AND (${mentorReviewScope} OR ${ownReviewHistory}) ${scope ? 'AND e.dept_id IN (?)' : ''})`;
+    const args = [...(keyword ? [keyword] : []), access.actorId, access.actorId, ...(scope ? [[...scope]] : [])];
     const [[{ total }], items] = await Promise.all([
       access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
       access.tx.query(`SELECT p.id,p.name ${from} ORDER BY p.name,p.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
@@ -312,6 +322,10 @@ export class LearningService {
 
   private async requireMentor(access: OrganizationAccess, task: Task) {
     if (task.mentorId !== access.actorId) notFound();
+    await this.requireReviewScope(access, task);
+  }
+
+  private async requireReviewScope(access: OrganizationAccess, task: Task) {
     if (task.userId === access.actorId) forbidden();
     const scope = await access.departments(reviewPermission);
     if (scope && !scope.has(task.deptId)) forbidden();

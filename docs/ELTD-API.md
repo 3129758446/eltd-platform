@@ -146,14 +146,14 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | POST `/me/learning-tasks/:id/start` · `/me/learning-tasks/:id/complete` | 携带 revision；完成 READ 携带幂等标识。仅在员工窗口，返回任务和实例进度 |
 | POST `/me/learning-tasks/:id/submissions` | `revision,content,attachmentId?` + 幂等标识，创建实践提交；REWORK 可在截止前重提 |
 | GET `/me/learning-tasks/:id/submissions` | 本人任务的提交及审核历史，按提交轮次倒序分页 |
-| GET `/reviews` · GET `/submissions/:id` | 按计划和分组读取和当前导师相关的待审、到期、通过、退回、历史及详情 |
-| GET `/reviews/plan-options` | 分页返回 `{items:[{id,name}],total,page,pageSize}`，可用 `keyword` 按计划名称搜索，最长 120 个字符。候选项来自当前导师及部门权限内存在实践提交的已生效或已关闭计划，覆盖所有审核分组 |
+| GET `/reviews` · GET `/submissions/:id` | 当前导师读取授权范围内的待审、到期、通过、退回和历史。导师替换后，原审核人仅可只读自己已处理的提交、结论及关联附件，仍需通过当前部门授权 |
+| GET `/reviews/plan-options` | 分页返回 `{items:[{id,name}],total,page,pageSize}`，可用 `keyword` 按计划名称搜索，最长 120 个字符。返回当前部门范围内存在本人负责或本人已审核提交的已生效或已关闭计划 |
 | POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`。通过时 `reason` 可省略或为 `null`，退回时必填非空原因。仅最新合法提交可审 |
 | GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度。普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED。首次返回 202 和原作业 ID、新轮次，重放返回 200 和作业当前状态 |
 | GET `/jobs` · GET `/jobs/:id/items` | 列表支持状态、计划和分页，当前类型为 `PLAN_PUBLISH`。详情和列表含 `planName`。检查点按执行结果分页，返回成员记录标识、结果、错误码和更新时间。三个读接口均按当前负责人及冻结成员所属部门复验 |
 | POST `/jobs/batch-retry` | `Idempotency-Key` 与 1–20 个不同的 `{jobId,expectedAttempt}`。返回 HTTP 200 和同顺序的逐项 `ACCEPTED`、`REPLAYED` 或 `REJECTED`。成功项含当前 `attempt,status`，拒绝项含 `reason,message`。每项独立事务；同一键按作业和尝试轮次核对 |
 
-员工学习权限由启用的员工账号绑定和已激活的本人计划共同确定。导师须有 `practice:review` 且为该员工当前分配的导师，部门范围按员工当前归属复验。关闭计划须为负责人并具备 `training:plan:close`，且覆盖全部冻结成员的当前部门。实践附件经 `POST /files` 上传并指定 `PRACTICE_ATTACHMENT`。未绑定至提交的实践附件在 24 小时后失效，绑定后的读取按当前员工归属或导师授权校验。
+员工学习权限由启用的员工账号绑定和已激活的本人计划共同确定。审核操作要求 `practice:review`、当前导师身份及员工当前部门范围。关闭计划须为负责人并具备 `training:plan:close`，且覆盖全部冻结成员的当前部门。实践附件经 `POST /files` 上传并指定 `PRACTICE_ATTACHMENT`。未绑定至提交的实践附件在 24 小时后失效，绑定后的读取复验员工归属、当前导师授权或原审核人的单次审核记录和部门范围。
 
 ## 4. M3 专项完善
 
@@ -164,7 +164,9 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET `/training-plans/transfer-candidates` · GET `/training-plans/:id/owner-options` | 独立接管权限下按名称分页查找符合接管条件的计划及目标账号。空草稿要求全组织接管权限 |
 | POST `/training-plans/:id/transfer-owner` | `revision,newOwnerId,reason`。原负责人须失权。目标账号须启用，并具备计划管理权限和当前状态所需操作权限。ACTIVE 需要关闭归档权限，其余可接管状态需要对应模式的下发权限。两项权限各自覆盖全部目标。待审或已批准计划排除本轮审核人及有效批准人。更新 owner、revision、审计并返回当前操作者的 `allowedCommands` |
 | POST `/training-plans/:id/cancel` | `revision,reason`，原因去除首尾空白后为 1–500 字符。仅限拥有 `training:plan:cancel` 且具备对应人员范围的计划负责人。DRAFT/PENDING/APPROVED 必须尚未产生下发作业，PUBLISH_FAILED 必须关联终态 FAILED 作业。成功返回 CANCELLED 的 PlanDetail，含 `cancellationReason`；记审计并保留历史、冻结名单和作业。撤回后取消草稿时，历史名单按原冻结成员的当前部门单独授权。状态或版本冲突返回 409，取消后禁止发起新下发或重试 |
-| POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。ACTIVE、未结业、在审核窗口结束前，重新鉴权；历史审核人不变 |
+| GET `/training-plans/mentor-assignments` | 按 `page,pageSize,planId,keyword` 读取授权范围内可替换导师的成员。仅返回有实践且未结业的进行中成员，按审核截止排序 |
+| GET `/training-plans/:id/members/:memberId/mentor-options` | 按 `page,pageSize,keyword` 返回候选导师的 `id,displayName`。候选须为有效账号，具备覆盖成员当前部门的实践审核权限，并且与当前导师及员工不同 |
+| POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。要求独立的 `training:plan:reassign-mentor` 权限覆盖该成员，计划 ACTIVE、成员未结业且有实践，严格早于审核截止。返回 `id,memberId,mentorUserId,revision`，历史审核人及提交证据保留 |
 | GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |
 | GET `/workbench/todos` · GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |
 | GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |

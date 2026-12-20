@@ -95,15 +95,16 @@ export class EltdFileService {
     );
     if (!file || file.objectKey !== id) notFound();
     if (file.purpose === 'PRACTICE_ATTACHMENT') {
-      const links: { deptId: string; learnerId: string | null; mentorId: string | null }[] = await access.tx.query(`
+      const links: { deptId: string; learnerId: string | null; mentorId: string | null; reviewerId: string | null }[] = await access.tx.query(`
         SELECT DISTINCT e.dept_id AS deptId, IF(e.status='ACTIVE',e.user_id,NULL) AS learnerId,
-          m.mentor_user_id AS mentorId
+          m.mentor_user_id AS mentorId,v.reviewer_id AS reviewerId
         FROM practice_submissions s JOIN learning_tasks t ON t.id=s.task_id JOIN learning_instances i ON i.id=t.instance_id
         JOIN plan_members m ON m.id=i.plan_member_id JOIN training_plans p ON p.id=m.plan_id JOIN employees e ON e.id=m.employee_id
+        LEFT JOIN practice_reviews v ON v.submission_id=s.id
         WHERE s.attachment_id=? AND p.status IN ('ACTIVE','CLOSED')`, [id]);
       if (!links.length && file.ownerId === access.actorId && await this.isEmployee(access)) return file;
       if (links.some(({ learnerId }) => learnerId === access.actorId)) return file;
-      const departments = links.filter(({ mentorId }) => mentorId === access.actorId);
+      const departments = links.filter(({ mentorId, reviewerId }) => mentorId === access.actorId || reviewerId === access.actorId);
       if (!departments.length) notFound();
       const scope = await access.departments('practice:review');
       if (scope && !departments.some(({ deptId }) => scope.has(deptId))) notFound();

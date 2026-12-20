@@ -5,8 +5,8 @@ import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
 import { OrganizationTransactions, validate } from '../organization/organization-access';
 import { BatchRetryPublishDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto,
-  PlanListDto, PlanMembersDto, PlanReasonDto, PlanRevisionDto, PlanRosterOptionsDto, PlanSubmitDto, PublishJobItemsDto,
-  PublishJobsDto, RetryPublishDto, SelectionPreviewDto, TransferPlanOwnerDto } from './plan.dto';
+  MentorAssignmentListDto, PlanListDto, PlanMembersDto, PlanReasonDto, PlanRevisionDto, PlanRosterOptionsDto, PlanSubmitDto, PublishJobItemsDto,
+  PublishJobsDto, ReassignMentorDto, RetryPublishDto, SelectionPreviewDto, TransferPlanOwnerDto } from './plan.dto';
 import { PlanService } from './plan.service';
 
 @Controller('api/v1')
@@ -52,6 +52,17 @@ export class PlanController {
   @Get('training-plans/:id/assignee-options')
   async assignees(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Query() query: PlanAssigneeOptionsDto) {
     return success(await this.work.run(auth, false, (access) => this.plans.assignees(access, id, query)));
+  }
+
+  @Get('training-plans/mentor-assignments')
+  async mentorAssignments(@Headers('authorization') auth: string | undefined, @Query() query: MentorAssignmentListDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.mentorAssignments(access, query)));
+  }
+
+  @Get('training-plans/:id/members/:memberId/mentor-options')
+  async replacementMentors(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string,
+    @Param('memberId', canonicalId) memberId: string, @Query() query: PlanEmployeeOptionsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.replacementMentors(access, id, memberId, query)));
   }
 
   @Get('training-plans/:id')
@@ -111,6 +122,14 @@ export class PlanController {
   async cancel(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Body() dto: PlanReasonDto) {
     const requestId = randomUUID();
     return success(await this.work.run(auth, true, (access) => this.plans.cancel(access, id, dto, requestId)), requestId);
+  }
+
+  @Post('training-plans/:id/members/:memberId/reassign-mentor')
+  @HttpCode(200)
+  async reassignMentor(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string,
+    @Param('memberId', canonicalId) memberId: string, @Body() dto: ReassignMentorDto) {
+    const requestId = randomUUID();
+    return success(await this.work.run(auth, true, (access) => this.plans.reassignMentor(access, id, memberId, dto, requestId)), requestId);
   }
 
   @Post('training-plans/:id/transfer-owner')

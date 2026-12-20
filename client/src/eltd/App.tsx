@@ -11,6 +11,7 @@ const CourseCategories = lazy(() => import('./resources/CourseCategories'));
 const Courses = lazy(() => import('./resources/Courses'));
 const Templates = lazy(() => import('./training/Templates'));
 const Plans = lazy(() => import('./training/Plans'));
+const MentorAssignments = lazy(() => import('./training/MentorAssignments'));
 const Jobs = lazy(() => import('./training/Jobs'));
 const MyPlans = lazy(() => import('./learning/Learning').then((module) => ({ default: module.MyPlans })));
 const LearnerPlan = lazy(() => import('./learning/Learning').then((module) => ({ default: module.PlanDetails })));
@@ -68,6 +69,7 @@ function Workspace({ title, learning = false, review = false }: { title: string;
             {canManage(user) && user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'training:plan:transfer-owner'].includes(code))
               && <Link to="/admin/plans">培训计划</Link>}
             {canManage(user) && user.permissionCodes.includes('training:plan:create') && <Link to="/admin/jobs">作业任务中心</Link>}
+            {canManage(user) && user.permissionCodes.includes('training:plan:reassign-mentor') && <Link to="/admin/mentor-assignments">导师替换</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
@@ -144,6 +146,7 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
       <Route path="plans/*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
+      <Route path="mentor-assignments" element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />
       <Route path="jobs/*" element={<Suspense fallback={<Spin />}><Jobs /></Suspense>} />
     </Route>
     <Route path="/admin/reviews" element={<Workspace title="导师审核" review />}>

@@ -1255,13 +1255,45 @@
         }
       }
     },
+    "/api/v1/training-plans/mentor-assignments": {
+      "get": {
+        "operationId": "listMentorAssignments",
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"planId","in":"query","schema":{"type":"string","format":"uuid"}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/MentorAssignmentPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/training-plans/{id}/members/{memberId}/mentor-options": {
+      "get": {
+        "operationId": "listReplacementMentors",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"memberId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReplacementMentorPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
     "/api/v1/training-plans/{id}/members/{memberId}/reassign-mentor": {
       "post": {
         "operationId": "reassignMentor",
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"memberId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ReassignMentor"}}}},
         "responses": {
-          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/PlanDetail"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/MentorReassignmentResult"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
           "401": {"$ref":"#/components/responses/Http401"},
           "403": {"$ref":"#/components/responses/Http403"},
@@ -1441,6 +1473,7 @@
     "/api/v1/reviews": {
       "get": {
         "operationId": "listReviews",
+        "description": "Pending and expired submissions require the current mentor. Historical groups also include submissions the caller personally reviewed within their current department scope.",
         "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"group","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ReviewGroup","default":"PENDING"}},{"name":"planId","in":"query","required":false,"schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReviewQueueItemPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
@@ -1459,6 +1492,7 @@
     "/api/v1/reviews/plan-options": {
       "get": {
         "operationId": "listReviewPlanOptions",
+        "description": "Plans with submissions the caller currently supervises or has personally reviewed, within their current department scope.",
         "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":120}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/ReviewPlanOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
@@ -1475,6 +1509,7 @@
     "/api/v1/submissions/{id}": {
       "get": {
         "operationId": "getSubmission",
+        "description": "A former mentor with department scope may read a submission they personally reviewed. Only the current mentor can review a pending submission.",
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Submission"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
@@ -1857,6 +1892,9 @@
       "PublishAccepted": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/PlanStatus"},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"jobId":{"type":"string","format":"uuid"},"jobStatus":{"$ref":"#/components/schemas/JobStatus"}},"required":["id","status","revision","jobId","jobStatus"],"additionalProperties":false},
       "TransferOwner": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"newOwnerId":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","newOwnerId","reason"],"additionalProperties":false},
       "ReassignMentor": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"mentorUserId":{"type":"string","format":"uuid"},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","mentorUserId","reason"],"additionalProperties":false},
+      "MentorAssignmentPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"planId":{"type":"string","format":"uuid"},"planName":{"type":"string","maxLength":120},"revision":{"type":"integer","minimum":1,"maximum":4294967295},"employeeName":{"type":"string","maxLength":120},"deptName":{"type":"string","maxLength":120},"mentorName":{"type":["string","null"],"maxLength":120},"reviewUntil":{"type":"string","format":"date-time"}},"required":["id","planId","planName","revision","employeeName","deptName","mentorName","reviewUntil"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "ReplacementMentorPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","maxLength":120}},"required":["id","displayName"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "MentorReassignmentResult": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"memberId":{"type":"string","format":"uuid"},"mentorUserId":{"type":"string","format":"uuid"},"revision":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["id","memberId","mentorUserId","revision"],"additionalProperties":false},
       "PlanMember": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"employeeId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"deptSnapshotId":{"type":"string","format":"uuid"},"deptSnapshotName":{"type":"string","minLength":1,"maxLength":120},"mentorUserId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"outcome":{"anyOf":[{"$ref":"#/components/schemas/ResultOutcome"},{"type":"null"}]}},"required":["id","employeeId","employeeName","deptSnapshotId","deptSnapshotName","mentorUserId","completedCount","totalCount","outcome"],"additionalProperties":false},
       "LearnerPlan": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"type":"string","enum":["ACTIVE","CLOSED"]},"startAt":{"type":"string","format":"date-time"},"dueAt":{"type":"string","format":"date-time"},"reviewUntil":{"type":"string","format":"date-time"},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":0},"outcome":{"anyOf":[{"$ref":"#/components/schemas/ResultOutcome"},{"type":"null"}]}},"required":["id","name","status","startAt","dueAt","reviewUntil","completedCount","totalCount","outcome"],"additionalProperties":false},
       "TaskDisplayStatus": {"type":"string","enum":["LOCKED","READY","IN_PROGRESS","SUBMITTED","REWORK","DONE","REVIEW_EXPIRED_PENDING_ARCHIVE","NOT_GRADUATED"]},

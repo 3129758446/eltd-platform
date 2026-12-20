@@ -20,6 +20,8 @@ export type PlanDetail = PlanSummary & {
   approverId: string | null; cancellationReason: string | null;
 };
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
+export type MentorAssignment = { id: string; planId: string; planName: string; revision: number; employeeName: string;
+  deptName: string; mentorName: string | null; reviewUntil: string };
 type Definition = { id: string; title: string; versionNo: number };
 type Employee = { id: string; displayName: string; employeeNo: string; deptId: string; positionId: string; userId: string };
 type EmployeeFilters = { departments: { id: string; name: string; parentId: string | null }[]; positions: { id: string; name: string }[] };
@@ -81,6 +83,19 @@ const planApi = eltdApi.injectEndpoints({
     cancelTrainingPlan: builder.mutation<PlanDetail, { id: string; revision: number; reason: string }>({
       query: ({ id, ...data }) => ({ url: path + '/' + id + '/cancel', method: 'POST', data }),
       invalidatesTags: ['Plans', 'PublishJob'],
+    }),
+    mentorAssignments: builder.query<Page<MentorAssignment>, { page: number; planId?: string; keyword?: string }>({
+      query: (params) => ({ url: path + '/mentor-assignments', params }),
+      providesTags: ['Plans', 'Learning', 'Employees', 'RoleGrants'],
+    }),
+    replacementMentors: builder.query<Page<{ id: string; displayName: string }>, OptionQuery & { planId: string; memberId: string }>({
+      query: ({ planId, memberId, ...params }) => ({ url: path + '/' + planId + '/members/' + memberId + '/mentor-options', params }),
+      providesTags: ['Plans', 'Learning', 'Employees', 'Users', 'RoleGrants'],
+    }),
+    reassignMentor: builder.mutation<{ id: string; memberId: string; revision: number; mentorUserId: string },
+      { planId: string; memberId: string; revision: number; mentorUserId: string; reason: string }>({
+      query: ({ planId, memberId, ...data }) => ({ url: path + '/' + planId + '/members/' + memberId + '/reassign-mentor', method: 'POST', data }),
+      invalidatesTags: ['Plans', 'Learning'],
     }),
     planDefinitionOptions: builder.query<Page<Definition>, OptionQuery & { id: string }>({
       query: ({ id, ...params }) => ({ url: path + '/' + id + '/definition-options', params }),
@@ -147,6 +162,6 @@ export const {
   usePublishJobsQuery, usePublishJobItemsQuery, useBatchRetryPublishJobsMutation,
   usePlanAssigneeOptionsQuery,
   usePlanEmployeeFiltersQuery, usePlanTransferCandidatesQuery, usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation,
-  useCancelTrainingPlanMutation,
+  useCancelTrainingPlanMutation, useMentorAssignmentsQuery, useReplacementMentorsQuery, useReassignMentorMutation,
 } = planApi;
 export const usePublishJobState = planApi.endpoints.publishJob.useQueryState;
