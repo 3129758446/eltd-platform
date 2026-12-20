@@ -7,9 +7,11 @@ import { EltdDatabaseService } from '../database/eltd-database.service';
 export type Dispatch = { id: string; planId: string; attempt: number };
 type Locked = Dispatch & {
   status: string; planStatus: string; templateVersionId: string; dueAt: Date; expectedCount: number; expired: number;
+  dispatchFailures: number;
 };
-type Failure = 'PUBLISH_DEADLINE_EXCEEDED' | 'PROCESSING_FAILED' | 'INTEGRITY_MISMATCH';
+type Failure = 'PUBLISH_DEADLINE_EXCEEDED' | 'PROCESSING_FAILED' | 'INTEGRITY_MISMATCH' | 'DISPATCH_EXHAUSTED';
 const active = "('QUEUED','RETRY_PENDING','RUNNING')";
+const maxDispatchFailures = 3;
 export const dispatchId = (item: Dispatch) => `${item.id}-${item.attempt}`;
 export const queueName = 'training-publish';
 class DeadlineReached extends Error {}
@@ -72,7 +74,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
 
   private async poll() {
     const db = await this.database.initialize();
-    const rows: (Dispatch & { expired: number })[] = await db.query(`SELECT j.id,j.plan_id AS planId,j.attempt,
+    const rows: (Dispatch & { expired: number; status: Locked['status'] })[] = await db.query(`SELECT j.id,j.plan_id AS planId,j.attempt,j.status,
       (UTC_TIMESTAMP(3) >= p.due_at) AS expired FROM async_jobs j JOIN training_plans p ON p.id = j.plan_id
       WHERE j.type = 'PLAN_PUBLISH' AND j.status IN ${active} AND p.status = 'PUBLISHING'
         AND (UTC_TIMESTAMP(3) >= p.due_at OR j.next_dispatch_at <= UTC_TIMESTAMP(3))
@@ -83,24 +85,24 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
         continue;
       }
       const reserved = await db.query(`UPDATE async_jobs SET next_dispatch_at = UTC_TIMESTAMP(3) + INTERVAL 5 SECOND
-        WHERE id = ? AND attempt = ? AND status IN ${active} AND next_dispatch_at <= UTC_TIMESTAMP(3)`, [row.id, row.attempt]);
+        WHERE id = ? AND attempt = ? AND status = ? AND next_dispatch_at <= UTC_TIMESTAMP(3)`, [row.id, row.attempt, row.status]);
       if (!reserved.affectedRows) continue;
+      let state: Awaited<ReturnType<Queue['getJobState']>>;
       try {
-        const state = await this.queue!.getJobState(dispatchId(row));
-        if (state === 'unknown') {
-          // A missing Redis record for RUNNING needs a new attempt through the recovery command.
-          const [dispatchable] = await db.query(`SELECT id FROM async_jobs WHERE id = ? AND attempt = ?
-            AND status IN ('QUEUED','RETRY_PENDING')`, [row.id, row.attempt]);
-          if (!dispatchable) continue;
+        state = await this.queue!.getJobState(dispatchId(row));
+        // RUNNING 缺少 Redis 记录时，由受控恢复命令开启新轮次。
+        if (state === 'unknown' && row.status !== 'RUNNING') {
           await this.queue!.add(queueName, { id: row.id, planId: row.planId, attempt: row.attempt }, {
             jobId: dispatchId(row), attempts: 1, removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 },
           });
-        } else if (state === 'failed' || state === 'completed') {
-          await this.fail(row, state === 'failed' ? 'PROCESSING_FAILED' : 'INTEGRITY_MISMATCH');
         }
       } catch {
-        this.logger.warn('培训作业暂未入队，将由下一轮扫描重试');
+        await this.fail(row, 'DISPATCH_EXHAUSTED');
+        this.logger.warn('培训作业派发访问 Redis 失败');
         return;
+      }
+      if (state === 'failed' || state === 'completed') {
+        await this.fail(row, state === 'failed' ? 'PROCESSING_FAILED' : 'INTEGRITY_MISMATCH');
       }
     }
   }
@@ -122,7 +124,8 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
       const [plan] = await tx.query(`SELECT status AS planStatus,template_version_id AS templateVersionId,due_at AS dueAt
         FROM training_plans WHERE id = ? FOR UPDATE`, [ref.planId]);
       if (!plan || plan.planStatus !== 'PUBLISHING') return false;
-      const [job]: Locked[] = await tx.query(`SELECT id,plan_id AS planId,status,attempt,expected_count AS expectedCount
+      const [job]: Locked[] = await tx.query(`SELECT id,plan_id AS planId,status,attempt,expected_count AS expectedCount,
+        dispatch_failures AS dispatchFailures
         FROM async_jobs WHERE id = ? AND plan_id = ? AND status IN ${active} FOR UPDATE`, [ref.id, ref.planId]);
       if (!job || job.attempt !== ref.attempt) return false;
       const [clock] = await tx.query('SELECT UTC_TIMESTAMP(3) >= CAST(? AS DATETIME(3)) AS expired', [plan.dueAt]);
@@ -185,8 +188,16 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
 
   private fail(ref: Dispatch, reason: Failure) {
     return this.withJob(ref, async (tx, current) => {
-      if (reason === 'PUBLISH_DEADLINE_EXCEEDED' && !Number(current.expired)) return false;
-      const code = Number(current.expired) ? 'PUBLISH_DEADLINE_EXCEEDED' : reason;
+      const expired = Boolean(Number(current.expired));
+      if (reason === 'PUBLISH_DEADLINE_EXCEEDED' && !expired) return false;
+      if (reason === 'DISPATCH_EXHAUSTED' && !expired) {
+        // Redis 可能已接收请求。持锁确认 Worker 尚未开始，才计入本轮派发失败。
+        if (current.status === 'RUNNING') return false;
+        const failures = current.dispatchFailures + 1;
+        await tx.query('UPDATE async_jobs SET dispatch_failures = ? WHERE id = ?', [failures, ref.id]);
+        if (failures < maxDispatchFailures) return false;
+      }
+      const code = expired ? 'PUBLISH_DEADLINE_EXCEEDED' : reason;
       await tx.query("UPDATE training_plans SET status = 'PUBLISH_FAILED',revision = revision + 1 WHERE id = ?", [ref.planId]);
       await tx.query(`UPDATE async_jobs SET status = 'FAILED',last_error_code = ?,finished_at = UTC_TIMESTAMP(3),
         next_dispatch_at = NULL WHERE id = ?`, [code, ref.id]);

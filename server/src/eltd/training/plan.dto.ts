@@ -108,6 +108,28 @@ export class RetryPublishDto {
   @IsInt() @Min(1) @Max(4294967295) expectedAttempt!: number;
 }
 
+export const jobStatuses = ['QUEUED', 'RETRY_PENDING', 'RUNNING', 'SUCCEEDED', 'PARTIAL_SUCCESS', 'FAILED'] as const;
+
+export class PublishJobsDto extends PageDto {
+  @Optional() @IsIn(['PLAN_PUBLISH']) type?: 'PLAN_PUBLISH';
+  @Optional() @IsIn(jobStatuses) status?: typeof jobStatuses[number];
+  @Optional() @Uuid() planId?: string;
+}
+
+export class PublishJobItemsDto extends PageDto {
+  @Optional() @IsIn(['SUCCEEDED', 'FAILED']) status?: 'SUCCEEDED' | 'FAILED';
+}
+
+export class BatchRetryItemDto extends RetryPublishDto {
+  @Uuid() jobId!: string;
+}
+
+export class BatchRetryPublishDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(20) @ArrayUnique((item: BatchRetryItemDto) => item?.jobId)
+  @IsObject({ each: true }) @ValidateNested({ each: true }) @Type(() => BatchRetryItemDto)
+  items!: BatchRetryItemDto[];
+}
+
 export class PlanApprovalListDto extends PageDto {
   @Optional() @IsIn(['PENDING', 'HISTORY']) group?: 'PENDING' | 'HISTORY';
   @Optional() @Uuid() planId?: string;

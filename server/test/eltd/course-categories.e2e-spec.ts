@@ -16,7 +16,7 @@ import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
 import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
-import { publishConnection, queueName } from '../../src/eltd/training/publish-queue';
+import { PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
 const password = 'category-fixture-2026';
@@ -784,7 +784,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await http().put(versionPath(resource.id) + '/draft').set('Authorization', editor)
       .send({ revision: 1, title: '队列资料', content: '学习正文', summary: '', estimatedMinutes: 0, fileIds: [] }).expect(200);
     await publish(resource.id).send({ revision: 2 }).expect(200);
-    const [position] = await db!.query('SELECT id FROM positions LIMIT 1');
+    const positionId = randomUUID();
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'queue-job-position','下发作业测试岗位')", [positionId]);
     const [seed] = await db!.query("SELECT password_hash AS passwordHash FROM users WHERE username = 'category-reader'");
     const ids: string[] = [];
     for (const index of [1, 2]) {
@@ -792,7 +793,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES (?,?,?,?)',
         [userId, 'queue-test-' + index, '队列员工 ' + index, seed.passwordHash]);
       await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,created_at)
-        VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(3))`, [employeeId, 'QUEUE-' + index, '队列员工 ' + index, userId, plannerDepartment, position.id]);
+        VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(3))`, [employeeId, 'QUEUE-' + index, '队列员工 ' + index, userId, plannerDepartment, positionId]);
       ids.push(employeeId);
     }
     const selection = { mode: 'EXPLICIT', ids };
@@ -807,8 +808,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     };
     const send = (plan: Awaited<ReturnType<typeof createDraft>>, revision = 2, key = plan.key) => authPost(plan.url + '/direct-publish')
       .set('Idempotency-Key', key).send({ revision, previewId: plan.previewId });
-    const finish = async (jobId: string, expected: string, token = editor) => {
-      const stop = Date.now() + 12000;
+    const finish = async (jobId: string, expected: string, token = editor, timeout = 12000) => {
+      const stop = Date.now() + timeout;
       let last: unknown;
       while (Date.now() < stop) {
         const { body } = await authGet('/api/v1/jobs/' + jobId, token).expect(200);
@@ -829,6 +830,14 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await send(plan, 3, randomUUID()).expect(409).expect(({ body }) => expect(body.data.reason).toBe('STATE_CONFLICT'));
     await authGet('/api/v1/jobs/' + accepted.jobId, reader).expect(404);
     expect(await finish(accepted.jobId, 'SUCCEEDED')).toMatchObject({ attempt: 1, expectedCount: 2, successCount: 2 });
+    await authGet('/api/v1/jobs').query({ planId: plan.id, status: 'SUCCEEDED', pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 1, items: [{ id: accepted.jobId, planName: plan.name, retryable: false }] }));
+    await authGet('/api/v1/jobs', scopedEditor).query({ planId: plan.id }).expect(200)
+      .expect(({ body }) => expect(body.data.total).toBe(0));
+    await authGet('/api/v1/jobs', reader).expect(403);
+    await authGet('/api/v1/jobs/' + accepted.jobId + '/items', scopedEditor).expect(404);
+    await authGet('/api/v1/jobs/' + accepted.jobId + '/items').query({ status: 'SUCCEEDED', pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 2, items: [{ status: 'SUCCEEDED', errorCode: null }] }));
     expect((await authGet(plan.url).expect(200)).body.data).toMatchObject({ status: 'ACTIVE', jobId: accepted.jobId, memberCount: 2 });
     const generated = await db!.query(`SELECT m.employee_id AS employeeId,k.course_version_id AS courseVersionId,lt.status FROM learning_tasks lt
       JOIN template_tasks k ON k.id = lt.template_task_id JOIN learning_instances i ON i.id = lt.instance_id
@@ -849,6 +858,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await send(plan).expect(403);
       await send(plan, 2, randomUUID()).expect(403);
       await send(beforeScopeChange).expect(403);
+      await authGet('/api/v1/jobs').query({ planId: plan.id }).expect(200).expect(({ body }) => expect(body.data.total).toBe(0));
+      await authGet('/api/v1/jobs/' + accepted.jobId + '/items').expect(403);
       expect(await db!.query('SELECT id FROM async_jobs WHERE plan_id = ?', [beforeScopeChange.id])).toEqual([]);
     } finally {
       await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [editorRole.id, managePermission.id]);
@@ -884,6 +895,54 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await send(expiring).expect(200).expect(({ body }) => expect(body.data.jobId).toBe(jobId));
       await authPost('/api/v1/jobs/' + jobId + '/retry').set('Idempotency-Key', randomUUID())
         .send({ expectedAttempt: 1 }).expect(409).expect(({ body }) => expect(body.data.reason).toBe('PUBLISH_DEADLINE_EXCEEDED'));
+      const unclassified = await createDraft(60);
+      const unclassifiedJob = (await send(unclassified).expect(202)).body.data.jobId;
+      // 保留旧作业的未分类错误作为兼容性用例。
+      await db!.transaction(async (tx) => {
+        await tx.query("UPDATE training_plans SET status='PUBLISH_FAILED' WHERE id=?", [unclassified.id]);
+        await tx.query(`UPDATE async_jobs SET status='FAILED',last_error_code='PROCESSING_FAILED',
+          next_dispatch_at=NULL,finished_at=UTC_TIMESTAMP(3) WHERE id=?`, [unclassifiedJob]);
+      });
+      await authGet('/api/v1/jobs').query({ planId: unclassified.id, status: 'FAILED' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: unclassifiedJob, retryable: false, allowedCommands: [] }]));
+      await authPost('/api/v1/jobs/batch-retry').set('Idempotency-Key', randomUUID())
+        .send({ items: [{ jobId: unclassifiedJob, expectedAttempt: 1 }] }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ outcome: 'REJECTED', reason: 'STATE_CONFLICT' }]));
+      const retrying = await createDraft(60);
+      const dispatcherRedis = await app!.get(PublishQueue)['queue']!.client;
+      let retryJob: string;
+      // 仅断开应用的派发连接，保留真实 Redis、Worker 和其他测试连接。
+      dispatcherRedis.disconnect();
+      try {
+        retryJob = (await send(retrying).expect(202)).body.data.jobId;
+        expect(await finish(retryJob, 'FAILED', editor, 20000)).toMatchObject({
+          failureReason: 'DISPATCH_EXHAUSTED', attempt: 1, retryable: true, successCount: 0,
+        });
+        expect(await db!.query('SELECT dispatch_failures FROM async_jobs WHERE id=?', [retryJob]))
+          .toEqual([{ dispatch_failures: 3 }]);
+      } finally {
+        await dispatcherRedis.connect();
+      }
+      await authGet('/api/v1/jobs').query({ planId: retrying.id, status: 'FAILED' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: retryJob, retryable: true, allowedCommands: ['RETRY'] }]));
+      const retryKey = randomUUID();
+      const batch = () => authPost('/api/v1/jobs/batch-retry').set('Idempotency-Key', retryKey);
+      const ready = { jobId: retryJob, expectedAttempt: 1 };
+      await batch().send({ items: [ready, { ...ready, jobId: retryJob.toUpperCase() }] }).expect(422);
+      const items = [ready, { jobId, expectedAttempt: 1 }, { jobId: queued.jobId, expectedAttempt: 1 }];
+      await batch().send({ items }).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([
+        { jobId: retryJob, outcome: 'ACCEPTED', attempt: 2 }, { jobId, outcome: 'REJECTED', reason: 'PUBLISH_DEADLINE_EXCEEDED' },
+        { jobId: queued.jobId, outcome: 'REJECTED', reason: 'NOT_FOUND' },
+      ]));
+      await batch().send({ items }).expect(200)
+        .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ outcome: 'REPLAYED', attempt: 2 }));
+      await batch().send({ items: [{ ...ready, expectedAttempt: 2 }] }).expect(200)
+        .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ outcome: 'REJECTED', reason: 'IDEMPOTENCY_KEY_REUSED' }));
+      await queue.resume();
+      expect(await finish(retryJob, 'SUCCEEDED')).toMatchObject({ successCount: 2, attempt: 2 });
+      expect(await db!.query('SELECT dispatch_failures FROM async_jobs WHERE id=?', [retryJob]))
+        .toEqual([{ dispatch_failures: 0 }]);
+      await queue.pause();
       const interrupted = await createDraft(60);
       const pending = (await send(interrupted).expect(202)).body.data;
       await db!.query("UPDATE async_jobs SET status = 'RUNNING', next_dispatch_at = NULL, started_at = UTC_TIMESTAMP(3) WHERE id = ?", [pending.jobId]);
@@ -906,7 +965,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       expect((await authGet('/api/v1/jobs/' + pending.jobId).expect(200)).body.data)
         .toMatchObject({ status: 'RUNNING', attempt: 1, successCount: 0 });
     } finally { await queue.resume(); await queue.close(); }
-  }, 30000);
+  }, 65000);
 
   it('freezes the checked list and resource in a phased plan, then enforces approval scope, deadlines and one decision per round', async () => {
     const path = '/api/v1/training-plans';

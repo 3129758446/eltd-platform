@@ -117,7 +117,7 @@ async function run() {
       const failureReason = expired ? 'PUBLISH_DEADLINE_EXCEEDED' : 'OPERATOR_TERMINATED';
       if (action === 'requeue') {
         const updated = await tx.query(`UPDATE async_jobs j JOIN training_plans p ON p.id = j.plan_id
-          SET j.status = 'QUEUED', j.attempt = j.attempt + 1,j.started_at = NULL,j.finished_at = NULL,j.last_error_code = NULL,
+          SET j.status = 'QUEUED', j.attempt = j.attempt + 1,j.started_at = NULL,j.finished_at = NULL,j.last_error_code = NULL,j.dispatch_failures = 0,
             j.next_dispatch_at = UTC_TIMESTAMP(3) WHERE j.id = ? AND UTC_TIMESTAMP(3) < p.due_at`, [id]);
         if (!updated.affectedRows) throw new Refusal('PUBLISH_DEADLINE_EXCEEDED');
       } else {

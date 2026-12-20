@@ -26,8 +26,13 @@ type EmployeeFilters = { departments: { id: string; name: string; parentId: stri
 type PlanMember = { id: string; employeeName: string; deptSnapshotName: string; completedCount: number; totalCount: number;
   outcome: 'GRADUATED' | 'NOT_GRADUATED' | null };
 type PublishReceipt = { id: string; jobId: string; jobStatus: string; status: string; revision: number };
-type PublishJob = { id: string; status: string; attempt: number; successCount: number; failedCount: number;
+export type PublishJob = { id: string; planId: string; planName: string; createdAt: string; startedAt: string | null; finishedAt: string | null;
+  status: string; attempt: number; successCount: number; failedCount: number;
   expectedCount: number | null; failureReason: string | null; allowedCommands: string[] };
+type JobItem = { id: string; itemKey: string; status: 'SUCCEEDED' | 'FAILED'; errorCode: string | null; updatedAt: string };
+type RetryItem = { jobId: string; expectedAttempt: number };
+type BatchRetryResult = { jobId: string; outcome: 'ACCEPTED' | 'REPLAYED'; attempt: number; status: string } |
+  { jobId: string; outcome: 'REJECTED'; reason: string; message: string };
 export type SelectionPreview = { previewId: string; count: number; expiresAt: string; sample: Pick<Employee, 'id' | 'displayName' | 'deptId'>[] };
 
 const path = '/api/v1/training-plans';
@@ -108,6 +113,20 @@ const planApi = eltdApi.injectEndpoints({
       query: (id) => ({ url: '/api/v1/jobs/' + id }),
       providesTags: (_result, _error, id) => [{ type: 'PublishJob', id }],
     }),
+    publishJobs: builder.query<Page<PublishJob>, { page: number; status?: string; planId?: string }>({
+      query: (params) => ({ url: '/api/v1/jobs', params }),
+      providesTags: ['Plans', { type: 'PublishJob', id: 'LIST' }],
+    }),
+    publishJobItems: builder.query<Page<JobItem>, { id: string; page: number; status?: 'SUCCEEDED' | 'FAILED'; jobStatus?: string }>({
+      query: ({ id, page, status }) => ({ url: '/api/v1/jobs/' + id + '/items', params: { page, status } }),
+      providesTags: (_result, _error, { id }) => [{ type: 'PublishJob', id }],
+    }),
+    batchRetryPublishJobs: builder.mutation<{ items: BatchRetryResult[] }, { items: RetryItem[]; key: string }>({
+      query: ({ items, key }) => ({ url: '/api/v1/jobs/batch-retry', method: 'POST', data: { items },
+        headers: { 'Idempotency-Key': key } }),
+      // 若响应中断，已提交的条目仍可能成功，刷新作业事实并允许用原键核对。
+      invalidatesTags: (_result, _error, { items }) => ['Plans', ...items.map(({ jobId }) => ({ type: 'PublishJob' as const, id: jobId }))],
+    }),
     retryPublishJob: builder.mutation<PublishJob, { id: string; expectedAttempt: number; key: string }>({
       query: ({ id, key, expectedAttempt }) => ({ url: '/api/v1/jobs/' + id + '/retry', method: 'POST',
         headers: { 'Idempotency-Key': key }, data: { expectedAttempt } }),
@@ -121,6 +140,7 @@ export const {
   usePlanDefinitionOptionsQuery, usePreviewSelectionMutation,
   useSubmitPlanMutation, usePlanApprovalsQuery, useDecidePlanMutation,
   usePublishTrainingPlanMutation, usePublishJobQuery, useRetryPublishJobMutation,
+  usePublishJobsQuery, usePublishJobItemsQuery, useBatchRetryPublishJobsMutation,
   usePlanAssigneeOptionsQuery,
   usePlanEmployeeFiltersQuery, usePlanTransferCandidatesQuery, usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation,
 } = planApi;

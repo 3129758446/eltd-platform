@@ -5,7 +5,7 @@ import { recordAudit } from '../common/audit';
 import { conflict, Department, departmentSql, descendants, forbidden, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { EmployeeSelectionFilterDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto,
   PlanMembersDto, PlanMode, PlanRosterOptionsDto, PlanSelection, PlanSelectionDto, PlanSubmitDto, planStatuses, SelectionPreviewDto,
-  TransferPlanOwnerDto } from './plan.dto';
+  PublishJobItemsDto, PublishJobsDto, TransferPlanOwnerDto } from './plan.dto';
 import { availableCourseVersion } from './template.service';
 
 const manage = 'training:plan:create';
@@ -710,23 +710,97 @@ export class PlanService {
     return { replay: false, result: this.publishReceipt(await this.loadPlan(access, id), await this.findJob(access, jobId)) };
   }
 
-  async job(access: OrganizationAccess, id: string) {
+  requireJobAccess(access: OrganizationAccess) {
+    return access.departments(manage);
+  }
+
+  async jobs(access: OrganizationAccess, { page = 1, pageSize = 20, planId, status }: PublishJobsDto) {
+    const scope = await this.requireJobAccess(access);
+    if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
+    const from = `FROM async_jobs j JOIN training_plans p ON p.id=j.plan_id
+      WHERE j.type='PLAN_PUBLISH' AND p.owner_id=?${planId ? ' AND p.id=?' : ''}${status ? ' AND j.status=?' : ''}
+      ${scope ? `AND NOT EXISTS (SELECT 1 FROM plan_members m JOIN employees e ON e.id=m.employee_id
+        WHERE m.plan_id=p.id AND e.dept_id NOT IN (?))` : ''}`;
+    const args = [access.actorId, ...(planId ? [planId] : []), ...(status ? [status] : []), ...(scope ? [[...scope]] : [])];
+    const fields = jobFields.split(',').map((field) => 'j.' + field.trim()).join(',');
+    type ListJob = JobRecord & { planName: string; mode: PlanMode; planStatus: Plan['status']; revision: number; dueAt: Date | null };
+    const [[{ total }], rows, now]: [[{ total: number }], ListJob[], Date] = await Promise.all([
+      access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
+      access.tx.query(`SELECT ${fields},p.name AS planName,p.mode,p.status AS planStatus,p.revision,p.due_at AS dueAt
+        ${from} ORDER BY j.created_at DESC,j.id LIMIT ? OFFSET ?`, [...args, pageSize, (page - 1) * pageSize]),
+      this.now(access),
+    ]);
+    const retryCandidates = rows.filter((row) => this.canRetryJob(row, { ...row, status: row.planStatus }, now));
+    const retryScopes = new Map<PlanMode, Scope | undefined>();
+    for (const mode of new Set(retryCandidates.map((row) => row.mode))) {
+      retryScopes.set(mode, await this.retryScope(access, mode));
+    }
+    const scopedPlans = new Map(retryCandidates.filter(({ mode }) => retryScopes.get(mode) instanceof Set)
+      .map(({ planId: id, mode }) => [id, retryScopes.get(mode)]));
+    const scopedIds = [...scopedPlans.keys()];
+    const targets: { planId: string; deptId: string }[] = scopedIds.length ? await access.tx.query(`
+      SELECT DISTINCT m.plan_id AS planId,e.dept_id AS deptId FROM plan_members m
+      JOIN employees e ON e.id=m.employee_id WHERE m.plan_id IN (?)`, [scopedIds]) : [];
+    const blocked = new Set<string>();
+    for (const { planId: id, deptId } of targets) {
+      if (!scopedPlans.get(id)?.has(deptId)) blocked.add(id);
+    }
+    const candidates = new Set(retryCandidates.map(({ id }) => id));
+    const items = rows.map(({ mode, planStatus: _planStatus, revision: _revision, dueAt: _dueAt, ...job }) =>
+      this.jobView(job, candidates.has(job.id) && retryScopes.get(mode) !== undefined && !blocked.has(job.planId)));
+    return { items, total: Number(total), page, pageSize };
+  }
+
+  async jobItems(access: OrganizationAccess, id: string, { status, page, pageSize }: PublishJobItemsDto) {
+    await this.requireOwnedJob(access, id);
+    const filter = new ListFilter({}, []);
+    filter.add('job_id=?', id);
+    if (status) filter.add('status=?', status);
+    return filter.page(access.tx, 'id,item_key AS itemKey,status,error_code AS errorCode,updated_at AS updatedAt',
+      'job_items', 'updated_at DESC', { page, pageSize });
+  }
+
+  private async requireOwnedJob(access: OrganizationAccess, id: string) {
     const job = await this.findJob(access, id);
     const plan = await this.loadPlan(access, job.planId);
     if (plan.ownerId !== access.actorId) notFound();
-    await this.requireFrozenScope(access, plan.id, await access.departments(manage));
-    const permission = plan.mode === 'QUICK' ? directPublishPermission : publishPermission;
+    await this.requireFrozenScope(access, plan.id, await this.requireJobAccess(access));
+    return { job, plan };
+  }
+
+  async job(access: OrganizationAccess, id: string) {
+    const { job, plan } = await this.requireOwnedJob(access, id);
     let mayRetry = false;
-    if (plan.status === 'PUBLISH_FAILED' && this.isRecoverable(job) && job.attempt < 4294967295 && plan.revision <= 4294967293
-      && process.env.ELTD_REDIS_URL?.trim() && plan.dueAt && plan.dueAt > await this.now(access)) {
+    if (this.canRetryJob(job, plan, await this.now(access))) {
+      const scope = await this.retryScope(access, plan.mode);
       try {
-        await this.requireFrozenScope(access, plan.id, await access.departments(permission));
-        mayRetry = true;
+        if (scope !== undefined) {
+          await this.requireFrozenScope(access, plan.id, scope);
+          mayRetry = true;
+        }
       } catch (error) {
         if (!(error instanceof HttpException) || error.getStatus() !== 403) throw error;
       }
     }
+    return this.jobView({ ...job, planName: plan.name }, mayRetry);
+  }
+
+  private jobView(job: JobRecord & { planName: string }, mayRetry: boolean) {
     return { ...job, retryable: mayRetry, allowedCommands: mayRetry ? ['RETRY'] : [] };
+  }
+
+  private canRetryJob(job: JobRecord, plan: Pick<Plan, 'status' | 'revision' | 'dueAt'>, now: Date) {
+    return plan.status === 'PUBLISH_FAILED' && this.isRecoverable(job) && job.attempt < 4294967295 && plan.revision <= 4294967293
+      && Boolean(process.env.ELTD_REDIS_URL?.trim() && plan.dueAt && plan.dueAt > now);
+  }
+
+  private async retryScope(access: OrganizationAccess, mode: PlanMode) {
+    try {
+      return await access.departments(mode === 'QUICK' ? directPublishPermission : publishPermission);
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() !== 403) throw error;
+      return undefined;
+    }
   }
 
   async retry(access: OrganizationAccess, id: string, expectedAttempt: number, key: string, requestId: string) {
@@ -747,7 +821,7 @@ export class PlanService {
       WHERE id = ? AND UTC_TIMESTAMP(3) < due_at`, [plan.id]);
     if (!changed.affectedRows) this.requirePublishDeadline(plan, await this.now(access), id);
     if (!changed.affectedRows) conflict('计划状态已变更');
-    await access.tx.query(`UPDATE async_jobs SET status = 'RETRY_PENDING',attempt = attempt + 1,last_error_code = NULL,
+    await access.tx.query(`UPDATE async_jobs SET status = 'RETRY_PENDING',attempt = attempt + 1,last_error_code = NULL,dispatch_failures = 0,
       started_at = NULL,finished_at = NULL,next_dispatch_at = UTC_TIMESTAMP(3) WHERE id = ?`, [id]);
     await this.recordIdempotency(access, 'RETRY_PUBLISH', id, key, payload, id);
     await recordAudit(access, requestId, 'RETRY_PUBLISH', 'JOB', id, { planId: plan.id, attempt: job.attempt + 1 });
@@ -791,7 +865,8 @@ export class PlanService {
   }
 
   private isRecoverable(job: JobRecord) {
-    return job.status === 'FAILED' && ['PROCESSING_FAILED','TRANSIENT_DEPENDENCY_FAILURE','DISPATCH_EXHAUSTED'].includes(job.failureReason ?? '');
+    // 未分类的处理失败需要先排查，普通重试只接收已明确可恢复的失败原因。
+    return job.status === 'FAILED' && ['TRANSIENT_DEPENDENCY_FAILURE','DISPATCH_EXHAUSTED'].includes(job.failureReason ?? '');
   }
 
   private requirePublishDeadline(plan: Plan, now: Date, jobId?: string) {

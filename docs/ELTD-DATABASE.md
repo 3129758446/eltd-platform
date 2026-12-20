@@ -163,7 +163,7 @@ CHECK ((status = 'CLOSED') = (closed_at IS NOT NULL))
 
 到期扫描用计划 `(status,due_at,id)` 索引限定 PUBLISHING，再查其唯一发布作业。该扫描是 P0 的业务截止收敛。自动识别任意失联 Worker、租约和多副本调度仍属于 P1。
 
-派发扫描只自动创建 QUEUED/RETRY_PENDING 的缺失 Redis 记录。RUNNING 缺失派发且尚未到期时，保留数据库状态与检查点，由受控恢复命令递增 attempt 后重派。
+派发扫描只自动创建 QUEUED/RETRY_PENDING 的缺失 Redis 记录。每次 Redis 派发访问失败后，在计划及作业锁内核对轮次、截止时间和作业状态。未开始执行的同一轮次累计三次失败后，计划进入 `PUBLISH_FAILED`，作业以 `DISPATCH_EXHAUSTED` 终结并写入审计。`async_jobs.dispatch_failures` 持久化计数，新轮次清零。已截止时以 `PUBLISH_DEADLINE_EXCEEDED` 终结。RUNNING 缺失派发且尚未到期时，保留数据库状态与检查点，由受控恢复命令递增 attempt 后重派。
 
 ### 受控 CLI 设计
 

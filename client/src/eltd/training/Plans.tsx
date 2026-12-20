@@ -12,6 +12,7 @@ import {
 import type { Draft, PlanDetail, PlanMode, PlanSelection } from '../api/plans';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { PlanEmployeePicker } from './PlanEmployeePicker';
+import { failureLabels, jobStatuses } from './publish-job-labels';
 
 const root = '/admin/plans';
 const modes: { value: PlanMode; label: string }[] = [
@@ -19,14 +20,6 @@ const modes: { value: PlanMode; label: string }[] = [
 ];
 const statuses: Record<string, string> = { DRAFT: '草稿', PENDING: '待审批', APPROVED: '已批准',
   PUBLISHING: '下发中', ACTIVE: '已激活', PUBLISH_FAILED: '下发失败', CLOSED: '已关闭', CANCELLED: '已取消' };
-const jobStatuses: Record<string, string> = {
-  QUEUED: '等待下发', RETRY_PENDING: '等待重试', RUNNING: '正在生成学习任务', SUCCEEDED: '下发完成', FAILED: '下发失败',
-};
-const failureLabels: Record<string, string> = {
-  PUBLISH_DEADLINE_EXCEEDED: '培训已到截止时间', OPERATOR_TERMINATED: '运维已终止下发',
-  PROCESSING_FAILED: '生成学习任务时发生错误', INTEGRITY_MISMATCH: '学习任务完整性检查失败',
-  TRANSIENT_DEPENDENCY_FAILURE: '依赖服务暂时不可用', DISPATCH_EXHAUSTED: '队列派发失败',
-};
 const actions = { SUBMIT: '提交审批', APPROVE: '通过', REJECT: '驳回', WITHDRAW: '撤回' };
 
 function useCommandKey() {
@@ -349,6 +342,7 @@ function PublishProgress({ id, onStatus }: { id: string; onStatus: (status: stri
   }, [onStatus, status]);
   return <Card title="下发进度" loading={query.isLoading}>
     <Space orientation="vertical">
+      {job && <Link to={'/admin/jobs/' + id}>查看作业详情</Link>}
       <PlanError error={query.error ?? retryState.error} />
       <Button disabled={query.isFetching || retryState.isLoading} onClick={() => { void query.refetch(); }}>刷新下发进度</Button>
       {job && <>

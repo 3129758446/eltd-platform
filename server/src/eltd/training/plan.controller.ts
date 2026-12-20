@@ -1,11 +1,12 @@
-import { Body, Controller, Get, Headers, HttpCode, Param, Post, Put, Query, Res, UsePipes } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpException, Param, Post, Put, Query, Res, UsePipes } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Response } from 'express';
 import { success } from '../auth/auth.errors';
 import { canonicalId, eltdValidation } from '../common/request-validation';
-import { OrganizationTransactions } from '../organization/organization-access';
-import { PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto, PlanMembersDto,
-  PlanReasonDto, PlanRevisionDto, PlanRosterOptionsDto, PlanSubmitDto, RetryPublishDto, SelectionPreviewDto, TransferPlanOwnerDto } from './plan.dto';
+import { OrganizationTransactions, validate } from '../organization/organization-access';
+import { BatchRetryPublishDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto,
+  PlanListDto, PlanMembersDto, PlanReasonDto, PlanRevisionDto, PlanRosterOptionsDto, PlanSubmitDto, PublishJobItemsDto,
+  PublishJobsDto, RetryPublishDto, SelectionPreviewDto, TransferPlanOwnerDto } from './plan.dto';
 import { PlanService } from './plan.service';
 
 @Controller('api/v1')
@@ -126,6 +127,39 @@ export class PlanController {
     const requestId = randomUUID();
     const command = await this.work.run(auth, true, (access) => this.plans.publish(access, id, dto.revision, key, requestId, dto.previewId));
     response.status(command.replay ? 200 : 202).json(success(command.result, requestId));
+  }
+
+  @Get('jobs')
+  async jobs(@Headers('authorization') auth: string | undefined, @Query() query: PublishJobsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.jobs(access, query)));
+  }
+
+  @Get('jobs/:id/items')
+  async jobItems(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Query() query: PublishJobItemsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.jobItems(access, id, query)));
+  }
+
+  @Post('jobs/batch-retry')
+  @HttpCode(200)
+  async batchRetry(@Headers('authorization') auth: string | undefined, @Headers('idempotency-key') key: string,
+    @Body() dto: BatchRetryPublishDto) {
+    await this.work.run(auth, false, (access) => this.plans.requireJobAccess(access));
+    validate(typeof key === 'string' && /^[!-~]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
+    const items: ({ jobId: string; outcome: 'ACCEPTED' | 'REPLAYED'; attempt: number; status: string } |
+      { jobId: string; outcome: 'REJECTED'; reason: string; message: string })[] = [];
+    // 逐条独立提交，某个作业的权限或状态变化不会回滚其余已受理的作业。
+    for (const { jobId, expectedAttempt } of dto.items) {
+      try {
+        const { replay, result } = await this.work.run(auth, true,
+          (access) => this.plans.retry(access, jobId, expectedAttempt, key, randomUUID()));
+        items.push({ jobId, outcome: replay ? 'REPLAYED' : 'ACCEPTED', attempt: result.attempt, status: result.status });
+      } catch (error) {
+        if (!(error instanceof HttpException) || ![401, 403, 404, 409, 422, 503].includes(error.getStatus())) throw error;
+        const failure = error.getResponse() as { msg: string; data: { reason: string } };
+        items.push({ jobId, outcome: 'REJECTED', reason: failure.data.reason, message: failure.msg });
+      }
+    }
+    return success({ items });
   }
 
   @Get('jobs/:id')

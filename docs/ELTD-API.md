@@ -149,7 +149,9 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | GET `/reviews` · GET `/submissions/:id` | 按计划和分组读取和当前导师相关的待审、到期、通过、退回、历史及详情 |
 | GET `/reviews/plan-options` | 分页返回 `{items:[{id,name}],total,page,pageSize}`，可用 `keyword` 按计划名称搜索，最长 120 个字符。候选项来自当前导师及部门权限内存在实践提交的已生效或已关闭计划，覆盖所有审核分组 |
 | POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`。通过时 `reason` 可省略或为 `null`，退回时必填非空原因。仅最新合法提交可审 |
-| GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度；普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED，返回 202、原 jobId 和新 attempt |
+| GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度。普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED。首次返回 202 和原作业 ID、新轮次，重放返回 200 和作业当前状态 |
+| GET `/jobs` · GET `/jobs/:id/items` | 列表支持状态、计划和分页，当前类型为 `PLAN_PUBLISH`。详情和列表含 `planName`。检查点按执行结果分页，返回成员记录标识、结果、错误码和更新时间。三个读接口均按当前负责人及冻结成员所属部门复验 |
+| POST `/jobs/batch-retry` | `Idempotency-Key` 与 1–20 个不同的 `{jobId,expectedAttempt}`。返回 HTTP 200 和同顺序的逐项 `ACCEPTED`、`REPLAYED` 或 `REJECTED`。成功项含当前 `attempt,status`，拒绝项含 `reason,message`。每项独立事务；同一键按作业和尝试轮次核对 |
 
 员工学习权限由启用的员工账号绑定和已激活的本人计划共同确定。导师须有 `practice:review` 且为该员工当前分配的导师，部门范围按员工当前归属复验。关闭计划须为负责人并具备 `training:plan:close`，且覆盖全部冻结成员的当前部门。实践附件经 `POST /files` 上传并指定 `PRACTICE_ATTACHMENT`。未绑定至提交的实践附件在 24 小时后失效，绑定后的读取按当前员工归属或导师授权校验。
 
