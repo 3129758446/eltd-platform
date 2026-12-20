@@ -163,7 +163,7 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | --- | --- |
 | GET `/training-plans/transfer-candidates` · GET `/training-plans/:id/owner-options` | 独立接管权限下按名称分页查找符合接管条件的计划及目标账号。空草稿要求全组织接管权限 |
 | POST `/training-plans/:id/transfer-owner` | `revision,newOwnerId,reason`。原负责人须失权。目标账号须启用，并具备计划管理权限和当前状态所需操作权限。ACTIVE 需要关闭归档权限，其余可接管状态需要对应模式的下发权限。两项权限各自覆盖全部目标。待审或已批准计划排除本轮审核人及有效批准人。更新 owner、revision、审计并返回当前操作者的 `allowedCommands` |
-| POST `/training-plans/:id/cancel` | `revision,reason`。仅 DRAFT/PENDING/APPROVED 或已确认无运行作业的终态发布失败。取消后禁止重试或生成结果 |
+| POST `/training-plans/:id/cancel` | `revision,reason`，原因去除首尾空白后为 1–500 字符。仅限拥有 `training:plan:cancel` 且具备对应人员范围的计划负责人。DRAFT/PENDING/APPROVED 必须尚未产生下发作业，PUBLISH_FAILED 必须关联终态 FAILED 作业。成功返回 CANCELLED 的 PlanDetail，含 `cancellationReason`；记审计并保留历史、冻结名单和作业。撤回后取消草稿时，历史名单按原冻结成员的当前部门单独授权。状态或版本冲突返回 409，取消后禁止发起新下发或重试 |
 | POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。ACTIVE、未结业、在审核窗口结束前，重新鉴权；历史审核人不变 |
 | GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |
 | GET `/workbench/todos` · GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |

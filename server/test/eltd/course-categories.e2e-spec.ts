@@ -107,7 +107,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const read = ['resource:read'];
     const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read',
       'training:template:read', 'training:template:manage', 'training:template:publish', 'training:plan:create',
-      'training:plan:publish', 'training:plan:direct-publish', 'training:plan:close'];
+      'training:plan:publish', 'training:plan:direct-publish', 'training:plan:close', 'training:plan:cancel'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
     scopedEditor = await createSession('category-scoped', manage, true);
@@ -839,6 +839,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet('/api/v1/jobs/' + accepted.jobId + '/items').query({ status: 'SUCCEEDED', pageSize: 1 }).expect(200)
       .expect(({ body }) => expect(body.data).toMatchObject({ total: 2, items: [{ status: 'SUCCEEDED', errorCode: null }] }));
     expect((await authGet(plan.url).expect(200)).body.data).toMatchObject({ status: 'ACTIVE', jobId: accepted.jobId, memberCount: 2 });
+    const cancel = (url: string, revision: number) => authPost(url + '/cancel').send({ revision, reason: '停止本次培训' });
+    await cancel(plan.url, (await authGet(plan.url)).body.data.revision).expect(409);
     const generated = await db!.query(`SELECT m.employee_id AS employeeId,k.course_version_id AS courseVersionId,lt.status FROM learning_tasks lt
       JOIN template_tasks k ON k.id = lt.template_task_id JOIN learning_instances i ON i.id = lt.instance_id
       JOIN plan_members m ON m.id = i.plan_member_id WHERE m.plan_id = ? ORDER BY m.employee_id`, [plan.id]);
@@ -867,6 +869,15 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const queue = new Queue(queueName, { prefix: schema, connection: { ...publishConnection(redisTestUrl!), commandTimeout: 2500 } });
     try {
       await queue.pause();
+      const competing = await createDraft(60);
+      const race = await Promise.all([cancel(competing.url, 2), send(competing)]);
+      if (race[0].status === 200) {
+        expect(race[1].status).toBe(409);
+        expect(await db!.query('SELECT id FROM async_jobs WHERE plan_id=?', [competing.id])).toEqual([]);
+      } else {
+        expect(race.map(({ status }) => status)).toEqual([409, 202]);
+        expect((await authGet(competing.url)).body.data.status).toBe('PUBLISHING');
+      }
       const transferring = await createDraft(60);
       const queued = (await send(transferring).expect(202)).body.data;
       const [publishPermission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:direct-publish'");
@@ -909,22 +920,38 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .send({ items: [{ jobId: unclassifiedJob, expectedAttempt: 1 }] }).expect(200)
         .expect(({ body }) => expect(body.data.items).toMatchObject([{ outcome: 'REJECTED', reason: 'STATE_CONFLICT' }]));
       const retrying = await createDraft(60);
+      const competingRetry = await createDraft(60);
       const dispatcherRedis = await app!.get(PublishQueue)['queue']!.client;
       let retryJob: string;
+      let competingRetryJob: string;
       // 仅断开应用的派发连接，保留真实 Redis、Worker 和其他测试连接。
       dispatcherRedis.disconnect();
       try {
         retryJob = (await send(retrying).expect(202)).body.data.jobId;
+        competingRetryJob = (await send(competingRetry).expect(202)).body.data.jobId;
         expect(await finish(retryJob, 'FAILED', editor, 20000)).toMatchObject({
           failureReason: 'DISPATCH_EXHAUSTED', attempt: 1, retryable: true, successCount: 0,
         });
         expect(await db!.query('SELECT dispatch_failures FROM async_jobs WHERE id=?', [retryJob]))
           .toEqual([{ dispatch_failures: 3 }]);
+        expect(await finish(competingRetryJob, 'FAILED', editor, 20000)).toMatchObject({
+          failureReason: 'DISPATCH_EXHAUSTED', attempt: 1, retryable: true,
+        });
       } finally {
         await dispatcherRedis.connect();
       }
       await authGet('/api/v1/jobs').query({ planId: retrying.id, status: 'FAILED' }).expect(200)
         .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: retryJob, retryable: true, allowedCommands: ['RETRY'] }]));
+      const { revision } = (await authGet(competingRetry.url).expect(200)).body.data;
+      const retryRace = await Promise.all([cancel(competingRetry.url, revision), authPost('/api/v1/jobs/' + competingRetryJob + '/retry')
+        .set('Idempotency-Key', randomUUID()).send({ expectedAttempt: 1 })]);
+      if (retryRace[0].status === 200) {
+        expect(retryRace[1].status).toBe(409);
+        expect((await authGet('/api/v1/jobs/' + competingRetryJob)).body.data).toMatchObject({ status: 'FAILED', attempt: 1 });
+      } else {
+        expect(retryRace.map(({ status }) => status)).toEqual([409, 202]);
+        expect((await authGet(competingRetry.url)).body.data.status).toBe('PUBLISHING');
+      }
       const retryKey = randomUUID();
       const batch = () => authPost('/api/v1/jobs/batch-retry').set('Idempotency-Key', retryKey);
       const ready = { jobId: retryJob, expectedAttempt: 1 };
@@ -938,6 +965,20 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ outcome: 'REPLAYED', attempt: 2 }));
       await batch().send({ items: [{ ...ready, expectedAttempt: 2 }] }).expect(200)
         .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ outcome: 'REJECTED', reason: 'IDEMPOTENCY_KEY_REUSED' }));
+      const expiredPlan = (await authGet(expiring.url).expect(200)).body.data;
+      expect(expiredPlan.allowedCommands).toContain('CANCEL');
+      await cancel(expiring.url, expiredPlan.revision).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+        status: 'CANCELLED', cancellationReason: '停止本次培训', jobId, memberCount: 2, allowedCommands: [],
+      }));
+      await authGet('/api/v1/jobs/' + jobId).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+        status: 'FAILED', failureReason: 'PUBLISH_DEADLINE_EXCEEDED', retryable: false, attempt: 1,
+      }));
+      await send(expiring).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', jobId }));
+      await send(expiring, 2, randomUUID()).expect(409).expect(({ body }) => expect(body.data.reason).toBe('STATE_CONFLICT'));
+      await authPost('/api/v1/jobs/' + jobId + '/retry').set('Idempotency-Key', randomUUID()).send({ expectedAttempt: 1 })
+        .expect(409).expect(({ body }) => expect(body.data.reason).toBe('STATE_CONFLICT'));
+      expect(await db!.query(`SELECT r.id FROM training_results r JOIN learning_instances i ON i.id=r.instance_id
+        JOIN plan_members m ON m.id=i.plan_member_id WHERE m.plan_id=?`, [expiring.id])).toEqual([]);
       await queue.resume();
       expect(await finish(retryJob, 'SUCCEEDED')).toMatchObject({ successCount: 2, attempt: 2 });
       expect(await db!.query('SELECT dispatch_failures FROM async_jobs WHERE id=?', [retryJob]))
@@ -966,6 +1007,35 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .toMatchObject({ status: 'RUNNING', attempt: 1, successCount: 0 });
     } finally { await queue.resume(); await queue.close(); }
   }, 65000);
+
+  it('cancels a draft once with independent permission, revision and a durable reason', async () => {
+    const plans = '/api/v1/training-plans';
+    const draft = (await authPost(plans).send({ name: '待取消草稿', mode: 'QUICK' }).expect(201)).body.data;
+    const path = plans + '/' + draft.id;
+    const cancel = (revision: number, reason: string, token = editor) => authPost(path + '/cancel', token).send({ revision, reason });
+    expect(draft.allowedCommands).toContain('CANCEL');
+    await cancel(1, ' ', editor).expect(422);
+    await cancel(1, '非负责人', scopedEditor).expect(404);
+    await cancel(2, '过时修订').expect(409).expect(({ body }) => expect(body.data.reason).toBe('VERSION_CONFLICT'));
+    const [role] = await db!.query("SELECT id FROM roles WHERE code='category-editor'");
+    const [permission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:cancel'");
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [role.id, permission.id]);
+    try {
+      await authGet(path).expect(200).expect(({ body }) => expect(body.data.allowedCommands).not.toContain('CANCEL'));
+      await cancel(1, '缺少取消权限').expect(403);
+    } finally {
+      await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [role.id, permission.id]);
+    }
+    const commands = await Promise.all([cancel(1, '  计划调整  '), cancel(1, '  计划调整  ')]);
+    expect(commands.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const accepted = commands.find(({ status }) => status === 200)!.body;
+    expect(accepted.data).toMatchObject({ status: 'CANCELLED', revision: 2, cancellationReason: '计划调整', draft: null, allowedCommands: [] });
+    await authGet(path).expect(200).expect(({ body }) => expect(body.data).toEqual(accepted.data));
+    await cancel(2, '终态不再执行').expect(409);
+    const logs = await db!.query(`SELECT request_id AS requestId,safe_detail AS detail FROM audit_logs
+      WHERE resource_id=? AND action='TRAINING_PLAN_CANCEL'`, [draft.id]);
+    expect(logs).toEqual([{ requestId: accepted.requestId, detail: { previousStatus: 'DRAFT', reason: '计划调整', jobId: null } }]);
+  });
 
   it('freezes the checked list and resource in a phased plan, then enforces approval scope, deadlines and one decision per round', async () => {
     const path = '/api/v1/training-plans';
@@ -1036,6 +1106,58 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await db!.query('UPDATE training_plans SET name = ? WHERE id = ?', [plan.name, plan.id]);
     const second = (await submit(6, await previewFor(6)).expect(200)).body.data;
     expect(second.approvals.map(({ action }: { action: string }) => action)).toEqual(['SUBMIT','REJECT','SUBMIT']);
+    const other = (await authPost(path).send({ name: '批准后取消', mode: 'PHASED' }).expect(201)).body.data;
+    const otherUrl = path + '/' + other.id;
+    await http().put(otherUrl + '/draft').set('Authorization', editor).send({ ...draft, name: other.name, revision: 1, approverId: approver.id }).expect(200);
+    const otherPreview = (await authPost('/api/v1/employees/selection-preview')
+      .send({ planId: other.id, revision: 2, selection }).expect(200)).body.data.previewId;
+    await authPost(otherUrl + '/submit').send({ revision: 2, previewId: otherPreview }).expect(200);
+    await authPost(otherUrl + '/approve', approverOnly).send({ revision: 3 }).expect(200);
+    const [ownerRole] = await db!.query("SELECT id FROM roles WHERE code='category-editor'");
+    const [cancelPermission] = await db!.query("SELECT id FROM permissions WHERE code='training:plan:cancel'");
+    const limitedRole = randomUUID(), limitedGrant = randomUUID();
+    await db!.query("INSERT INTO roles (id,code,name) VALUES (?, 'cancel-scope-test', '取消权限隔离')", [limitedRole]);
+    await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [limitedRole, cancelPermission.id]);
+    await db!.query('INSERT INTO user_roles (id,user_id,role_id) VALUES (?,?,?)', [limitedGrant, owner.id, limitedRole]);
+    await db!.query("INSERT INTO role_scopes (id,user_role_id,scope_type,department_id) VALUES (?,?,'DEPARTMENT',?)",
+      [randomUUID(), limitedGrant, plannerDepartment]);
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [ownerRole.id, cancelPermission.id]);
+    try {
+      await authGet(otherUrl).expect(200).expect(({ body }) => expect(body.data.allowedCommands).not.toContain('CANCEL'));
+      await authPost(otherUrl + '/cancel').send({ revision: 4, reason: '范围外取消被拒绝' }).expect(403);
+    } finally {
+      await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [ownerRole.id, cancelPermission.id]);
+    }
+    await authPost(otherUrl + '/cancel').send({ revision: 4, reason: '批准后取消' }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', cancellationReason: '批准后取消',
+        memberCount: 1, approvals: [{ action: 'SUBMIT' }, { action: 'APPROVE' }] }));
+
+    const withdrawn = (await authPost(path).send({ name: '撤回后取消', mode: 'PHASED' }).expect(201)).body.data;
+    const withdrawnUrl = path + '/' + withdrawn.id;
+    const saveWithdrawn = (revision: number, selected: typeof selection | null) => http().put(withdrawnUrl + '/draft').set('Authorization', editor)
+      .send({ ...draft, name: withdrawn.name, revision, selection: selected, approverId: approver.id });
+    await saveWithdrawn(1, selection).expect(200);
+    const withdrawnPreview = (await authPost('/api/v1/employees/selection-preview')
+      .send({ planId: withdrawn.id, revision: 2, selection }).expect(200)).body.data.previewId;
+    await authPost(withdrawnUrl + '/submit').send({ revision: 2, previewId: withdrawnPreview }).expect(200);
+    await authPost(withdrawnUrl + '/withdraw').send({ revision: 3, reason: '调整当前名单' }).expect(200);
+    await saveWithdrawn(4, null).expect(200);
+    await authGet(withdrawnUrl + '/members').expect(200).expect(({ body }) => expect(body.data.total).toBe(0));
+    await authPost(withdrawnUrl + '/cancel').send({ revision: 5, reason: '撤回后取消' }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', memberCount: 1 }));
+    const readHistoricalMembers = () => authGet(withdrawnUrl + '/members');
+    await readHistoricalMembers().expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      total: 1, items: [{ employeeId, completedCount: 0, totalCount: 0 }],
+    }));
+    const [ownerScope] = await db!.query(`SELECT s.id FROM role_scopes s JOIN user_roles ur ON ur.id=s.user_role_id
+      WHERE ur.user_id=? AND ur.role_id=? AND s.scope_type='ALL'`, [owner.id, ownerRole.id]);
+    await db!.query("UPDATE role_scopes SET scope_type='DEPARTMENT',department_id=? WHERE id=?", [plannerDepartment, ownerScope.id]);
+    try {
+      await authGet(withdrawnUrl).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', memberCount: 0 }));
+      await readHistoricalMembers().expect(403);
+    } finally {
+      await db!.query("UPDATE role_scopes SET scope_type='ALL',department_id=NULL WHERE id=?", [ownerScope.id]);
+    }
     await unpublish(resource.id).send({ revision: 3, reason: '课程更新' }).expect(200);
     const decide = () => authPost(url + '/approve', approverOnly).send({ revision: 7 });
     const responses = await Promise.all([decide(), decide()]);
@@ -1047,6 +1169,11 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
     await authGet('/api/v1/plan-approvals', approverOnly).query({ group: 'PENDING' }).expect(200)
       .expect(({ body }) => expect(body.data.items).toEqual([]));
+    const pending = (await authGet(url).expect(200)).body.data;
+    await authPost(url + '/cancel').send({ revision: pending.revision, reason: '审批窗口已关闭' }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'CANCELLED', approvals: pending.approvals, memberCount: 1 }));
+    await authGet(url + '/members', approverOnly).expect(200)
+      .expect(({ body }) => expect(body.data.items[0].employeeId).toBe(employeeId));
   });
 
   it('freezes template versions, copies stable definitions to new IDs, and detects course downlisting', async () => {

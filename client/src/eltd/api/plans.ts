@@ -17,7 +17,7 @@ export type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'due
 type Approval = { id: string; action: 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW'; reason: string | null; createdAt: string };
 export type PlanDetail = PlanSummary & {
   draft: Draft | null; approvals: Approval[]; memberCount: number; templateVersionId: string | null; jobId: string | null;
-  approverId: string | null;
+  approverId: string | null; cancellationReason: string | null;
 };
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
 type Definition = { id: string; title: string; versionNo: number };
@@ -77,6 +77,10 @@ const planApi = eltdApi.injectEndpoints({
     transferPlanOwner: builder.mutation<PlanDetail, { id: string; revision: number; newOwnerId: string; reason: string }>({
       query: ({ id, ...data }) => ({ url: path + '/' + id + '/transfer-owner', method: 'POST', data }),
       invalidatesTags: (_result, error) => error ? [] : ['Plans'],
+    }),
+    cancelTrainingPlan: builder.mutation<PlanDetail, { id: string; revision: number; reason: string }>({
+      query: ({ id, ...data }) => ({ url: path + '/' + id + '/cancel', method: 'POST', data }),
+      invalidatesTags: ['Plans', 'PublishJob'],
     }),
     planDefinitionOptions: builder.query<Page<Definition>, OptionQuery & { id: string }>({
       query: ({ id, ...params }) => ({ url: path + '/' + id + '/definition-options', params }),
@@ -143,5 +147,6 @@ export const {
   usePublishJobsQuery, usePublishJobItemsQuery, useBatchRetryPublishJobsMutation,
   usePlanAssigneeOptionsQuery,
   usePlanEmployeeFiltersQuery, usePlanTransferCandidatesQuery, usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation,
+  useCancelTrainingPlanMutation,
 } = planApi;
 export const usePublishJobState = planApi.endpoints.publishJob.useQueryState;

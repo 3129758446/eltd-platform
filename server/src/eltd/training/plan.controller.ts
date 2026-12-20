@@ -106,6 +106,13 @@ export class PlanController {
     return success(await this.work.run(auth, true, (access) => this.plans.decide(access, id, dto.revision, 'WITHDRAW', dto.reason)));
   }
 
+  @Post('training-plans/:id/cancel')
+  @HttpCode(200)
+  async cancel(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Body() dto: PlanReasonDto) {
+    const requestId = randomUUID();
+    return success(await this.work.run(auth, true, (access) => this.plans.cancel(access, id, dto, requestId)), requestId);
+  }
+
   @Post('training-plans/:id/transfer-owner')
   @HttpCode(200)
   async transferOwner(@Headers('authorization') auth: string | undefined, @Param('id', canonicalId) id: string, @Body() dto: TransferPlanOwnerDto) {

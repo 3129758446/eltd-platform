@@ -7,7 +7,7 @@ import {
   useCreatePlanMutation, useDecidePlanMutation, useLazyPlanQuery, usePlanApprovalsQuery, usePlanAssigneeOptionsQuery, usePlanDefinitionOptionsQuery,
   usePlanMembersQuery, usePlanOwnerOptionsQuery, usePlansQuery, usePlanTransferCandidatesQuery, usePreviewSelectionMutation, usePublishJobQuery, usePublishJobState,
   usePublishTrainingPlanMutation, useRetryPublishJobMutation, useSavePlanDraftMutation, useSubmitPlanMutation,
-  useTransferPlanOwnerMutation,
+  useTransferPlanOwnerMutation, useCancelTrainingPlanMutation,
 } from '../api/plans';
 import type { Draft, PlanDetail, PlanMode, PlanSelection } from '../api/plans';
 import { WorkspaceDraftContext } from '../workspace-draft';
@@ -114,6 +114,35 @@ function AssigneeSelect({ id, planId, revision, kind, label, disabled, value, on
   </>;
 }
 
+function CancelPlan({ plan, disabled, dirty, onTransition, onConflict }: {
+  plan: PlanDetail; disabled: boolean; dirty?: boolean; onTransition: (plan: PlanDetail) => void; onConflict: () => void;
+}) {
+  const [revision, setRevision] = useState<number>();
+  const [reason, setReason] = useState('');
+  const [cancel, state] = useCancelTrainingPlanMutation();
+  const close = () => { setRevision(undefined); setReason(''); state.reset(); };
+  const conflict = state.error && 'status' in state.error && state.error.status === 409;
+  const allowed = plan.allowedCommands.includes('CANCEL');
+  return <>
+    {allowed && <Button danger disabled={disabled} onClick={() => setRevision(plan.revision)}>取消培训计划</Button>}
+    <Modal title="取消培训计划" open={revision !== undefined} okText="确认取消计划" cancelText="返回"
+      confirmLoading={state.isLoading} okButtonProps={{ danger: true, disabled: !reason.trim() || !allowed || conflict || revision !== plan.revision }}
+      onCancel={() => { if (!state.isLoading) close(); }} onOk={async () => {
+        if (revision === undefined || revision !== plan.revision || conflict || !reason.trim()) return;
+        const result = await cancel({ id: plan.id, revision, reason });
+        if (result.data) { close(); onTransition(result.data); }
+        else if ('status' in result.error && result.error.status === 409) onConflict();
+      }}>
+      <Space orientation="vertical" style={{ width: '100%' }}>
+        <Typography.Text>取消后无法重新开启。{dirty && '未保存的修改会被放弃。'}</Typography.Text>
+        <Input.TextArea aria-label="取消原因" placeholder="填写取消原因" maxLength={500} value={reason}
+          disabled={state.isLoading} onChange={(event) => setReason(event.target.value)} />
+        <PlanError error={state.error} />
+      </Space>
+    </Modal>
+  </>;
+}
+
 function DraftEditor({ initial, reload, onTransition }: {
   initial: PlanDetail & { draft: Draft }; reload: () => Promise<PlanDetail>; onTransition: (plan: PlanDetail) => void;
 }) {
@@ -164,6 +193,9 @@ function DraftEditor({ initial, reload, onTransition }: {
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Link to={root}>返回培训计划</Link>
     <Typography.Title level={3}>{plan.name} · {quick ? '快速培训' : '阶段培养'}</Typography.Title>
+    <CancelPlan plan={plan} disabled={busy} dirty={dirty} onTransition={onTransition} onConflict={() => {
+      if (!dirty) void reload().then(accept).catch(setLoadError);
+    }} />
     <PlanError error={saving.error ?? loadError} />
     <PlanError error={previewState.error} />
     <PlanError error={submitting.error} />
@@ -380,6 +412,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
     void reload().then((value) => { setRefreshError(undefined); onTransition(value); }).catch(setRefreshError);
   }, [onTransition, reload]);
   const syncJobStatus = useCallback((status: string) => {
+    if (plan.status === 'CANCELLED') return;
     const mapped = status === 'SUCCEEDED' ? 'ACTIVE' : status === 'FAILED' ? 'PUBLISH_FAILED' : 'PUBLISHING';
     if (mapped !== plan.status) refresh();
   }, [plan.status, refresh]);
@@ -388,6 +421,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       <Link to={canTransfer ? root + '/transfers' : owner || !canApprove ? root : root + '/approvals'}>返回列表</Link>
       <Button onClick={refresh} disabled={publishing.isLoading || state.isLoading}>刷新计划</Button>
       {canTransfer && <TransferOwner plan={plan} actorId={actorId} onTransition={onTransition} reload={reload} />}
+      <CancelPlan plan={plan} disabled={publishing.isLoading || state.isLoading} onTransition={onTransition} onConflict={refresh} />
     </Space>
     <Typography.Title level={3}>{plan.name} · {statuses[plan.status] ?? plan.status}</Typography.Title>
     <PlanError error={refreshError} />
@@ -398,6 +432,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         <Typography.Text>培训截止 {dateLabel(plan.dueAt)}</Typography.Text>
         <Typography.Text>审核截止 {dateLabel(plan.reviewUntil)}</Typography.Text>
         {plan.templateVersionId && <Typography.Text>模板版本 {plan.templateVersionId}</Typography.Text>}
+        {plan.cancellationReason && <Typography.Text>取消原因 {plan.cancellationReason}</Typography.Text>}
       </Space>
     </Card>
     {plan.memberCount > 0 && canReadMembers && <Card title="冻结名单">
@@ -457,22 +492,26 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
 function PlanDetails({ id }: { id: string }) {
   const [load, query] = useLazyPlanQuery();
   const [initial, setInitial] = useState<PlanDetail>();
+  const applyPlan = useCallback((value: PlanDetail) => {
+    // 已完成的命令可能先于早发出的读取返回，保留较新的计划修订。
+    setInitial((current) => current && current.revision > value.revision ? current : value);
+  }, []);
   const canApprove = Boolean(useGetCurrentUserQuery().data?.permissionCodes.includes('training:plan:approve'));
   const reload = useCallback(() => load(id).unwrap(), [id, load]);
   useEffect(() => {
     let active = true;
-    void reload().then((value) => { if (active) setInitial(value); }).catch(() => undefined);
+    void reload().then((value) => { if (active) applyPlan(value); }).catch(() => undefined);
     return () => { active = false; };
-  }, [reload]);
+  }, [applyPlan, reload]);
   if (query.error && 'status' in query.error && [401, 403, 404].includes(Number(query.error.status))) {
     return <PlanError error={query.error} />;
   }
   if (!initial) return query.error ? <Space orientation="vertical">
     <PlanError error={query.error} />
-    <Button loading={query.isFetching} onClick={() => { void reload().then(setInitial).catch(() => undefined); }}>重试</Button>
+    <Button loading={query.isFetching} onClick={() => { void reload().then(applyPlan).catch(() => undefined); }}>重试</Button>
   </Space> : <Spin />;
   return initial.draft ? <DraftEditor initial={{ ...initial, draft: initial.draft }} reload={reload}
-    onTransition={setInitial} /> : <FrozenPlan plan={initial} onTransition={setInitial} canApprove={canApprove} reload={reload} />;
+    onTransition={applyPlan} /> : <FrozenPlan plan={initial} onTransition={applyPlan} canApprove={canApprove} reload={reload} />;
 }
 
 function PlanRoute() {

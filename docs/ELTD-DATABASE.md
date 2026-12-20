@@ -109,6 +109,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | --- | --- |
 | `PlanCreate.name/mode` | `training_plans.name/mode`，POST 必填；服务端设 `created_by/owner_id,status=DRAFT,revision=1`，其余配置按空草稿初始化 |
 | `startAt/dueAt` | `start_at/due_at` 可空。两个值均存在时检查 `start_at < due_at`；PENDING、APPROVED、PUBLISHING、PUBLISH_FAILED、ACTIVE、CLOSED 三个时间字段都必填。CANCELLED 可来自未填完的 DRAFT，也可能保留已冻结三日期 |
+| `cancelled_from_status/cancellation_reason` | 同一事务记录取消前状态与非空原因。取消草稿仍按草稿选择校验人员范围，下发失败取消保留冻结人员及原作业。原记录可为空，不回填未知原因 |
 | `selection` | `draft_config.selection` 保存显式 ID 或筛选与排除项。`null` 表示尚未选择。筛选全选额外保存 `draft_config.selectionDeptIds` 作为授权部门上限，`null` 代表全组织。相同筛选继续使用原上限。预览与冻结绑定草稿 revision，实际冻结人员记录于 `plan_members` |
 | QUICK `courseVersionIds` | `draft_config.courseVersionIds`，初始 `[]`。只有直接发布时建私有模板并回填 `template_version_id`；审核人和导师始终为空 |
 | PHASED `templateVersionId/approverId/mentorId` | `template_version_id/approver_id/mentor_id` 关系字段，草稿允许空，提交前模板与审核人必有，含 PRACTICE 必须有导师 |
