@@ -167,7 +167,8 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET `/training-plans/mentor-assignments` | 按 `page,pageSize,planId,keyword` 读取授权范围内可替换导师的成员。仅返回有实践且未结业的进行中成员，按审核截止排序 |
 | GET `/training-plans/:id/members/:memberId/mentor-options` | 按 `page,pageSize,keyword` 返回候选导师的 `id,displayName`。候选须为有效账号，具备覆盖成员当前部门的实践审核权限，并且与当前导师及员工不同 |
 | POST `/training-plans/:id/members/:memberId/reassign-mentor` | `revision,mentorUserId,reason`。要求独立的 `training:plan:reassign-mentor` 权限覆盖该成员，计划 ACTIVE、成员未结业且有实践，严格早于审核截止。返回 `id,memberId,mentorUserId,revision`，历史审核人及提交证据保留 |
-| GET `/me/training-profile` · GET `/employees/:id/training-profile` | 本人或授权范围内的培养经历、证据与已完成培训标签 |
+| GET `/me/training-profile` · GET `/employees/:id/training-profile` | 分页返回 ACTIVE/CLOSED 的两种培训经历、进度、结果记录时间及任务证据 ID。员工使用本人有效绑定，管理端同时需要 `employee:read` 和 `training:profile:read` 覆盖员工当前部门。已完成培训标签仅由结业记录的岗位快照与已完成课程版本派生 |
+| GET 档案路径下的 `/plans/:planId/tasks` · `/plans/:planId/tasks/:taskId/submissions` | 按相同权限分页读取计划任务、实践各次提交和审核事实。服务端校验员工、计划、任务归属。已绑定附件沿用文件下载入口，下载时重新校验当前人员范围 |
 | GET `/workbench/todos` | 支持 `planId,deptId`，按同一个服务端 `asOf` 返回待审批、待审核、审核已截止和待关闭计数。审批和审核按当前操作权限、归属及部门计算；已截止明细面向当前导师或有范围权限的计划负责人，重合时只计一次。待关闭计划必须由有计划管理和关闭权限的负责人负责，且全员结业或审核窗口已结束 |
 | GET `/workbench/expired-reviews` · GET `/workbench/closures` | 支持 `planId,deptId,page,pageSize`，分别返回同口径的已截止实践和待关闭计划明细及 `asOf`。部门筛选使用员工当前部门，计划级动作仍需覆盖全部成员。已截止明细按已授权的资源关系提供计划或实践详情入口 |
 | GET `/analytics/training` · GET `/analytics/training/members` | 计划/部门过滤，单次 `asOf`，可操作待审、已截止待归档、待关闭与结业分开，明细与导出口径相同 |

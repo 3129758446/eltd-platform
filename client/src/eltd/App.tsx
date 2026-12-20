@@ -19,6 +19,7 @@ const LearnerTask = lazy(() => import('./learning/Learning').then((module) => ({
 const ReviewQueue = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewQueue })));
 const ReviewDetails = lazy(() => import('./learning/Reviews').then((module) => ({ default: module.ReviewDetails })));
 const Workbench = lazy(() => import('./learning/Workbench'));
+const TrainingProfile = lazy(() => import('./learning/TrainingProfile'));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
@@ -83,6 +84,7 @@ function Workspace({ title, learning = false, review = false, workbench = false,
             {canManage(user) && user.permissionCodes.includes('training:plan:create') && <Link to="/admin/jobs">作业任务中心</Link>}
             {canManage(user) && user.permissionCodes.includes('training:plan:reassign-mentor') && <Link to="/admin/mentor-assignments">导师替换</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
+            {user.employeeId && <Link to="/learning/profile">我的培训档案</Link>}
             {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
             <Typography.Text>{user.displayName}</Typography.Text>
             <Button loading={logoutState.isLoading} onClick={() => {
@@ -155,6 +157,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     <Route path="/admin" element={<Workspace title="培训管理端" />}>
       <Route index element={<ServiceStatus />} />
       <Route path="organization" element={<Suspense fallback={<Spin />}><Organization /></Suspense>} />
+      <Route path="organization/employees/:employeeId/training-profile" element={<Suspense fallback={<Spin />}><TrainingProfile /></Suspense>} />
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
@@ -174,6 +177,7 @@ const router = createBrowserRouter(createRoutesFromElements(
     </Route>
     <Route path="/learning" element={<Workspace title="员工学习端" learning />}>
       <Route index element={<Suspense fallback={<Spin />}><MyPlans /></Suspense>} />
+      <Route path="profile" element={<Suspense fallback={<Spin />}><TrainingProfile /></Suspense>} />
       <Route path="plans/:id" element={<Suspense fallback={<Spin />}><LearnerPlan /></Suspense>} />
       <Route path="tasks/:id" element={<Suspense fallback={<Spin />}><LearnerTask /></Suspense>} />
     </Route>

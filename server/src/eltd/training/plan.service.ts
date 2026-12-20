@@ -45,7 +45,7 @@ type OwnerScopes = Map<string, Map<string, Scope>>;
 type TransferCursor = { id: string; name: string };
 const transferBatchSize = 100;
 type ApprovalAction = 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW';
-type FrozenMember = Employee & { deptName: string };
+type FrozenMember = Employee & { deptName: string; positionName: string };
 type MemberSnapshot = { id: string; employeeId: string; employeeName: string; deptSnapshotId: string; deptSnapshotName: string; mentorUserId: string | null };
 type MentorMember = { deptId: string; userId: string | null; mentorUserId: string | null; instanceStatus: string; hasPractice: number };
 const practiceExists = `EXISTS (SELECT 1 FROM learning_tasks t JOIN template_tasks k ON k.id=t.template_task_id
@@ -239,7 +239,7 @@ export class PlanService {
     const previewId = randomUUID();
     await access.tx.query(`INSERT INTO employee_selection_previews
       (id,actor_id,plan_id,plan_revision,selection_hash,member_hash,member_count,expires_at,created_at) VALUES (?,?,?,?,?,?,?,?,?)`,
-    [previewId, access.actorId, plan.id, plan.revision, this.digest(selection), this.digest(members), members.length, clock.expiresAt, clock.now]);
+    [previewId, access.actorId, plan.id, plan.revision, this.digest(selection), this.memberDigest(members), members.length, clock.expiresAt, clock.now]);
     return { previewId, count: members.length, expiresAt: clock.expiresAt,
       sample: members.slice(0, 20).map(({ id, displayName, deptId }) => ({ id, displayName, deptId })) };
   }
@@ -369,8 +369,9 @@ export class PlanService {
     this.requireBeforeDue(plan, await this.now(access));
     await access.tx.query('DELETE FROM plan_members WHERE plan_id = ?', [id]);
     await access.tx.query(`INSERT INTO plan_members
-      (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot,mentor_user_id) VALUES ?`,
-    [members.map((member) => [randomUUID(), id, member.id, member.deptId, member.deptName, member.positionId, practice ? plan.mentorId : null])]);
+      (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot,position_snapshot_name,mentor_user_id) VALUES ?`,
+    [members.map((member) => [randomUUID(), id, member.id, member.deptId, member.deptName, member.positionId,
+      member.positionName, practice ? plan.mentorId : null])]);
     const changed = await access.tx.query(`UPDATE training_plans SET status = 'PENDING', revision = ?, submitted_revision = ?, review_until = ?
       WHERE id = ? AND status = 'DRAFT' AND revision = ? AND UTC_TIMESTAMP(3) < due_at`,
     [revision, revision, reviewUntil, id, plan.revision]);
@@ -825,8 +826,8 @@ export class PlanService {
       const members = await this.verifyPreview(access, plan, previewId, plan.config.selection);
       templateVersionId = await this.privateDefinition(access, plan, plan.config.courseVersionIds);
       await access.tx.query(`INSERT INTO plan_members
-        (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot) VALUES ?`,
-      [members.map((member) => [randomUUID(), id, member.id, member.deptId, member.deptName, member.positionId])]);
+        (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot,position_snapshot_name) VALUES ?`,
+      [members.map((member) => [randomUUID(), id, member.id, member.deptId, member.deptName, member.positionId, member.positionName])]);
       count = members.length;
     } else {
       const frozen: { id: string; mentorId: string | null }[] = await access.tx.query(
@@ -1048,8 +1049,8 @@ export class PlanService {
     const { where, values } = selection.mode === 'EXPLICIT'
       ? { where: "WHERE e.id IN (?) AND e.status = 'ACTIVE'", values: [selection.ids] }
       : this.matchingRoster(plan, selection);
-    const members: FrozenMember[] = await access.tx.query(`SELECT ${rosterFields}, d.name AS deptName FROM ${roster}
-      JOIN departments d ON d.id = e.dept_id ${where} ORDER BY e.id LIMIT 1001`, values);
+    const members: FrozenMember[] = await access.tx.query(`SELECT ${rosterFields}, d.name AS deptName,pos.name AS positionName FROM ${roster}
+      JOIN departments d ON d.id=e.dept_id JOIN positions pos ON pos.id=e.position_id ${where} ORDER BY e.id LIMIT 1001`, values);
     return members;
   }
 
@@ -1063,10 +1064,15 @@ export class PlanService {
     }
     const members = await this.currentMembers(access, plan, selection);
     if (preview.memberCount !== members.length || !preview.selectionHash.equals(this.digest(canonicalSelection(selection)))
-      || !preview.memberHash.equals(this.digest(members))) {
+      || !preview.memberHash.equals(this.memberDigest(members))) {
       throw apiError(409, 'SELECTION_CHANGED', '员工名单已变化，请重新预览', 40903);
     }
     return members;
+  }
+
+  private memberDigest(members: FrozenMember[]) {
+    // 岗位名称只在冻结时保存，不改变既有预览的人员和岗位 ID 摘要。
+    return this.digest(members.map(({ positionName: _positionName, ...member }) => member));
   }
 
   private async requireAssignee(access: OrganizationAccess, userId: string, permission: string, members: FrozenMember[]) {

@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, resolve, win32 } from 'node:path';
 import { EltdDatabaseService } from '../database/eltd-database.service';
+import { profileReadScope } from '../learning/profile-access';
 import { OrganizationAccess, OrganizationTransactions, forbidden, notFound, validate } from '../organization/organization-access';
 import { COURSE_MANAGE_PERMISSION } from './course-files';
 
@@ -105,10 +106,13 @@ export class EltdFileService {
       if (!links.length && file.ownerId === access.actorId && await this.isEmployee(access)) return file;
       if (links.some(({ learnerId }) => learnerId === access.actorId)) return file;
       const departments = links.filter(({ mentorId, reviewerId }) => mentorId === access.actorId || reviewerId === access.actorId);
-      if (!departments.length) notFound();
-      const scope = await access.departments('practice:review');
-      if (scope && !departments.some(({ deptId }) => scope.has(deptId))) notFound();
-      return file;
+      const review = departments.length ? await access.departmentScope('practice:review') : undefined;
+      if (review !== undefined && departments.some(({ deptId }) => review === null || review.has(deptId))) return file;
+      // 下载重新校验附件关联与员工当前部门，不能凭历史档案列表继续下载。
+      const profile = links.length ? await profileReadScope(access) : undefined;
+      if (profile !== undefined && links.some(({ deptId }) => profile === null || profile.has(deptId))) return file;
+      if (departments.length && review === undefined) forbidden();
+      notFound();
     }
     if (await this.hasResourceRead(access) && await this.courseManagerCanRead(access, file, id)) return file;
     const [learner] = await access.tx.query(`SELECT 1 FROM course_version_files f JOIN course_versions v ON v.id=f.course_version_id

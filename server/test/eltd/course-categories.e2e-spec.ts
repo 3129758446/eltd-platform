@@ -52,6 +52,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let mentor: string;
   let nextMentor: string;
   let mentorOperator: string;
+  let profileReader: string;
+  let rosterReader: string;
   let plannerDepartment: string;
   let fileDirectory: string;
   const previousFileDirectory = process.env.ELTD_FILE_DIR;
@@ -129,6 +131,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     mentor = await createSession('learning-mentor', ['practice:review'], true);
     nextMentor = await createSession('learning-next-mentor', ['practice:review'], true);
     mentorOperator = await createSession('mentor-operator', ['training:plan:reassign-mentor'], true);
+    profileReader = await createSession('profile-reader', ['employee:read', 'training:profile:read'], true);
+    rosterReader = await createSession('profile-roster-only', ['employee:read']);
   }, 60_000);
 
   afterAll(async () => {
@@ -381,6 +385,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const [a, b] = learners;
     const task = (id: string) => '/api/v1/me/learning-tasks/' + id;
     const plan = '/api/v1/me/training-plans/' + planId;
+    const ownProfile = '/api/v1/me/training-profile';
+    const employeeProfile = (id: string) => '/api/v1/employees/' + id + '/training-profile';
+    const evidencePath = '/plans/' + planId + '/tasks';
     let planRevision = 5;
     const planPath = '/api/v1/training-plans/' + planId;
     const workbench = (token: string, query: { planId: string; deptId?: string } = { planId }) =>
@@ -391,6 +398,15 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const replacementOptions = (id: string) => authGet(planPath + '/members/' + id + '/mentor-options', mentorOperator);
     const assignments = '/api/v1/training-plans/mentor-assignments';
     await authGet(plan, learnerA).expect(200).expect(({ body }) => expect(body.data.stages).toHaveLength(2));
+    await authGet(ownProfile, learnerA).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      employeeId: a.id, employeeName: 'learning-a', total: 1,
+      items: [{ plan: { id: planId, mode: 'PHASED', status: 'ACTIVE', outcome: null }, completedTags: [], evidenceTaskIds: [] }],
+    }));
+    await authGet(ownProfile, reader).expect(404);
+    await authGet(employeeProfile(a.id), rosterReader).expect(403);
+    await authGet(employeeProfile(a.id), mentor).expect(403);
+    await authGet(employeeProfile(a.id) + evidencePath, profileReader).query({ page: 2, pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 2, page: 2, items: [{ id: a.practice, submissionCount: 0 }] }));
     await authGet(task(a.read), learnerB).expect(404);
     await db!.query('UPDATE training_plans SET start_at=UTC_TIMESTAMP(3)+INTERVAL 1 MINUTE WHERE id=?', [planId]);
     await authGet(task(a.read), learnerA).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ displayStatus: 'LOCKED', resource: null }));
@@ -512,6 +528,13 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet('/api/v1/files/' + previousFile.id + '/download', mentor).expect(200);
     await authGet('/api/v1/files/' + pendingFile.id + '/download', mentor).expect(404);
     await authGet('/api/v1/files/' + pendingFile.id + '/download', nextMentor).expect(200);
+    const archivedSubmissions = employeeProfile(b.id) + evidencePath + '/' + b.practice + '/submissions';
+    await authGet(archivedSubmissions, profileReader).query({ page: 2, pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 2, items: [{ id: previousSubmission.id,
+        review: { reviewerId: reviewer.id, reviewerName: 'learning-mentor', decision: 'RETURN' }, attachment: { id: previousFile.id } }] }));
+    await authGet(ownProfile + evidencePath + '/' + b.practice + '/submissions', learnerA).expect(404);
+    await authGet('/api/v1/files/' + previousFile.id + '/download', profileReader).expect(200);
+    await authGet('/api/v1/files/' + previousFile.id + '/download', rosterReader).expect(404);
     await review(previousSubmission.id, 6, 'APPROVE').expect(404);
     await review(pending.id, 6, 'APPROVE').expect(404);
     await workbench(reader).expect(403);
@@ -523,6 +546,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet('/api/v1/workbench/closures', nextMentor).expect(403);
     await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [outside, b.id]);
     try {
+      await authGet(employeeProfile(b.id), profileReader).expect(403);
+      await authGet(archivedSubmissions, profileReader).expect(403);
+      await authGet('/api/v1/files/' + previousFile.id + '/download', profileReader).expect(404);
       await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data.pendingReviews).toBe(0));
       await authGet('/api/v1/submissions/' + previousSubmission.id, mentor).expect(403);
       await authGet('/api/v1/files/' + previousFile.id + '/download', mentor).expect(404);
@@ -555,6 +581,31 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const [closed, lateReview] = await Promise.all([close(), review(pending.id, 6, 'APPROVE', null, nextMentor)]);
     expect(closed.status).toBe(200);
     expect(lateReview.status).toBe(409);
+    await authGet(ownProfile, learnerA).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([{
+      plan: { id: planId, status: 'CLOSED', outcome: 'GRADUATED' }, recordedAt: expect.any(String),
+      completedTags: ['learning-position', '学习版本'], evidenceTaskIds: [a.read, a.practice],
+    }]));
+    await authGet(employeeProfile(b.id), profileReader).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([{
+      plan: { id: planId, status: 'CLOSED', outcome: 'NOT_GRADUATED' }, completedTags: [], evidenceTaskIds: [b.read],
+    }]));
+    // 模拟旧数据修整影响实例和任务状态，已经生成的结业记录仍应给出原进度和证据。
+    const [completedTask] = await db!.query('SELECT completed_at AS completedAt FROM learning_tasks WHERE id=?', [a.read]);
+    const [completedInstance] = await db!.query('SELECT completed_at AS completedAt FROM learning_instances WHERE id=?', [a.instance]);
+    try {
+      await db!.query("UPDATE learning_tasks SET status='IN_PROGRESS',completed_at=NULL WHERE id=?", [a.read]);
+      await db!.query("UPDATE learning_instances SET status='IN_PROGRESS',completed_count=1,completed_at=NULL WHERE id=?", [a.instance]);
+      await authGet(ownProfile, learnerA).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([{
+        plan: { outcome: 'GRADUATED', completedCount: 2, totalCount: 2 }, completedTags: ['learning-position', '学习版本'],
+        evidenceTaskIds: [a.read, a.practice],
+      }]));
+      await authGet(ownProfile + evidencePath, learnerA).query({ pageSize: 1 }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: a.read, status: 'DONE' }]));
+    } finally {
+      await db!.query("UPDATE learning_tasks SET status='DONE',completed_at=? WHERE id=?", [completedTask.completedAt, a.read]);
+      await db!.query("UPDATE learning_instances SET status='COMPLETED',completed_count=2,completed_at=? WHERE id=?", [completedInstance.completedAt, a.instance]);
+    }
+    await authGet(archivedSubmissions, profileReader).expect(200)
+      .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ id: pending.id, review: null }));
     await workbench(editor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ expiredReviews: 0, pendingClosures: 0 }));
     await close().expect(409);
     await authGet(plan, learnerB).expect(200).expect(({ body }) => expect(body.data.outcome).toBe('NOT_GRADUATED'));
@@ -965,6 +1016,20 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       JOIN template_tasks k ON k.id = lt.template_task_id JOIN learning_instances i ON i.id = lt.instance_id
       JOIN plan_members m ON m.id = i.plan_member_id WHERE m.plan_id = ? ORDER BY m.employee_id`, [plan.id]);
     expect(generated).toEqual(ids.sort().map((employeeId) => ({ employeeId, courseVersionId: resource.id, status: 'READY' })));
+    const [learner] = await db!.query("SELECT e.id,u.username FROM employees e JOIN users u ON u.id=e.user_id WHERE u.username='queue-test-1'");
+    const { accessToken } = await app!.get(EltdAuthService).login(learner.username, password);
+    const learnerToken = 'Bearer ' + accessToken;
+    const profilePath = '/api/v1/me/training-profile';
+    const [quickTask] = await db!.query(`SELECT t.id FROM learning_tasks t JOIN learning_instances i ON i.id=t.instance_id
+      JOIN plan_members m ON m.id=i.plan_member_id WHERE m.plan_id=? AND m.employee_id=?`, [plan.id, learner.id]);
+    await db!.query("UPDATE positions SET name='已改名岗位' WHERE id=?", [positionId]);
+    const quickTaskPath = '/api/v1/me/learning-tasks/' + quickTask.id;
+    await authPost(quickTaskPath + '/start', learnerToken).send({ revision: 1 }).expect(200);
+    await authPost(quickTaskPath + '/complete', learnerToken).set('Idempotency-Key', randomUUID()).send({ revision: 2 }).expect(200);
+    await authGet(profilePath, learnerToken).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([{
+      plan: { id: plan.id, mode: 'QUICK', status: 'ACTIVE', outcome: 'GRADUATED' },
+      completedTags: ['下发作业测试岗位', '队列资料'], evidenceTaskIds: [quickTask.id],
+    }]));
     const outside = randomUUID(), limitedRole = randomUUID(), limitedGrant = randomUUID();
     const [editorRole] = await db!.query("SELECT id FROM roles WHERE code = 'category-editor'");
     const [editorUser] = await db!.query("SELECT id FROM users WHERE username = 'category-editor'");
@@ -1086,10 +1151,13 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await batch().send({ items: [{ ...ready, expectedAttempt: 2 }] }).expect(200)
         .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ outcome: 'REJECTED', reason: 'IDEMPOTENCY_KEY_REUSED' }));
       const expiredPlan = (await authGet(expiring.url).expect(200)).body.data;
+      await authGet(profilePath, learnerToken).expect(200)
+        .expect(({ body }) => expect(body.data.items.some(({ plan: row }: { plan: { id: string } }) => row.id === expiring.id)).toBe(false));
       expect(expiredPlan.allowedCommands).toContain('CANCEL');
       await cancel(expiring.url, expiredPlan.revision).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
         status: 'CANCELLED', cancellationReason: '停止本次培训', jobId, memberCount: 2, allowedCommands: [],
       }));
+      await authGet(profilePath + '/plans/' + expiring.id + '/tasks', learnerToken).expect(404);
       await authGet('/api/v1/jobs/' + jobId).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
         status: 'FAILED', failureReason: 'PUBLISH_DEADLINE_EXCEEDED', retryable: false, attempt: 1,
       }));

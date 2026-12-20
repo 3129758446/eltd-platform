@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Alert, Input, Space, Table, Tabs } from 'antd';
+import { useSearchParams } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
 import { useAuditLogsQuery } from '../api/organization';
 import type { AuditEvent } from '../api/organization';
@@ -31,6 +32,7 @@ function AuditLogs() {
 
 export default function Organization() {
   const { data: user } = useGetCurrentUserQuery();
+  const [params] = useSearchParams();
   const has = (code: string) => user?.permissionCodes.includes(code) ?? false;
   const global = (code: string) => user?.globalPermissionCodes.includes(code) ?? false;
   const items = [];
@@ -42,6 +44,7 @@ export default function Organization() {
   }
   if (has('employee:read')) {
     items.push({ key: 'employees', label: '员工', children: <Employees editable={has('employee:manage')}
+      canReadProfile={has('training:profile:read')}
       canBind={global('system:users') && global('employee:bind') && global('employee:manage')} /> });
   }
   if (user && global('system:users')) {
@@ -49,5 +52,7 @@ export default function Organization() {
   }
   if (global('system:roles')) items.push({ key: 'roles', label: '角色', children: <Roles /> });
   if (global('system:audit:read')) items.push({ key: 'audit', label: '审计记录', children: <AuditLogs /> });
-  return items.length ? <Tabs items={items} /> : <Alert type="warning" showIcon title="没有组织人员管理权限" />;
+  const requestedTab = items.find(({ key }) => key === params.get('tab'));
+  return items.length ? <Tabs items={items} defaultActiveKey={requestedTab?.key} />
+    : <Alert type="warning" showIcon title="没有组织人员管理权限" />;
 }

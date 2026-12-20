@@ -1580,6 +1580,70 @@
         }
       }
     },
+    "/api/v1/me/training-profile/plans/{planId}/tasks": {
+      "get": {
+        "operationId": "listMyProfileTasks",
+        "parameters": [{"name":"planId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfileTaskPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/{id}/training-profile/plans/{planId}/tasks": {
+      "get": {
+        "operationId": "listEmployeeProfileTasks",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"planId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfileTaskPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/me/training-profile/plans/{planId}/tasks/{taskId}/submissions": {
+      "get": {
+        "operationId": "listMyProfileSubmissions",
+        "parameters": [{"name":"planId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"taskId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfileSubmissionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
+    "/api/v1/employees/{id}/training-profile/plans/{planId}/tasks/{taskId}/submissions": {
+      "get": {
+        "operationId": "listEmployeeProfileSubmissions",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"planId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"taskId","in":"path","required":true,"schema":{"type":"string","format":"uuid"}},{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TrainingProfileSubmissionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      }
+    },
     "/api/v1/workbench/todos": {
       "get": {
         "operationId": "getWorkbench",
@@ -1941,8 +2005,11 @@
       "Submission": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"attemptNo":{"type":"integer","minimum":1,"maximum":4294967295},"content":{"type":"string","minLength":1,"maxLength":10000},"attachment":{"anyOf":[{"$ref":"#/components/schemas/File"},{"type":"null"}]},"context":{"type":"object","properties":{"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"instructions":{"type":["string","null"],"maxLength":5000},"acceptanceCriteria":{"type":["string","null"],"maxLength":5000}},"required":["employeeName","taskTitle","instructions","acceptanceCriteria"],"additionalProperties":false},"submittedAt":{"type":"string","format":"date-time"},"review":{"anyOf":[{"$ref":"#/components/schemas/PracticeReview"},{"type":"null"}]},"taskRevision":{"type":"integer","minimum":1,"maximum":4294967295},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["id","taskId","attemptNo","content","attachment","context","submittedAt","review","taskRevision","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
       "PracticeSubmissionPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Submission"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "ReviewQueueItem": {"type":"object","properties":{"submissionId":{"type":"string","format":"uuid"},"taskId":{"type":"string","format":"uuid"},"planId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"taskTitle":{"type":"string","minLength":1,"maxLength":120},"submittedAt":{"type":"string","format":"date-time"},"group":{"$ref":"#/components/schemas/ReviewGroup"},"displayStatus":{"$ref":"#/components/schemas/TaskDisplayStatus"},"allowedCommands":{"type":"array","items":{"$ref":"#/components/schemas/TaskCommand"}},"serverNow":{"type":"string","format":"date-time"},"nextBoundaryAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["submissionId","taskId","planId","employeeName","taskTitle","submittedAt","group","displayStatus","allowedCommands","serverNow","nextBoundaryAt"],"additionalProperties":false},
-      "TrainingProfileItem": {"type":"object","properties":{"plan":{"$ref":"#/components/schemas/LearnerPlan"},"completedTags":{"type":"array","items":{"type":"string","minLength":1,"maxLength":120},"maxItems":100},"evidenceTaskIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":100,"uniqueItems":true},"recordedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["plan","completedTags","evidenceTaskIds","recordedAt"],"additionalProperties":false},
-      "TrainingProfile": {"type":"object","properties":{"employeeId":{"type":"string","format":"uuid"},"items":{"type":"array","items":{"$ref":"#/components/schemas/TrainingProfileItem"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["employeeId","items","total","page","pageSize"],"additionalProperties":false},
+      "TrainingProfilePlan": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"mode":{"type":"string","enum":["QUICK","PHASED"]},"status":{"type":"string","enum":["ACTIVE","CLOSED"]},"startAt":{"type":"string","format":"date-time"},"dueAt":{"type":"string","format":"date-time"},"reviewUntil":{"type":"string","format":"date-time"},"outcome":{"anyOf":[{"type":"string","enum":["GRADUATED","NOT_GRADUATED"]},{"type":"null"}]},"completedCount":{"type":"integer","minimum":0},"totalCount":{"type":"integer","minimum":1}},"required":["id","name","mode","status","startAt","dueAt","reviewUntil","outcome","completedCount","totalCount"],"additionalProperties":false},
+      "TrainingProfileTaskPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"title":{"type":"string","minLength":1,"maxLength":120},"type":{"type":"string","enum":["READ","PRACTICE"]},"status":{"type":"string","enum":["LOCKED","READY","IN_PROGRESS","SUBMITTED","REWORK","DONE"]},"completedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]},"courseTitle":{"anyOf":[{"type":"string","minLength":1,"maxLength":120},{"type":"null"}]},"submissionCount":{"type":"integer","minimum":0}},"required":["id","title","type","status","completedAt","courseTitle","submissionCount"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "TrainingProfileSubmissionPage": {"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"attemptNo":{"type":"integer","minimum":1},"content":{"type":"string","minLength":1,"maxLength":10000},"submittedAt":{"type":"string","format":"date-time"},"attachment":{"anyOf":[{"type":"object","properties":{"id":{"type":"string","format":"uuid"},"originalName":{"type":"string","minLength":1,"maxLength":255}},"required":["id","originalName"],"additionalProperties":false},{"type":"null"}]},"review":{"anyOf":[{"type":"object","properties":{"reviewerId":{"type":"string","format":"uuid"},"reviewerName":{"type":"string","minLength":1,"maxLength":120},"decision":{"type":"string","enum":["APPROVE","RETURN"]},"reason":{"anyOf":[{"type":"string","maxLength":500},{"type":"null"}]},"reviewedAt":{"type":"string","format":"date-time"}},"required":["reviewerId","reviewerName","decision","reason","reviewedAt"],"additionalProperties":false},{"type":"null"}]}},"required":["id","attemptNo","content","submittedAt","attachment","review"],"additionalProperties":false}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "TrainingProfileItem": {"type":"object","properties":{"plan":{"$ref":"#/components/schemas/TrainingProfilePlan"},"completedTags":{"type":"array","items":{"type":"string","minLength":1,"maxLength":120},"maxItems":1001,"uniqueItems":true},"evidenceTaskIds":{"type":"array","items":{"type":"string","format":"uuid"},"maxItems":1000,"uniqueItems":true},"recordedAt":{"anyOf":[{"type":"string","format":"date-time"},{"type":"null"}]}},"required":["plan","completedTags","evidenceTaskIds","recordedAt"],"additionalProperties":false},
+      "TrainingProfile": {"type":"object","properties":{"employeeId":{"type":"string","format":"uuid"},"employeeName":{"type":"string","minLength":1,"maxLength":120},"items":{"type":"array","items":{"$ref":"#/components/schemas/TrainingProfileItem"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["employeeId","employeeName","items","total","page","pageSize"],"additionalProperties":false},
       "AnalyticsFilter": {"type":"object","properties":{"planId":{"type":"string","format":"uuid"},"deptId":{"type":"string","format":"uuid"}},"required":[],"additionalProperties":false},
       "Analytics": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"rows":{"type":"array","items":{"type":"object","properties":{"deptSnapshotId":{"type":"string","format":"uuid"},"deptSnapshotName":{"type":"string","minLength":1,"maxLength":120},"memberCount":{"type":"integer","minimum":0},"graduatedCount":{"type":"integer","minimum":0},"completionRate":{"anyOf":[{"type":"number","minimum":0,"maximum":1},{"type":"null"}]},"overdueCount":{"type":"integer","minimum":0},"notGraduatedCount":{"type":"integer","minimum":0}},"required":["deptSnapshotId","deptSnapshotName","memberCount","graduatedCount","completionRate","overdueCount","notGraduatedCount"],"additionalProperties":false}}},"required":["asOf","rows"],"additionalProperties":false},
       "Workbench": {"type":"object","properties":{"asOf":{"type":"string","format":"date-time"},"pendingApprovals":{"type":"integer","minimum":0},"pendingReviews":{"type":"integer","minimum":0},"expiredReviews":{"type":"integer","minimum":0},"pendingClosures":{"type":"integer","minimum":0}},"required":["asOf","pendingApprovals","pendingReviews","expiredReviews","pendingClosures"],"additionalProperties":false},

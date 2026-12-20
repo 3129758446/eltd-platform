@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Button, Form, Input, Select, Space, Table } from 'antd';
+import { Link } from 'react-router-dom';
 import {
   useBindEmployeeMutation, useDepartmentTreeQuery, useEmployeesQuery, usePositionOptionsQuery,
   useSaveEmployeeMutation, useSystemUsersQuery,
@@ -27,7 +28,7 @@ function AccountBinding({ employee, close }: { employee: Employee; close: () => 
   </Editor>;
 }
 
-export function Employees({ editable, canBind }: { editable: boolean; canBind: boolean }) {
+export function Employees({ editable, canBind, canReadProfile }: { editable: boolean; canBind: boolean; canReadProfile: boolean }) {
   const [query, setQuery] = useState<EmployeeQuery>({ page: 1, pageSize: 20 });
   const { currentData, isFetching, error } = useEmployeesQuery(query);
   const { data: tree, error: treeError } = useDepartmentTreeQuery();
@@ -63,9 +64,10 @@ export function Employees({ editable, canBind }: { editable: boolean; canBind: b
         { title: '岗位', dataIndex: 'positionId', render: (id: string) => positionOptions.find(({ value }) => value === id)?.label ?? '—' },
         { title: '状态', dataIndex: 'status', render: statusLabel },
         { title: '账号', dataIndex: 'userId', render: (id: string | null) => id ? '已绑定' : '未绑定' },
-        ...(editable || canBind ? [{ title: '操作', render: (_: unknown, row: Employee) => <Space>
+        ...(editable || canBind || canReadProfile ? [{ title: '操作', render: (_: unknown, row: Employee) => <Space>
           {editable && <Button type="link" onClick={() => setEditing(row)}>编辑</Button>}
           {canBind && <Button type="link" onClick={() => setBinding(row)}>绑定账号</Button>}
+          {canReadProfile && <Link to={'/admin/organization/employees/' + row.id + '/training-profile'}>培训档案</Link>}
         </Space> }] : []),
       ]} />
     {editing && <Editor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
