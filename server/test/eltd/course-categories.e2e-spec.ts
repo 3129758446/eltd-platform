@@ -1,4 +1,5 @@
 import '../../src/config/load-env';
+import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,10 +19,12 @@ import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
 import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
+import { LearningService } from '../../src/eltd/learning/learning.service';
+import { OrganizationAccess } from '../../src/eltd/organization/organization-access';
 import { exportQueueName, ResultExportWorker } from '../../src/eltd/analytics/result-export.worker';
 import { importHeader, importSheet, workbookMime } from '../../src/eltd/organization/employee-import-workbook';
 import { importQueueName } from '../../src/eltd/organization/employee-import.service';
-import { PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
+import { dispatchId, PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
 const password = 'category-fixture-2026';
@@ -639,6 +642,31 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data.items[0]).toMatchObject({ submissionId: pending.id, allowedCommands: [] }));
     await authGet(task(b.practice), learnerB).expect(200)
       .expect(({ body }) => expect(body.data.displayStatus).toBe('REVIEW_EXPIRED_PENDING_ARCHIVE'));
+    const [{ cutoff }]: { cutoff: Date }[] = await db!.query('SELECT review_until AS cutoff FROM training_plans WHERE id=?', [planId]);
+    const fixedClock = jest.spyOn(app!.get(LearningService) as unknown as { now(): Promise<Date> }, 'now').mockResolvedValue(cutoff);
+    try {
+      await review(pending.id, 6, 'APPROVE', null, nextMentor).expect(409)
+        .expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
+    } finally { fixedClock.mockRestore(); }
+    const assertExport = async (metric: string, label: string) => {
+      const endpoint = '/api/v1/jobs/result-export';
+      const { body } = await authPost(endpoint, scopedResultExporter).set('Idempotency-Key', randomUUID())
+        .send({ filter: { planId, metric } }).expect(202);
+      for (let spin = 0; spin < 80; spin++) {
+        const { body: response } = await authGet(endpoint + '/' + body.data.jobId, scopedResultExporter).expect(200);
+        const { status, successCount, resultFileId, failureReason } = response.data;
+        if (status === 'FAILED') throw new Error('验收导出失败 ' + failureReason);
+        if (status === 'SUCCEEDED') {
+          expect(successCount).toBe(1);
+          await authGet('/api/v1/files/' + resultFileId + '/download', scopedResultExporter).expect(200)
+            .expect(({ body }) => expect((body as Buffer).toString('utf8')).toContain(label));
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      throw new Error('等待验收导出超时');
+    };
+    if (redisTestUrl) await assertExport('OVERDUE_AWAITING_ARCHIVE', '逾期 · 待归档');
     const [closed, lateReview] = await Promise.all([close(), review(pending.id, 6, 'APPROVE', null, nextMentor)]);
     expect(closed.status).toBe(200);
     expect(lateReview.status).toBe(409);
@@ -648,6 +676,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await analyticsMembers('NOT_GRADUATED').expect(200).expect(({ body }) => expect(body.data).toMatchObject({
       total: 1, items: [{ employeeId: b.id, memberState: 'NOT_GRADUATED' }],
     }));
+    if (redisTestUrl) await assertExport('NOT_GRADUATED', '已归档未结业');
     await authGet(ownProfile, learnerA).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([{
       plan: { id: planId, status: 'CLOSED', outcome: 'GRADUATED' }, recordedAt: expect.any(String),
       completedTags: ['learning-position', '学习版本'], evidenceTaskIds: [a.read, a.practice],
@@ -1143,7 +1172,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await authGet('/api/v1/analytics/training/members', scopedStatisticsReader)
         .query({ planId: plan.id, metric: 'GRADUATED' }).expect(200)
         .expect(({ body }) => expect(body.data.total).toBe(file.successCount));
-      await authGet(exportPath, exportManager).expect(200).expect(({ body }) => expect(body.data.total).toBe(1));
+      await authGet(exportPath, exportManager).expect(200)
+        .expect(({ body }) => expect(body.data.items).toEqual(expect.arrayContaining([expect.objectContaining({ id: exportId })])));
       const download = '/api/v1/files/' + file.resultFileId + '/download';
       await authGet(download, resultExporter).expect(404);
       await authGet(download, exportManager).expect(200).expect(({ body }) => {
@@ -1875,4 +1905,360 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet(filePath + '/download', reader).expect(404);
     await publish(copied.id).send({ revision: 1 }).expect(422);
   });
+
+  (redisTestUrl && process.env.ELTD_M3_ACCEPTANCE === 'true' ? it : it.skip)(
+    'M3 accepts 1000 employees, recovers a stopped worker and reconciles 8000 tasks', async () => {
+      // 普通查询与发布并行时共用持续监听的服务器，避免 Supertest 自动关闭临时端口。
+      if (!app!.getHttpServer().listening) await app!.listen(0, '127.0.0.1');
+      const [seed] = await db!.query("SELECT id,password_hash AS hash FROM users WHERE username='category-reader'");
+      await db!.query("INSERT INTO roles (id,code,name) VALUES (?,'admin','验收运维') ON DUPLICATE KEY UPDATE id=id", [randomUUID()]);
+      const [admin] = await db!.query("SELECT id FROM roles WHERE code='admin'");
+      const grant = randomUUID(), positionId = randomUUID(), employeeUser = randomUUID();
+      await db!.query('INSERT INTO user_roles (id,user_id,role_id) VALUES (?,?,?)', [grant, seed.id, admin.id]);
+      await db!.query("INSERT INTO role_scopes (id,user_role_id,scope_type) VALUES (?,?,'ALL')", [randomUUID(), grant]);
+      await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'ACCEPTANCE-M3','M3 验收岗位')", [positionId]);
+      const ids = Array.from({ length: 1000 }, () => randomUUID()).sort();
+      for (let offset = 0; offset < ids.length; offset += 250) {
+        const fixtures = ids.slice(offset, offset + 250).map((id, index) => ({
+          id, number: offset + index, userId: id === ids[0] ? employeeUser : randomUUID(),
+        }));
+        await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES ?',
+          [fixtures.map(({ number, userId }) => [userId, number === 0 ? 'm3-acceptance-learner' : 'm3-acceptance-' + number,
+            'M3 验收员工', seed.hash])]);
+        await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES ?',
+          [fixtures.map(({ id, number, userId }) => [id, 'M3-' + number, 'M3 验收员工', userId, plannerDepartment, positionId])]);
+      }
+      const login = await app!.get(EltdAuthService).login('m3-acceptance-learner', password);
+      const learnerToken = 'Bearer ' + login.accessToken;
+      const { course } = await courseFixture('M3 八项课程');
+      const courseVersionIds: string[] = [];
+      for (let index = 0; index < 8; index++) {
+        const item = await newVersion(course.id);
+        await http().put(versionPath(item.id) + '/draft').set('Authorization', editor)
+          .send({ revision: 1, title: '验收课程 ' + index, content: '验收正文', summary: '', estimatedMinutes: 1, fileIds: [] }).expect(200);
+        await publish(item.id).send({ revision: 2 }).expect(200);
+        courseVersionIds.push(item.id);
+      }
+      const root = '/api/v1/training-plans';
+      const plan = (await authPost(root).send({ name: 'M3 千人发布验收', mode: 'QUICK' }).expect(201)).body.data;
+      const url = root + '/' + plan.id;
+      const selection = { mode: 'EXPLICIT', ids };
+      await http().put(url + '/draft').set('Authorization', editor).send({ revision: 1, name: plan.name,
+        startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 900_000).toISOString(), selection, courseVersionIds }).expect(200);
+      const preview = (await authPost('/api/v1/employees/selection-preview').send({ planId: plan.id, revision: 2, selection }).expect(200)).body.data;
+      const key = randomUUID();
+      const send = () => authPost(url + '/direct-publish').set('Idempotency-Key', key).send({ revision: 2, previewId: preview.previewId });
+      const queue = new Queue(queueName, { prefix: schema, connection: publishConnection(redisTestUrl!) });
+      const worker = app!.get(PublishQueue);
+      const env = { ...process.env, ELTD_MYSQL_HOST: mysqlConfig.host, ELTD_MYSQL_PORT: String(mysqlConfig.port),
+        ELTD_MYSQL_USER: mysqlConfig.user, ELTD_MYSQL_PASSWORD: mysqlConfig.password, ELTD_MYSQL_DATABASE: schema,
+        ELTD_REDIS_URL: redisTestUrl, ELTD_PUBLISH_WORKER_ENABLED: 'true', ELTD_JOB_OPS_ENABLED: 'true', ELTD_JOB_OPS_ACTOR_ID: seed.id };
+      const node = (args: string[]) => new Promise<{ code: number | string | undefined; output: string; stderr: string }>((resolve) => {
+        execFile(process.execPath, ['--no-maglev', ...args], { env, timeout: 20000 }, (error, stdout, stderr) => {
+          resolve({ code: error ? error.code ?? undefined : 0, output: stdout.trim(), stderr: stderr.trim() });
+        });
+      });
+      const ops = async (...args: string[]) => {
+        const result = await node(['dist/eltd-job-ops.js', ...args]);
+        const json = result.code === 0 ? result.output : result.stderr;
+        expect(json).toMatch(/^\{/);
+        return { code: result.code, result: JSON.parse(json) };
+      };
+      const rows = () => db!.query(`SELECT m.employee_id AS employeeId,i.id AS instanceId,t.id AS taskId,k.course_version_id AS courseVersionId
+        FROM plan_members m JOIN learning_instances i ON i.plan_member_id=m.id JOIN learning_tasks t ON t.instance_id=i.id
+        JOIN template_tasks k ON k.id=t.template_task_id WHERE m.plan_id=? ORDER BY m.employee_id,k.course_version_id`, [plan.id]);
+      await worker.onModuleDestroy();
+      let resumed = false;
+      try {
+        const start = performance.now();
+        const { jobId } = (await send().expect(202)).body.data;
+        const acceptMs = Math.round(performance.now() - start);
+        await send().expect(200).expect(({ body }) => expect(body.data.jobId).toBe(jobId));
+        // 其他作业可正常执行，仅目标作业首个批次提交后触发进程退出。
+        const stopped = await node(['-e', `
+          require('reflect-metadata');
+          const { createEltdDataSource } = require('./dist/eltd/database/config');
+          const { EltdDatabaseService } = require('./dist/eltd/database/eltd-database.service');
+          const { PublishQueue } = require('./dist/eltd/training/publish-queue');
+          const worker = new PublishQueue(new EltdDatabaseService(createEltdDataSource()));
+          const original = worker.withJob.bind(worker);
+          const targetJobId = process.argv[1];
+          worker.withJob = async (ref, operation) => {
+            const more = await original(ref, operation);
+            if (more && ref.id === targetJobId && ref.attempt === 1) process.exit(77);
+            return more;
+          };
+          worker.onModuleInit();
+          setTimeout(() => process.exit(78), 15000);
+        `, jobId]);
+        expect(stopped.code).toBe(77);
+        expect(await ops('inspect', '--job-id', jobId)).toMatchObject({
+          code: 0, result: { attempt: 1, status: 'RUNNING', successCount: 10, dispatchState: 'active' },
+        });
+        const checkpoint = await rows();
+        expect(checkpoint).toHaveLength(80);
+        const [owner] = await db!.query('SELECT u.username FROM employees e JOIN users u ON u.id=e.user_id WHERE e.id=?',
+          [checkpoint[0].employeeId]);
+        const checkpointUser = 'Bearer ' + (await app!.get(EltdAuthService).login(owner.username, password)).accessToken;
+        await authGet('/api/v1/me/training-plans/' + plan.id, learnerToken).expect(404);
+        await authGet('/api/v1/me/learning-tasks/' + checkpoint[0].taskId, checkpointUser).expect(404);
+        const recover = ['recover', '--job-id', jobId, '--expected-attempt', '1', '--action', 'requeue', '--reason', 'M3 隔离环境中断验收'];
+        await ops('pause');
+        expect(await ops(...recover, '--apply')).toMatchObject({ code: 2, result: { reason: 'DISPATCH_STILL_RECOVERABLE' } });
+        // Worker 已退出且队列已暂停。只移除目标派发和它遗留的锁，模拟该条 Redis 记录丢失。
+        const stoppedDispatchId = dispatchId({ id: jobId, planId: plan.id, attempt: 1 });
+        const redis = await queue.client;
+        await redis.del(queue.toKey(stoppedDispatchId + ':lock'));
+        expect(await queue.remove(stoppedDispatchId, { removeChildren: false })).toBe(1);
+        expect(await queue.getJobState(stoppedDispatchId)).toBe('unknown');
+        expect(await queue.isPaused()).toBe(true);
+        expect(await ops(...recover)).toMatchObject({ code: 0, result: { dispatchState: 'unknown', applied: false } });
+        const recovery = await ops(...recover, '--apply');
+        expect(recovery).toMatchObject({ code: 0, result: { beforeAttempt: 1, afterAttempt: 2, applied: true } });
+        expect(await ops(...recover, '--apply')).toMatchObject({ code: 2, result: { reason: 'JOB_STATE_CHANGED' } });
+        expect(await db!.query('SELECT action FROM audit_logs WHERE id=?', [recovery.result.auditId]))
+          .toEqual([{ action: 'JOB_RECOVERY_REQUEUE' }]);
+        await worker['run']({ data: { id: jobId, planId: plan.id, attempt: 1 } } as never);
+        expect(await rows()).toEqual(checkpoint);
+        const resumeAt = performance.now();
+        await ops('resume');
+        worker.onModuleInit();
+        resumed = true;
+        const until = Date.now() + 50_000;
+        let status: { status: string; successCount: number; attempt: number } | undefined;
+        while (Date.now() < until) {
+          const { body } = await authGet('/api/v1/jobs/' + jobId).expect(200);
+          status = body.data;
+          if (status?.status === 'SUCCEEDED' || status?.status === 'FAILED') break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        const recoveredMs = Math.round(performance.now() - resumeAt);
+        expect(status).toMatchObject({ status: 'SUCCEEDED', successCount: 1000, attempt: 2 });
+        expect((await authGet(url).expect(200)).body.data.status).toBe('ACTIVE');
+        await authGet('/api/v1/me/training-plans/' + plan.id, learnerToken).expect(200);
+        await authGet('/api/v1/me/learning-tasks/' + checkpoint[0].taskId, checkpointUser).expect(200);
+        const actual = await rows();
+        expect(actual).toHaveLength(8000);
+        const expected = courseVersionIds.slice().sort();
+        for (let index = 0; index < ids.length; index++) {
+          const tasks: { employeeId: string; instanceId: string; courseVersionId: string }[] = actual.slice(index * 8, index * 8 + 8);
+          expect(tasks.map(({ employeeId }) => employeeId)).toEqual(Array(8).fill(ids[index]));
+          expect(tasks.map(({ courseVersionId }) => courseVersionId)).toEqual(expected);
+          expect(new Set(tasks.map(({ instanceId }) => instanceId)).size).toBe(1);
+        }
+        const checkpointIds = new Set(checkpoint.map((task: { taskId: string }) => task.taskId));
+        expect(actual.filter((task: { taskId: string }) => checkpointIds.has(task.taskId))).toEqual(checkpoint);
+        expect(new Set(actual.map((task: { taskId: string }) => task.taskId)).size).toBe(8000);
+        const [{ total }] = await db!.query("SELECT COUNT(*) AS total FROM job_items WHERE job_id=? AND status='SUCCEEDED'", [jobId]);
+        expect(Number(total)).toBe(1000);
+        console.log('M3_ACCEPTANCE', JSON.stringify({ jobId, auditId: recovery.result.auditId, acceptMs, recoveredMs,
+          checkpointMembers: 10, checkpointTasks: 80, members: 1000, tasks: 8000, attempt: 2 }));
+
+        const timings: { round: number; mode: string; responseMs: number; completionMs: number; ordinaryMs: number[] }[] = [];
+        for (let round = 1; round <= 3; round++) {
+          for (const mode of round === 2 ? ['async', 'sync'] : ['sync', 'async']) {
+            const sample = (await authPost(root).send({ name: 'P03 ' + round + ' ' + mode, mode: 'QUICK' }).expect(201)).body.data;
+            const sampleUrl = root + '/' + sample.id;
+            await http().put(sampleUrl + '/draft').set('Authorization', editor).send({ revision: 1, name: sample.name,
+              startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 900_000).toISOString(),
+              selection, courseVersionIds }).expect(200);
+            const samplePreview = (await authPost('/api/v1/employees/selection-preview')
+              .send({ planId: sample.id, revision: 2, selection }).expect(200)).body.data;
+            if (mode === 'sync') {
+              await worker.onModuleDestroy();
+              resumed = false;
+            } else if (!resumed) {
+              worker.onModuleInit();
+              resumed = true;
+            }
+            let complete = false;
+            const ordinaryMs: number[] = [];
+            const ordinary = (async () => {
+              while (!complete) {
+                const started = performance.now();
+                await authGet('/api/v1/employees', rosterReader).query({ deptId: plannerDepartment, pageSize: 20 }).expect(200);
+                ordinaryMs.push(Math.round(performance.now() - started));
+                await new Promise((resolve) => setTimeout(resolve, 40));
+              }
+            })().catch((error: unknown) => ({ error }));
+            const started = performance.now();
+            try {
+              const { body } = await authPost(sampleUrl + '/direct-publish').set('Idempotency-Key', randomUUID())
+                .send({ revision: 2, previewId: samplePreview.previewId }).expect(202);
+              let responseMs = Math.round(performance.now() - started);
+              // 同步基线在隔离用例里内联执行相同批处理，受理计时包括批处理完成。
+              if (mode === 'sync') {
+                await worker['run']({ data: { id: body.data.jobId, planId: sample.id, attempt: 1 } } as never);
+                responseMs = Math.round(performance.now() - started);
+              }
+              const deadline = Date.now() + 35_000;
+              let finished: { status: string; successCount: number } | undefined;
+              while (Date.now() < deadline) {
+                const reply = await authGet('/api/v1/jobs/' + body.data.jobId).expect(200);
+                finished = reply.body.data;
+                if (finished?.status === 'SUCCEEDED' || finished?.status === 'FAILED') break;
+                await new Promise((resolve) => setTimeout(resolve, 100));
+              }
+              const completionMs = mode === 'sync' ? responseMs : Math.round(performance.now() - started);
+              expect(finished).toMatchObject({ status: 'SUCCEEDED', successCount: 1000 });
+              const [{ invalid }]: { invalid: string }[] = await db!.query(`SELECT COUNT(*) AS invalid FROM plan_members m
+                LEFT JOIN learning_instances i ON i.plan_member_id=m.id WHERE m.plan_id=? AND (i.id IS NULL OR
+                (SELECT COUNT(DISTINCT k.course_version_id) FROM learning_tasks t JOIN template_tasks k ON k.id=t.template_task_id
+                 WHERE t.instance_id=i.id AND k.course_version_id IN (?))<>8)`, [sample.id, courseVersionIds]);
+              expect(Number(invalid)).toBe(0);
+              timings.push({ round, mode, responseMs, completionMs, ordinaryMs });
+            } finally {
+              complete = true;
+              const probeFailure = await ordinary;
+              if (probeFailure) throw probeFailure.error;
+            }
+          }
+        }
+        console.log('M3_P03', JSON.stringify(timings.map(({ ordinaryMs, ...sample }) => {
+          const sorted = ordinaryMs.sort((a, b) => a - b);
+          return { ...sample, ordinarySamples: sorted.length, ordinaryP95Ms: sorted[Math.ceil(sorted.length * 0.95) - 1] };
+        })));
+      } finally {
+        await queue.resume();
+        await queue.close();
+        if (!resumed) worker.onModuleInit();
+      }
+    }, 240_000);
+
+  (process.env.ELTD_M3_ACCEPTANCE === 'true' ? it : it.skip)('M3 measures P01 with 100000 employees and verifies scoped results', async () => {
+    const outside = randomUUID(), position = randomUUID();
+    await db!.query("INSERT INTO departments (id,name) VALUES (?,'P01 范围外部门')", [outside]);
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'P01','P01 测试岗位')", [position]);
+    for (let offset = 0; offset < 100000; offset += 1000) {
+      const employees = Array.from({ length: 1000 }, (_, i) => {
+        const ordinal = offset + i;
+        return [randomUUID(), 'P01-' + String(ordinal).padStart(6, '0'), 'P01 员工', ordinal % 100 === 0 ? plannerDepartment : outside, position];
+      });
+      await db!.query('INSERT INTO employees (id,employee_no,display_name,dept_id,position_id) VALUES ?', [employees]);
+    }
+    const where = "WHERE dept_id=? AND status='ACTIVE' AND (LOCATE(?,employee_no)>0 OR LOCATE(?,display_name)>0)";
+    const args = [plannerDepartment, 'P01-', 'P01-'];
+    const indexed = 'FROM employees ' + where;
+    const baseline = 'FROM employees IGNORE INDEX (ix_employees_dept) ' + where;
+    const read = async (from: string) => {
+      const [summary] = await db!.query('SELECT COUNT(*) AS total ' + from, args);
+      const list = await db!.query('SELECT id,employee_no AS employeeNo ' + from + ' ORDER BY employee_no,id LIMIT 20', args);
+      return { total: Number(summary.total), list };
+    };
+    const expected = await read(indexed);
+    expect(expected.total).toBe(1000);
+    expect(await read(baseline)).toEqual(expected);
+    const plans = await Promise.all([baseline, indexed].map(async (from) => {
+      const [explain] = await db!.query('EXPLAIN SELECT COUNT(*) ' + from, args);
+      return { key: explain.key, rows: Number(explain.rows) };
+    }));
+    expect(plans[1].key).toBe('ix_employees_dept');
+    const result: Record<'baseline' | 'indexed' | 'api', number[]> = { baseline: [], indexed: [], api: [] };
+    const request = () => authGet('/api/v1/employees', rosterReader)
+      .query({ deptId: plannerDepartment, status: 'ACTIVE', keyword: 'P01-', pageSize: 20 }).expect(200);
+    await request();
+    for (let round = 0; round < 24; round++) {
+      const order: ('baseline' | 'indexed')[] = round % 2 ? ['indexed', 'baseline'] : ['baseline', 'indexed'];
+      for (const mode of order) {
+        const start = performance.now();
+        expect(await read(mode === 'indexed' ? indexed : baseline)).toEqual(expected);
+        result[mode].push(performance.now() - start);
+      }
+      const start = performance.now();
+      const { body } = await request();
+      result.api.push(performance.now() - start);
+      expect(body.data.total).toBe(expected.total);
+      expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual(expected.list.map(({ id }: { id: string }) => id));
+    }
+    const p95 = (samples: number[]) => Number(samples.slice().sort((a, b) => a - b)[Math.ceil(samples.length * 0.95) - 1].toFixed(2));
+    const [{ version }] = await db!.query('SELECT VERSION() AS version');
+    console.log('M3_P01', JSON.stringify({ mysql: version, seeded: 100000, scopeCount: expected.total, rounds: 24, plans,
+      p95Ms: { ignoreDepartmentIndex: p95(result.baseline), indexed: p95(result.indexed), scopedApi: p95(result.api) } }));
+  }, 120_000);
+
+  (process.env.ELTD_M3_ACCEPTANCE === 'true' ? it : it.skip)('M3 measures P07 plan locks on real learning completion', async () => {
+    const position = randomUUID();
+    const [seed] = await db!.query("SELECT password_hash AS hash FROM users WHERE username='category-reader'");
+    const people = Array.from({ length: 100 }, (_, index) => ({ id: randomUUID(), user: randomUUID(), name: 'P07-' + index }));
+    await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'P07','P07 测试岗位')", [position]);
+    await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES ?',
+      [people.map(({ user, name }) => [user, name, name, seed.hash])]);
+    await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES ?',
+      [people.map(({ id, user, name }) => [id, name, name, user, plannerDepartment, position])]);
+    const { course } = await courseFixture('P07 学习并发');
+    const resource = await newVersion(course.id);
+    await http().put(versionPath(resource.id) + '/draft').set('Authorization', editor)
+      .send({ revision: 1, title: 'P07 单任务', content: 'P07 验收正文', summary: '', estimatedMinutes: 1, fileIds: [] }).expect(200);
+    await publish(resource.id).send({ revision: 2 }).expect(200);
+    const worker = app!.get(PublishQueue);
+    const learning = app!.get(LearningService);
+    await worker.onModuleDestroy();
+    type Sample = { requestMs: number; planLock: 'SHARE' | 'UPDATE'; planLockRoundTripMs: number };
+    const p = (samples: number[], percentile: number) =>
+      Number(samples.slice().sort((a, b) => a - b)[Math.ceil(samples.length * percentile) - 1].toFixed(2));
+    const outcomes: unknown[] = [];
+    try {
+      for (const count of [10, 50, 100]) {
+        for (const share of count === 50 ? [true, false] : [false, true]) {
+          const expectedLock = share ? 'SHARE' : 'UPDATE';
+          const selection = { mode: 'EXPLICIT', ids: people.slice(0, count).map(({ id }) => id) };
+          const root = '/api/v1/training-plans';
+          const plan = (await authPost(root).send({ name: 'P07 ' + count, mode: 'QUICK' }).expect(201)).body.data;
+          const url = root + '/' + plan.id;
+          await http().put(url + '/draft').set('Authorization', editor).send({ revision: 1, name: plan.name,
+            startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 900_000).toISOString(),
+            selection, courseVersionIds: [resource.id] }).expect(200);
+          const preview = (await authPost('/api/v1/employees/selection-preview').send({ planId: plan.id, revision: 2, selection }).expect(200)).body.data;
+          const { jobId } = (await authPost(url + '/direct-publish').set('Idempotency-Key', randomUUID())
+            .send({ revision: 2, previewId: preview.previewId }).expect(202)).body.data;
+          await worker['run']({ data: { id: jobId, planId: plan.id, attempt: 1 } } as never);
+          const tasks: { id: string; userId: string }[] = await db!.query(`SELECT t.id,e.user_id AS userId FROM learning_tasks t
+            JOIN learning_instances i ON i.id=t.instance_id JOIN plan_members m ON m.id=i.plan_member_id
+            JOIN employees e ON e.id=m.employee_id WHERE m.plan_id=? ORDER BY e.employee_no`, [plan.id]);
+          expect(tasks).toHaveLength(count);
+          await db!.query("UPDATE learning_tasks SET status='IN_PROGRESS' WHERE id IN (?)", [tasks.map(({ id }) => id)]);
+          const clock = performance.now();
+          // 两组都在服务事务层运行，排除 HTTP 鉴权开销和外层组织全局写锁，只改变计划行锁。
+          const sampled = await Promise.allSettled(tasks.map(async ({ id, userId }): Promise<Sample> => {
+            const start = performance.now();
+            const observed = await db!.transaction('READ COMMITTED', async (tx) => {
+              let trace: Omit<Sample, 'requestMs'> | undefined;
+              const original = tx.query.bind(tx);
+              tx.query = async (sql, params) => {
+                const lockPattern = /^SELECT\s+id\s+FROM\s+training_plans\s+WHERE\s+id\s*=\s*\?\s+FOR\s+UPDATE\s*$/i;
+                if (!lockPattern.test(sql)) return original(sql, params);
+                if (trace || params?.length !== 1 || params[0] !== plan.id) throw new Error('P07 命中了非预期的计划行锁');
+                const lockSql = share ? sql.replace(/FOR\s+UPDATE\s*$/i, 'FOR SHARE') : sql;
+                const planLock = /FOR\s+(UPDATE|SHARE)\s*$/i.exec(lockSql)?.[1].toUpperCase();
+                if (planLock !== expectedLock) throw new Error('P07 实际 SQL 与选定的锁类型不一致');
+                const before = performance.now();
+                const result = await original(lockSql, params);
+                trace = { planLock: expectedLock, planLockRoundTripMs: performance.now() - before };
+                return result;
+              };
+              await learning.complete(new OrganizationAccess(tx, userId), id, { revision: 1 }, randomUUID(), randomUUID());
+              if (!trace) throw new Error('P07 未捕获计划行锁，不能比较两种锁策略');
+              return trace;
+            });
+            return { requestMs: performance.now() - start, ...observed };
+          }));
+          const wallMs = performance.now() - clock;
+          const failed = sampled.flatMap((entry) => entry.status === 'rejected' ? [String(entry.reason)] : []);
+          expect(failed).toEqual([]);
+          const successful = sampled.flatMap((entry) => entry.status === 'fulfilled' ? [entry.value] : []);
+          expect(successful.map(({ planLock }) => planLock)).toEqual(Array(count).fill(expectedLock));
+          const [counts] = await db!.query(`SELECT COUNT(*) AS instances, SUM(i.completed_count=1) AS completed,
+            COUNT(r.id) AS results, SUM(r.outcome='GRADUATED') AS graduated FROM learning_instances i
+            JOIN plan_members m ON m.id=i.plan_member_id LEFT JOIN training_results r ON r.instance_id=i.id WHERE m.plan_id=?`, [plan.id]);
+          expect(Object.values(counts).map(Number)).toEqual([count, count, count, count]);
+          outcomes.push({ concurrency: count, lock: expectedLock, failures: failed.length,
+            perSecond: Number((count * 1000 / wallMs).toFixed(1)), p95Ms: p(successful.map((row) => row.requestMs), 0.95),
+            p99Ms: p(successful.map((row) => row.requestMs), 0.99), lockQueryP95Ms: p(successful.map((row) => row.planLockRoundTripMs), 0.95) });
+        }
+      }
+      console.log('M3_P07', JSON.stringify(outcomes));
+    } finally {
+      worker.onModuleInit();
+    }
+  }, 150_000);
 });
