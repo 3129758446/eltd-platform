@@ -69,6 +69,11 @@ export function ReviewQueue() {
 
 export function ReviewDetails() {
   const { id = '' } = useParams();
+  // 切换提交时重建审核表单，避免沿用上一条提交的操作和理由。
+  return <SubmissionDetails key={id} id={id} />;
+}
+
+function SubmissionDetails({ id }: { id: string }) {
   const [params] = useSearchParams();
   const result = usePracticeSubmissionQuery(id, { refetchOnMountOrArgChange: true });
   const [decide, decision] = useDecidePracticeMutation();
@@ -99,7 +104,7 @@ export function ReviewDetails() {
       <Button type="primary" onClick={() => setAction('APPROVE')}>通过</Button>
       <Button danger onClick={() => setAction('RETURN')}>退回</Button>
     </Space>}
-    <Modal title={action === 'RETURN' ? '退回实践成果' : '通过实践验收'} open={Boolean(action)} confirmLoading={decision.isLoading}
+    <Modal title={action === 'RETURN' ? '退回实践成果' : '通过实践验收'} open={reviewable && Boolean(action)} confirmLoading={decision.isLoading}
       okButtonProps={{ disabled: !reviewable || (action === 'RETURN' && !reason.trim()) }} onCancel={close}
       onOk={async () => {
         if (!action || !reviewable) return;

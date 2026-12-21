@@ -20,6 +20,7 @@ import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database
 import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
 import { LearningService } from '../../src/eltd/learning/learning.service';
+import { AnalyticsService } from '../../src/eltd/analytics/analytics.service';
 import { OrganizationAccess } from '../../src/eltd/organization/organization-access';
 import { exportQueueName, ResultExportWorker } from '../../src/eltd/analytics/result-export.worker';
 import { importHeader, importSheet, workbookMime } from '../../src/eltd/organization/employee-import-workbook';
@@ -528,6 +529,26 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data.items).toContainEqual({ id: planId, name: '学习验收' }));
     const second = (await submit(5, randomUUID()).expect(201)).body.data;
     await review(first.id, 6, 'APPROVE').expect(409);
+    const learning = app!.get(LearningService);
+    const [{ learningCutoff }]: { learningCutoff: Date }[] = await db!.query('SELECT due_at AS learningCutoff FROM training_plans WHERE id=?', [planId]);
+    const learningClock = jest.spyOn(learning as unknown as { now(): Promise<Date> }, 'now');
+    const rollbackBoundaryProbe = new Error('回滚截止前的成功探测');
+    try {
+      learningClock.mockResolvedValue(new Date(learningCutoff.getTime() - 1));
+      // 真实写命令在截止前一毫秒必须成功。回滚探测，保留后续用例需要的修订与学习状态。
+      await expect(db!.transaction('READ COMMITTED', async (tx) => {
+        const result = await learning.start(new OrganizationAccess(tx, b.userId), b.read, { revision: 1 }, randomUUID());
+        expect(result).toMatchObject({ status: 'IN_PROGRESS', revision: 2 });
+        throw rollbackBoundaryProbe;
+      })).rejects.toBe(rollbackBoundaryProbe);
+      for (const offset of [0, 1]) {
+        learningClock.mockResolvedValue(new Date(learningCutoff.getTime() + offset));
+        await authGet(task(b.read), learnerB).expect(200)
+          .expect(({ body }) => expect(body.data.allowedCommands).toEqual([]));
+        await authPost(task(b.read) + '/start', learnerB).send({ revision: 1 }).expect(409)
+          .expect(({ body }) => expect(body.data.reason).toBe('TRAINING_WINDOW_CLOSED'));
+      }
+    } finally { learningClock.mockRestore(); }
     await authPost(task(b.read) + '/start', learnerB).send({ revision: 1 }).expect(200);
     await authPost(task(b.read) + '/complete', learnerB).set('Idempotency-Key', randomUUID()).send({ revision: 2 }).expect(200);
     await authPost(task(b.practice) + '/start', learnerB).send({ revision: 2 }).expect(200);
@@ -643,10 +664,22 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet(task(b.practice), learnerB).expect(200)
       .expect(({ body }) => expect(body.data.displayStatus).toBe('REVIEW_EXPIRED_PENDING_ARCHIVE'));
     const [{ cutoff }]: { cutoff: Date }[] = await db!.query('SELECT review_until AS cutoff FROM training_plans WHERE id=?', [planId]);
-    const fixedClock = jest.spyOn(app!.get(LearningService) as unknown as { now(): Promise<Date> }, 'now').mockResolvedValue(cutoff);
+    const fixedClock = jest.spyOn(learning as unknown as { now(): Promise<Date> }, 'now');
     try {
-      await review(pending.id, 6, 'APPROVE', null, nextMentor).expect(409)
-        .expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
+      fixedClock.mockResolvedValue(new Date(cutoff.getTime() - 1));
+      await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data.pendingReviews).toBe(1));
+      await expect(db!.transaction('READ COMMITTED', async (tx) => {
+        const result = await learning.review(new OrganizationAccess(tx, replacementMentor.id), pending.id,
+          { revision: 6, decision: 'APPROVE' }, randomUUID());
+        expect(result.review?.decision).toBe('APPROVE');
+        throw rollbackBoundaryProbe;
+      })).rejects.toBe(rollbackBoundaryProbe);
+      for (const offset of [0, 1]) {
+        fixedClock.mockResolvedValue(new Date(cutoff.getTime() + offset));
+        await workbench(nextMentor).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 1 }));
+        await review(pending.id, 6, 'APPROVE', null, nextMentor).expect(409)
+          .expect(({ body }) => expect(body.data.reason).toBe('REVIEW_WINDOW_CLOSED'));
+      }
     } finally { fixedClock.mockRestore(); }
     const assertExport = async (metric: string, label: string) => {
       const endpoint = '/api/v1/jobs/result-export';
@@ -1398,6 +1431,58 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       expect(await finish(retryJob, 'SUCCEEDED')).toMatchObject({ successCount: 2, attempt: 2 });
       expect(await db!.query('SELECT dispatch_failures FROM async_jobs WHERE id=?', [retryJob]))
         .toEqual([{ dispatch_failures: 0 }]);
+
+      const readingOnly = await createDraft(60);
+      const readingJob = (await send(readingOnly).expect(202)).body.data.jobId;
+      expect(await finish(readingJob, 'SUCCEEDED')).toMatchObject({ successCount: 2 });
+      const readingPlan = (await authGet(readingOnly.url).expect(200)).body.data;
+      expect(readingPlan.status).toBe('ACTIVE');
+      expect(readingPlan.reviewUntil).toBe(readingPlan.dueAt);
+      const [{ cutoff }]: { cutoff: Date }[] = await db!.query(
+        'SELECT activated_at+INTERVAL 1000 MICROSECOND AS cutoff FROM training_plans WHERE id=?', [readingOnly.id],
+      );
+      await db!.query('UPDATE training_plans SET due_at=?,review_until=? WHERE id=?', [cutoff, cutoff, readingOnly.id]);
+      const learningClock = jest.spyOn(app!.get(LearningService) as unknown as { now(): Promise<Date> }, 'now');
+      const analyticsClock = jest.spyOn(app!.get(AnalyticsService) as unknown as { now(): Promise<Date> }, 'now');
+      const readingTodos = () => authGet('/api/v1/workbench/todos').query({ planId: readingOnly.id }).expect(200);
+      const readingStats = () => authGet('/api/v1/analytics/training', statisticsReader).query({ planId: readingOnly.id }).expect(200);
+      const closeReading = () => authPost(readingOnly.url + '/close').send({ revision: readingPlan.revision });
+      const setCutoff = (offset: number) => {
+        const now = new Date(cutoff.getTime() + offset);
+        learningClock.mockResolvedValue(now);
+        analyticsClock.mockResolvedValue(now);
+      };
+      try {
+        setCutoff(-1);
+        expect((await readingTodos()).body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 0, pendingClosures: 0 });
+        expect((await readingStats()).body.data.overall).toMatchObject({ overdueCount: 0, notGraduatedCount: 0 });
+        await closeReading().expect(409);
+        for (const offset of [0, 1]) {
+          setCutoff(offset);
+          expect((await readingTodos()).body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 0, pendingClosures: 1 });
+          expect((await readingStats()).body.data.overall).toMatchObject({
+            overdueCount: 2, overdueReviewOpenCount: 0, overdueAwaitingArchiveCount: 2, notGraduatedCount: 0,
+          });
+        }
+        const readingExport = (await authPost(exportPath, scopedResultExporter).set('Idempotency-Key', randomUUID())
+          .send({ filter: { planId: readingOnly.id, metric: 'OVERDUE_AWAITING_ARCHIVE' } }).expect(202)).body.data.jobId;
+        const file = await waitExport(readingExport, scopedResultExporter, 'SUCCEEDED');
+        expect(file.successCount).toBe(2);
+        await authGet('/api/v1/files/' + file.resultFileId + '/download', scopedResultExporter).expect(200)
+          .expect(({ body }) => expect((body as Buffer).toString('utf8').match(/逾期 · 待归档/g)).toHaveLength(2));
+        setCutoff(0);
+        await closeReading().expect(200).expect(({ body }) => expect(body.data.status).toBe('CLOSED'));
+        expect((await readingTodos()).body.data).toMatchObject({ pendingReviews: 0, expiredReviews: 0, pendingClosures: 0 });
+        expect((await readingStats()).body.data.overall).toMatchObject({ overdueCount: 0, notGraduatedCount: 2 });
+        const [archived] = await db!.query(`SELECT COUNT(*) AS total FROM training_results r JOIN learning_instances i ON i.id=r.instance_id
+          JOIN plan_members m ON m.id=i.plan_member_id WHERE m.plan_id=? AND r.outcome='NOT_GRADUATED' AND r.recorded_at=?`,
+        [readingOnly.id, cutoff]);
+        expect(Number(archived.total)).toBe(2);
+      } finally {
+        analyticsClock.mockRestore();
+        learningClock.mockRestore();
+      }
+
       await queue.pause();
       const interrupted = await createDraft(60);
       const pending = (await send(interrupted).expect(202)).body.data;

@@ -1,0 +1,171 @@
+const assert = require('node:assert/strict');
+const { createServer } = require('node:http');
+const { readFile } = require('node:fs/promises');
+const { extname, resolve, sep } = require('node:path');
+const { chromium } = require(process.env.ELTD_PLAYWRIGHT_MODULE || 'playwright');
+
+const root = resolve(__dirname, '../client/eltd/dist');
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
+const server = createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://localhost').pathname;
+  const file = resolve(root, path.startsWith('/assets/') ? '.' + path : 'index.html');
+  if (!file.startsWith(root + sep)) { res.writeHead(404).end(); return; }
+  try {
+    const bytes = await readFile(file);
+    res.setHeader('Content-Type', types[extname(file)] || 'application/octet-stream');
+    res.end(bytes);
+  } catch { res.writeHead(404).end(); }
+});
+
+const now = Date.parse('2030-01-01T12:00:00.000Z');
+const cutoff = now + 3000;
+const iso = (time) => new Date(time).toISOString();
+const user = { id: 't23-user', displayName: '验收用户', employeeId: 't23-employee', roleCodes: [],
+  permissionCodes: ['practice:review'], globalPermissionCodes: [] };
+const pageData = (items) => ({ items, total: items.length, page: 1, pageSize: 20 });
+const times = (closed) => ({ serverNow: iso(closed ? cutoff : now), nextBoundaryAt: closed ? null : iso(cutoff) });
+const evidence = '验收证据应在截止后保留';
+const submission = (closed) => ({
+  id: 't23-evidence', taskId: 't23-practice', attemptNo: 1, content: evidence, submittedAt: iso(now - 1000),
+  attachment: null, review: null, taskRevision: 4, displayStatus: closed ? 'REVIEW_EXPIRED_PENDING_ARCHIVE' : 'SUBMITTED',
+  allowedCommands: closed ? [] : ['REVIEW'],
+  context: { taskTitle: '边界实践', employeeName: '验收员工', instructions: '说明', acceptanceCriteria: '标准' }, ...times(closed),
+});
+
+async function expectVisible(page, locator, visible = true) {
+  // 时钟暂停时显式推进 React 批处理与动画帧。
+  for (let frame = 0; frame < 100; frame++) {
+    if (await locator.isVisible() === visible) return;
+    await page.clock.runFor(16);
+    await new Promise((done) => setTimeout(done, 10));
+  }
+  assert.equal(await locator.isVisible(), visible, await page.locator('body').innerText());
+}
+
+async function mockApi(page, handle, onUnexpectedWrite = () => {}) {
+  await page.route('**/api/v1/**', async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const send = (data) => route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 't23' } });
+    if (path.endsWith('/auth/me')) return send(user);
+    if (path.endsWith('/auth/refresh')) return send({ user, accessToken: 't23-fixture', expiresIn: 3600 });
+    if (path.endsWith('/reviews/plan-options')) return send(pageData([]));
+    const handled = handle(path, request, send);
+    if (handled) return handled;
+    if (request.method() === 'POST') onUnexpectedWrite();
+    return route.fulfill({ status: 404, json: { code: 404, msg: 'Unexpected request', requestId: 't23' } });
+  });
+}
+
+async function verify(browser, origin, pathname, endpoint, model, before, after) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let closed = false;
+  let reads = 0;
+  let writes = 0;
+  try {
+    await page.clock.install({ time: now - 5000 });
+    await page.clock.pauseAt(now);
+    await mockApi(page, (path, request, send) => {
+      if (path === endpoint && request.method() === 'GET') {
+        reads++;
+        return send(model(closed));
+      }
+    }, () => { writes++; });
+    await page.goto(origin + pathname);
+    await before(page);
+    assert.equal(reads, 1);
+    const untilBefore = cutoff - 200 - await page.evaluate(() => Date.now());
+    assert(untilBefore > 0, '页面应在截止前完成初始化');
+    await page.clock.runFor(untilBefore);
+    assert.equal(reads, 1, '截止前不应发起刷新');
+    closed = true;
+    const refreshed = page.waitForResponse((response) =>
+      new URL(response.url()).pathname === endpoint && response.request().method() === 'GET');
+    await page.clock.runFor(750);
+    const response = await refreshed;
+    assert.equal(response.status(), 200, '截止刷新应返回 HTTP 200');
+    assert.equal((await response.json()).code, 0, '截止刷新应返回业务成功');
+    await after(page);
+    await page.clock.runFor(500);
+    assert.equal(await page.getByRole('alert').count(), 0, '刷新成功后不应显示错误提示');
+    assert.equal(reads, 2, '到期后只应发起一次截止刷新');
+    assert.equal(writes, 0, '跨过截止时间不会自行提交业务操作');
+  } finally { await page.close(); }
+}
+
+async function verifyReviewNavigation(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let writes = 0;
+  try {
+    const previous = 't23-previous';
+    const current = 't23-evidence';
+    await mockApi(page, (path, request, send) => {
+      if (request.method() !== 'GET') return;
+      for (const id of [previous, current]) {
+        if (path === '/api/v1/submissions/' + id) {
+          return send({ ...submission(false), id, content: '提交 ' + id, nextBoundaryAt: null });
+        }
+      }
+    }, () => { writes++; });
+    await page.goto(origin + '/admin/reviews/' + previous);
+    await page.getByText('提交 ' + previous).waitFor();
+    await page.evaluate((id) => {
+      history.pushState({ ...history.state, idx: (history.state?.idx ?? 0) + 1 }, '', '/admin/reviews/' + id);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    }, current);
+    await page.getByText('提交 ' + current).waitFor();
+    const returnButton = page.getByRole('button', { name: /^退\s*回$/ });
+    await returnButton.click();
+    await page.getByRole('textbox', { name: '退回原因' }).fill('只属于当前提交的退回原因');
+    await page.goBack();
+    await page.getByText('提交 ' + previous).waitFor();
+    assert.equal(await page.getByRole('dialog').isVisible(), false, '浏览器返回时不能复用另一条提交的弹窗');
+    await returnButton.click();
+    assert.equal(await page.getByRole('textbox', { name: '退回原因' }).inputValue(), '');
+    assert.equal(writes, 0, '切换提交不会发送审核命令');
+  } finally { await page.close(); }
+}
+
+async function run() {
+  await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.ELTD_CHROMIUM_PATH || undefined });
+  try {
+    await verify(browser, origin, '/learning/tasks/t23-read', '/api/v1/me/learning-tasks/t23-read',
+      (closed) => ({ id: 't23-read', type: 'READ', planId: 't23-plan', title: '边界阅读', displayStatus: 'IN_PROGRESS',
+        status: 'IN_PROGRESS', revision: 2, completedCount: 0, totalCount: 1, allowedCommands: closed ? [] : ['COMPLETE'],
+        resource: { title: '阅读材料', content: '截止后仍可读取', files: [] }, practice: null, ...times(closed) }),
+      async (page) => { await expectVisible(page, page.getByRole('button', { name: '确认阅读完成' })); },
+      async (page) => {
+        await expectVisible(page, page.getByText('截止后仍可读取'));
+        await expectVisible(page, page.getByRole('button', { name: '确认阅读完成' }), false);
+      });
+    await verify(browser, origin, '/admin/reviews/t23-evidence', '/api/v1/submissions/t23-evidence', submission,
+      async (page) => {
+        const approve = page.getByRole('button', { name: /^通\s*过$/ });
+        await expectVisible(page, approve);
+        await approve.dispatchEvent('click');
+        await expectVisible(page, page.getByRole('dialog'));
+      },
+      async (page) => {
+        await expectVisible(page, page.getByText('审核已截止，待归档'));
+        await expectVisible(page, page.getByText(evidence));
+        assert.equal(await page.getByRole('button', { name: /^通\s*过$/ }).isVisible(), false);
+        assert.equal(await page.getByRole('dialog').isVisible(), false, '到期应收起已打开的审核确认框');
+      });
+    await verify(browser, origin, '/admin/reviews', '/api/v1/reviews',
+      (closed) => pageData(closed ? [] : [{ ...times(false), submissionId: 't23-evidence', taskTitle: '边界实践',
+        employeeName: '验收员工', submittedAt: iso(now - 1000), group: 'PENDING' }]),
+      async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' })); },
+      async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
+    await verifyReviewNavigation(browser, origin);
+    console.log('T23 Chromium passed: learner completion, mentor confirmation, pending review refresh, and review navigation.');
+  } finally { await browser.close(); }
+}
+
+run().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+}).finally(() => server.close());

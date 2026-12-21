@@ -285,6 +285,16 @@ P07 仅在隔离服务事务中把计划行排他锁替换为共享锁。两个�
 
 复审后用真实 MySQL 和临时 Redis 重跑了审核与导出、千人中断恢复及 P07，三项通过。故障注入只移除指定派发记录，P07 每个事务都核对实际执行的计划行锁。P03 复跑使用持续监听的测试 API 地址并完成三轮。前端与契约 26 项再次通过。
 
+### T23 截止时间专项验收
+
+- 在真实 MySQL 的服务与 HTTP 用例中固定时钟。培训截止和审核截止均验证前 1 毫秒可操作，截止瞬间及后 1 毫秒返回对应的窗口关闭错误。截止前成功的探测写入在测试事务中回滚，保留后续用例验证历史证据。
+- 验证快速纯阅读计划的审核截止与培训截止相同。截止前有未结业人员时不能关闭，到期立即产生待关闭事项，参与人员直接计为待归档，没有导师待审或审核宽限状态。真实 Redis 生成的 CSV 与待归档人数一致。在截止瞬间关闭后生成两条未结业档案。标准纯阅读培养计划在提交时也验证了零宽限。
+- Chromium 使用模拟 API 与可控浏览器时钟，验证员工任务、导师审核详情和待审列表在截止时各自动刷新一次。员工完成入口和导师审核入口收起，已打开的审核确认框关闭，历史正文保留。该界面用例先复现确认框到期后仍显示，再验证修复。
+- 复审补测浏览器返回另一条提交的场景。更换提交会关闭上一条审核弹窗，重新打开时退回原因为空。待审列表刷新要求 HTTP 200 和业务成功，并核对页面没有错误提示。模拟返回 500 时，用例会失败。Chromium 专项四个场景通过。
+- 后端常规回归 13 套、95 项通过，3 个独立容量与性能用例本轮未运行。前端与接口契约 26 项通过，前端 ESLint 与 ELTD 构建通过。
+
+服务端复现时使用独立测试 Redis 设置 `ELTD_REDIS_TEST_URL`，在 `server` 目录运行 `npm test -- --runTestsByPath test/eltd/course-categories.e2e-spec.ts -t "staged learning|dispatches a quick plan|freezes the checked list"`。浏览器复现时先在 `client` 运行 `npm run build:eltd`，再从仓库根目录运行 `node tests/eltd-t23-browser.cjs`。脚本使用支持可控时钟的 Playwright 和 Chromium，也可通过 `ELTD_PLAYWRIGHT_MODULE` 及 `ELTD_CHROMIUM_PATH` 指定本机工具。
+
 ## 4. 核心证据索引
 
 | ID | 关联测试 | 状态 | 实际代码路径/commit | 实验/缺陷/报告链接 | 可讲结论 |
@@ -295,7 +305,7 @@ P07 仅在隔离服务事务中把计划行排他锁替换为共享锁。两个�
 | C04 异步下发 | T05/T14/P03 | PASS | `publish-queue.ts`、`eltd-job-ops.ts` | 本节千人恢复和三轮 P03 | 首批任务可恢复，逐人核对 8,000 项，异步缩短受理时间 |
 | C05 锁粒度 | T21/P07 | PASS | `learning.service.ts` | 本节服务事务层 P07 | 两方案完成数和结业记录一致，共享锁方案在隔离事务中更快 |
 | B01 接管 | T22 | PASS | `plan.service.ts` | `server/test/eltd/course-categories.e2e-spec.ts` | 并发只成功一次，原审批与下发作业保持关联 |
-| B02 审核到期 | T23 | PARTIAL | `learning.service.ts`、`analytics.service.ts` | `server/test/eltd/course-categories.e2e-spec.ts` | 已验证审核截止瞬间、待办移除及归档前后的统计与导出。剩余边界见 UAT-19 |
+| B02 审核到期 | T23 | PASS | `learning.service.ts`、`analytics.service.ts`、`Reviews.tsx` | 本节 T23 服务端与 Chromium 专项 | 毫秒边界、零宽限、待办、归档与导出口径一致，浏览器跨截止自动刷新 |
 | D01 真实部署 | T13/T24 | NOT_RUN | 待填 | 待填 | 待填 |
 
 状态：NOT_RUN / PARTIAL / PASS / FAIL / BLOCKED / N/A（写明原因）。性能对照与正确性分开；无提升不等于失败，只要结论真实。
@@ -370,7 +380,7 @@ P07 仅在隔离服务事务中把计划行排他锁替换为共享锁。两个�
 | 用例 | 对应需求 | 环境/commit | 结果 | 证据 | 缺陷/复测 |
 |---|---|---|---|---|---|
 | UAT-18 / T22 | PLAN-01/AUTH-01 | 待填 | NOT_RUN | 待填 | 待填 |
-| UAT-19 / T23 | REVIEW/RESULT/DASH | 本地 MySQL、Redis | PARTIAL | 审核截止瞬间拒绝。到期待办移除，归档前后的成员明细、导出及证据保留已核对 | 待补两类截止时间各自的前 1 毫秒、相等、后 1 毫秒完整矩阵，以及纯阅读零宽限和前端跨截止自动刷新专项 |
+| UAT-19 / T23 | REVIEW/RESULT/DASH | 本地 MySQL、Redis、Chromium | PASS | 两类截止各覆盖前 1 毫秒、相等及后 1 毫秒。已核对零宽限、待办、统计、归档和导出 | 修复审核确认框到期后仍显示。浏览器专项复测通过 |
 | UAT-20 / T24 | 交付 | 待填 | NOT_RUN | 待填 | 待填 |
 | 其余 UAT/TDD 测试逐项复制 | 见 PRD/TDD | 待填 | NOT_RUN | 待填 | 待填 |
 
