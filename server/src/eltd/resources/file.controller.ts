@@ -53,6 +53,6 @@ export class EltdFileController {
       'Cache-Control': 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     });
-    return new StreamableFile(file.bytes);
+    return Buffer.isBuffer(file.bytes) ? new StreamableFile(file.bytes) : new StreamableFile(file.bytes);
   }
 }

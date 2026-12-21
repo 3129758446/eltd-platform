@@ -1,6 +1,6 @@
 import '../../src/config/load-env';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { INestApplication } from '@nestjs/common';
@@ -16,6 +16,7 @@ import { createEltdDataSource } from '../../src/eltd/database/config';
 import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
 import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
+import { exportQueueName, ResultExportWorker } from '../../src/eltd/analytics/result-export.worker';
 import { PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
@@ -55,6 +56,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let profileReader: string;
   let statisticsReader: string;
   let scopedStatisticsReader: string;
+  let resultExporter: string;
+  let scopedResultExporter: string;
+  let exportManager: string;
   let rosterReader: string;
   let plannerDepartment: string;
   let fileDirectory: string;
@@ -136,14 +140,19 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     profileReader = await createSession('profile-reader', ['employee:read', 'training:profile:read'], true);
     statisticsReader = await createSession('statistics-reader', ['analytics:read']);
     scopedStatisticsReader = await createSession('statistics-scoped-reader', ['analytics:read'], true);
+    resultExporter = await createSession('result-exporter', ['analytics:read', 'analytics:export']);
+    scopedResultExporter = await createSession('result-scoped-exporter', ['analytics:read', 'analytics:export'], true);
+    exportManager = await createSession('result-export-manager', ['analytics:read', 'analytics:export', 'analytics:export:manage']);
     rosterReader = await createSession('profile-roster-only', ['employee:read']);
   }, 60_000);
 
   afterAll(async () => {
     await app?.close();
     if (redisTestUrl) {
-      const queue = new Queue(queueName, { prefix: schema, connection: { ...publishConnection(redisTestUrl), commandTimeout: 2500 } });
-      try { await queue.obliterate({ force: true }); } finally { await queue.close(); }
+      for (const name of [queueName, exportQueueName]) {
+        const queue = new Queue(name, { prefix: schema, connection: { ...publishConnection(redisTestUrl), commandTimeout: 2500 } });
+        try { await queue.obliterate({ force: true }); } finally { await queue.close(); }
+      }
     }
     if (db?.isInitialized) await db.destroy();
     if (owner) {
@@ -1094,6 +1103,118 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     }]));
     await authGet('/api/v1/analytics/training', statisticsReader).query({ planId: plan.id }).expect(200)
       .expect(({ body }) => expect(body.data.overall).toMatchObject({ memberCount: 2, graduatedCount: 1, completionRate: 0.5 }));
+    const exportPath = '/api/v1/jobs/result-export';
+    const exportKey = randomUUID();
+    const requestExport = (token: string, key: string, metric = 'GRADUATED') =>
+      authPost(exportPath, token).set('Idempotency-Key', key).send({ filter: { planId: plan.id, metric } });
+    const waitExport = async (id: string, token: string, expected: string) => {
+      for (let spin = 0; spin < 100; spin++) {
+        const { body } = await authGet(exportPath + '/' + id, token).expect(200);
+        if (body.data.status === expected) return body.data;
+        if (['FAILED', 'SUCCEEDED'].includes(body.data.status)) throw new Error(JSON.stringify(body.data));
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      throw new Error('等待导出作业超时');
+    };
+    const formulaName = '=SUM(1,2) "测试"';
+    const [savedLearner] = await db!.query('SELECT display_name,dept_id FROM employees WHERE id=?', [learner.id]);
+    await db!.query('UPDATE employees SET display_name=? WHERE id=?', [formulaName, learner.id]);
+    try {
+      await requestExport(statisticsReader, randomUUID()).expect(403);
+      const { body } = await requestExport(scopedResultExporter, exportKey).expect(202);
+      const exportId = body.data.jobId;
+      await requestExport(scopedResultExporter, exportKey).expect(200)
+        .expect(({ body }) => expect(body.data.jobId).toBe(exportId));
+      await requestExport(scopedResultExporter, exportKey, 'ALL').expect(409);
+      await authGet(exportPath + '/' + exportId, resultExporter).expect(404);
+      await authGet(exportPath, resultExporter).expect(200).expect(({ body }) => expect(body.data.total).toBe(0));
+      const file = await waitExport(exportId, scopedResultExporter, 'SUCCEEDED');
+      expect(file).toMatchObject({ attempt: 1, successCount: 1, retryable: false, fileName: '培训结果.csv' });
+      await authGet('/api/v1/analytics/training/members', scopedStatisticsReader)
+        .query({ planId: plan.id, metric: 'GRADUATED' }).expect(200)
+        .expect(({ body }) => expect(body.data.total).toBe(file.successCount));
+      await authGet(exportPath, exportManager).expect(200).expect(({ body }) => expect(body.data.total).toBe(1));
+      const download = '/api/v1/files/' + file.resultFileId + '/download';
+      await authGet(download, resultExporter).expect(404);
+      await authGet(download, exportManager).expect(200).expect(({ body }) => {
+        const text = (body as Buffer).toString('utf8');
+        expect(text).toContain('﻿"培训计划","员工姓名"');
+        expect(text).toContain(`"'${formulaName.replaceAll('"', '""')}"`);
+        expect(text).toContain('"统计时间（UTC）"\r\n');
+        expect(text).toMatch(/,"\d{4}-\d{2}-\d{2}T[\d:.]+Z"\r\n$/);
+        expect(text.trimEnd().split('\r\n')).toHaveLength(2);
+      });
+      const changedDept = randomUUID();
+      await db!.query("INSERT INTO departments (id,name) VALUES (?, '导出权限变化测试')", [changedDept]);
+      await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [changedDept, learner.id]);
+      try {
+        await authGet(download, scopedResultExporter).expect(403);
+        await authGet(exportPath + '/' + exportId, scopedResultExporter).expect(200)
+          .expect(({ body }) => expect(body.data.resultFileId).toBeNull());
+      } finally {
+        await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [savedLearner.dept_id, learner.id]);
+      }
+      await db!.query('UPDATE files SET expires_at=UTC_TIMESTAMP(3)-INTERVAL 1 SECOND WHERE id=?', [file.resultFileId]);
+      await authGet(download, exportManager).expect(404);
+    } finally {
+      await db!.query('UPDATE employees SET display_name=? WHERE id=?', [savedLearner.display_name, learner.id]);
+    }
+    const exportQueue = new Queue(exportQueueName, { prefix: schema, connection: publishConnection(redisTestUrl!) });
+    const [grant] = await db!.query(`SELECT r.id AS roleId,p.id AS permissionId FROM roles r
+      JOIN permissions p ON p.code='analytics:export' WHERE r.code='result-scoped-exporter'`);
+    try {
+      try {
+        await exportQueue.pause();
+        const queued = (await requestExport(scopedResultExporter, randomUUID()).expect(202)).body.data.jobId;
+        await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [grant.roleId, grant.permissionId]);
+        await exportQueue.resume();
+        expect(await waitExport(queued, exportManager, 'FAILED')).toMatchObject({
+          failureReason: 'EXPORT_PERMISSION_CHANGED', resultFileId: null, retryable: false,
+        });
+      } finally {
+        await db!.query('INSERT IGNORE INTO role_permissions (role_id,permission_id) VALUES (?,?)', [grant.roleId, grant.permissionId]);
+      }
+      await exportQueue.pause();
+      const recovered = (await requestExport(scopedResultExporter, randomUUID()).expect(202)).body.data.jobId;
+      await db!.query('UPDATE async_jobs SET dispatch_failures=2,next_dispatch_at=UTC_TIMESTAMP(3) WHERE id=?', [recovered]);
+      let dispatchFailures = 2;
+      for (let spin = 0; spin < 60 && dispatchFailures; spin++) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        const [job] = await db!.query('SELECT status,dispatch_failures FROM async_jobs WHERE id=?', [recovered]);
+        expect(job.status).toBe('QUEUED');
+        dispatchFailures = job.dispatch_failures;
+      }
+      expect(dispatchFailures).toBe(0);
+      await exportQueue.resume();
+      expect(await waitExport(recovered, scopedResultExporter, 'SUCCEEDED')).toMatchObject({ attempt: 1 });
+
+      await exportQueue.pause();
+      const orphan = (await requestExport(scopedResultExporter, randomUUID()).expect(202)).body.data.jobId;
+      // 模拟 DB 记为执行中后，执行进程与 Redis 任务记录同时丢失。
+      await db!.query(`UPDATE async_jobs SET status='RUNNING',attempt=2,started_at=UTC_TIMESTAMP(3),
+        next_dispatch_at=UTC_TIMESTAMP(3) WHERE id=?`, [orphan]);
+      await exportQueue.resume();
+      expect(await waitExport(orphan, scopedResultExporter, 'SUCCEEDED')).toMatchObject({ attempt: 3, successCount: 1 });
+
+      await exportQueue.pause();
+      const exhausted = (await requestExport(scopedResultExporter, randomUUID()).expect(202)).body.data.jobId;
+      await db!.query(`UPDATE async_jobs SET status='RUNNING',attempt=3,started_at=UTC_TIMESTAMP(3),
+        next_dispatch_at=UTC_TIMESTAMP(3) WHERE id=?`, [exhausted]);
+      expect(await waitExport(exhausted, scopedResultExporter, 'FAILED')).toMatchObject({
+        attempt: 3, failureReason: 'PROCESSING_FAILED', retryable: true,
+      });
+      const retry = (token: string, expectedAttempt: number) =>
+        authPost(exportPath + '/' + exhausted + '/retry', token).send({ expectedAttempt });
+      await retry(exportManager, 3).expect(404);
+      await retry(scopedResultExporter, 2).expect(409);
+      await retry(scopedResultExporter, 3).expect(202)
+        .expect(({ body }) => expect(body.data).toMatchObject({ jobId: exhausted, attempt: 4, status: 'RETRY_PENDING' }));
+      await retry(scopedResultExporter, 3).expect(409);
+      await exportQueue.resume();
+      expect(await waitExport(exhausted, scopedResultExporter, 'SUCCEEDED')).toMatchObject({ attempt: 4, successCount: 1 });
+    } finally {
+      try { await exportQueue.resume(); } finally { await exportQueue.close(); }
+    }
     const outside = randomUUID(), limitedRole = randomUUID(), limitedGrant = randomUUID();
     const [editorRole] = await db!.query("SELECT id FROM roles WHERE code = 'category-editor'");
     const [editorUser] = await db!.query("SELECT id FROM users WHERE username = 'category-editor'");
@@ -1289,6 +1410,30 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const logs = await db!.query(`SELECT request_id AS requestId,safe_detail AS detail FROM audit_logs
       WHERE resource_id=? AND action='TRAINING_PLAN_CANCEL'`, [draft.id]);
     expect(logs).toEqual([{ requestId: accepted.requestId, detail: { previousStatus: 'DRAFT', reason: '计划调整', jobId: null } }]);
+  });
+
+  it('clears expired export files beyond an undeletable page and preserves live files', async () => {
+    const [user] = await db!.query("SELECT id FROM users WHERE username='result-exporter'");
+    const directory = join(fileDirectory, schema, 'result-exports');
+    await mkdir(directory, { recursive: true });
+    const object = (index: number) => '00000000-0000-4000-8000-' + String(index).padStart(12, '0');
+    const undeletable = Array.from({ length: 100 }, (_, index) => object(index));
+    const blocked = object(100), live = object(101), orphan = object(102) + '.part';
+    // 同名目录使 unlink 确定失败，覆盖清理首页连续失败的场景。
+    await Promise.all(undeletable.map((id) => mkdir(join(directory, id))));
+    await Promise.all([blocked, live, orphan].map((name) => writeFile(join(directory, name), 'x')));
+    const old = new Date(Date.now() - 25 * 60 * 60 * 1000);
+    await utimes(join(directory, orphan), old, old);
+    const rows = [...undeletable, blocked, live].map((id) => [id, user.id, id, 'fixture.csv', 'text/csv', 1,
+      'RESULT_EXPORT', id === blocked ? 'BLOCKED' : 'AVAILABLE', id === live ? new Date(Date.now() + 60_000) : old]);
+    await db!.query(`INSERT INTO files (id,owner_id,object_key,original_name,mime,size_bytes,purpose,status,expires_at) VALUES ?`, [rows]);
+    await app!.get(ResultExportWorker)['cleanup']();
+    expect(await db!.query('SELECT id,status FROM files WHERE id IN (?) ORDER BY id', [[undeletable[0], blocked, live]])).toEqual([
+      { id: undeletable[0], status: 'AVAILABLE' }, { id: blocked, status: 'EXPIRED' }, { id: live, status: 'AVAILABLE' },
+    ]);
+    await expect(readFile(join(directory, blocked))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(directory, orphan))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(readFile(join(directory, live), 'utf8')).resolves.toBe('x');
   });
 
   it('freezes the checked list and resource in a phased plan, then enforces approval scope, deadlines and one decision per round', async () => {

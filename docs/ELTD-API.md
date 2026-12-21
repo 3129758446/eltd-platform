@@ -175,9 +175,13 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET `/analytics/training/members` · GET `/analytics/training/plan-options` | 成员明细接受 `planId,deptId,metric,page,pageSize`，使用汇总的相同范围和状态定义，返回该次查询的 `asOf`。逾期区分审核窗口开放与待归档，关闭后才计入已归档未结业。计划选项按同一权限分页搜索，只返回有范围内成员的 ACTIVE/CLOSED 计划 |
 | GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |
 | POST `/jobs/employee-import` | `fileId` + 幂等标识，202。逐行校验，允许部分成功，修正永久错误使用新上传文件 |
-| POST `/jobs/result-export` | 规范化筛选条件 + 幂等标识，202。Worker 执行及文件下载时重新授权 |
+| POST `/jobs/result-export` | 请求体 `{ filter: { planId?, deptId?, metric? } }`，`metric` 默认 ALL，完整枚举见 OpenAPI。必传 `Idempotency-Key`，202 返回 `jobId,status,attempt`，同一申请人同键同筛选返回原作业 200，同键异筛选返回 409 |
+| GET `/jobs/result-export` · GET `/jobs/result-export/:id` | 列表按 `page,pageSize` 分页，展示状态、轮次、生成行数、失败原因和时间。详情仅在文件有效且当前范围覆盖全部导出成员时返回 `resultFileId,fileName` |
+| POST `/jobs/result-export/:id/retry` | 原申请人传入 `expectedAttempt`，仅可重试调度耗尽或生成中断的终态失败作业。轮次冲突返回 409，202 使用原作业 ID 并递增轮次 |
 
-计划发布作业按当前计划归属和作业权限访问。接管后，有资格的新负责人可查看和重试原作业。导入导出按当前授权和原请求归属判定。失联作业通过 [受控运维 CLI](ELTD-DATABASE.md#publish-deadline-and-recovery) 处理，页面重试只处理终态失败。
+计划发布作业按当前计划归属和作业权限访问。接管后，有资格的新负责人可查看和重试原作业。失联的发布作业通过 [受控运维 CLI](ELTD-DATABASE.md#publish-deadline-and-recovery) 处理，页面重试只处理终态失败。
+
+结果导出要求同时具备 `analytics:read` 和 `analytics:export`。Worker 按执行时的单一数据库快照读取与统计成员明细相同的范围和指标，以提交时的统计读取范围为上限。若匹配成员超出当前授权，整单拒绝。拥有 `analytics:export:manage` 的全组织管理员可查看他人作业，具备部门范围的管理员仅可查看其同时具备统计、导出和管理权限覆盖全部员工的成功作业。下载复用 `GET /files/:id/download` 并再次检查当前权限及员工部门。导出为带 BOM 的 UTF-8 CSV，包含 UTC 统计时间，最多 50,000 条成员记录，文件自生成起有效 30 天。
 
 审核到期后，历史 API 仍返回原 SUBMITTED 及证据，活动计划的展示状态为 `REVIEW_EXPIRED_PENDING_ARCHIVE`，可操作待审查询排除它。审核命令返回 409 `REVIEW_WINDOW_CLOSED`。待关闭仍计入 ACTIVE 统计，只有关闭后才读取未结业结果。
 

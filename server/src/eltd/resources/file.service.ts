@@ -1,11 +1,13 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
 import { basename, extname, resolve, win32 } from 'node:path';
 import { EltdDatabaseService } from '../database/eltd-database.service';
+import { ResultExportService } from '../analytics/result-export.service';
 import { profileReadScope } from '../learning/profile-access';
 import { OrganizationAccess, OrganizationTransactions, forbidden, notFound, validate } from '../organization/organization-access';
 import { COURSE_MANAGE_PERMISSION } from './course-files';
+import { eltdFileDirectory } from './file-directory';
 
 export const maxUploadBytes = 5 * 1024 * 1024;
 
@@ -13,7 +15,7 @@ export type UploadedAttachment = { originalname: string; mimetype: string; buffe
 export type FileUploadPurpose = 'COURSE_RESOURCE' | 'PRACTICE_ATTACHMENT';
 type DownloadRow = {
   objectKey: string; ownerId: string; originalName: string; sizeBytes: number | string; mime: string;
-  purpose: FileUploadPurpose; status: 'AVAILABLE';
+  purpose: FileUploadPurpose | 'RESULT_EXPORT'; status: 'AVAILABLE';
 };
 
 function validType(extension: string, mime: string, bytes: Buffer) {
@@ -31,7 +33,8 @@ function validType(extension: string, mime: string, bytes: Buffer) {
 
 @Injectable()
 export class EltdFileService {
-  constructor(private readonly work: OrganizationTransactions, private readonly database: EltdDatabaseService) {}
+  constructor(private readonly work: OrganizationTransactions, private readonly database: EltdDatabaseService,
+    private readonly exports: ResultExportService) {}
 
   async authorizeUpload(access: OrganizationAccess, purpose?: FileUploadPurpose) {
     if (purpose !== 'PRACTICE_ATTACHMENT' && await access.hasAll(COURSE_MANAGE_PERMISSION) && await this.hasResourceRead(access)) return;
@@ -47,7 +50,7 @@ export class EltdFileService {
     validate(originalName.length > 0 && [...originalName].length <= 255, '文件名称不符合要求');
     validate(validType(extname(originalName).toLowerCase(), mime, file.buffer), '仅支持格式匹配的 PDF、PNG 和 JPEG');
     const id = randomUUID();
-    const directory = await this.directory();
+    const directory = await eltdFileDirectory(this.database);
     const target = resolve(directory, id);
     let written = false;
     try {
@@ -68,17 +71,26 @@ export class EltdFileService {
   }
 
   async download(authorization: string | undefined, id: string) {
-    return this.work.run(authorization, false, async (access) => {
-      const file = await this.readable(access, id);
-      try {
-        const bytes = await readFile(resolve(await this.directory(), file.objectKey));
-        if (bytes.length !== Number(file.sizeBytes)) notFound();
-        return { originalName: file.originalName, bytes };
-      } catch (error) {
-        if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') notFound();
-        throw error;
+    const file = await this.work.run(authorization, false, (access) => this.readable(access, id));
+    try {
+      const path = resolve(await eltdFileDirectory(this.database, file.purpose === 'RESULT_EXPORT'), file.objectKey);
+      if (file.purpose === 'RESULT_EXPORT') {
+        const handle = await open(path, 'r');
+        try {
+          if ((await handle.stat()).size !== Number(file.sizeBytes)) notFound();
+          return { originalName: file.originalName, bytes: handle.createReadStream() };
+        } catch (error) {
+          await handle.close();
+          throw error;
+        }
       }
-    });
+      const bytes = await readFile(path);
+      if (bytes.length !== Number(file.sizeBytes)) notFound();
+      return { originalName: file.originalName, bytes };
+    } catch (error) {
+      if (error && typeof error === 'object' && 'code' in error && error.code === 'ENOENT') notFound();
+      throw error;
+    }
   }
 
   async metadata(authorization: string | undefined, id: string) {
@@ -91,10 +103,14 @@ export class EltdFileService {
   private async readable(access: OrganizationAccess, id: string) {
     const [file]: DownloadRow[] = await access.tx.query(
       `SELECT object_key AS objectKey, original_name AS originalName, owner_id AS ownerId, size_bytes AS sizeBytes,
-        mime, purpose, status FROM files WHERE id = ? AND purpose IN ('COURSE_RESOURCE','PRACTICE_ATTACHMENT') AND status = 'AVAILABLE'
+        mime, purpose, status FROM files WHERE id = ? AND purpose IN ('COURSE_RESOURCE','PRACTICE_ATTACHMENT','RESULT_EXPORT') AND status = 'AVAILABLE'
         AND (expires_at IS NULL OR expires_at > UTC_TIMESTAMP(3))`, [id],
     );
     if (!file || file.objectKey !== id) notFound();
+    if (file.purpose === 'RESULT_EXPORT') {
+      await this.exports.requireDownload(access, id);
+      return file;
+    }
     if (file.purpose === 'PRACTICE_ATTACHMENT') {
       const links: { deptId: string; learnerId: string | null; mentorId: string | null; reviewerId: string | null }[] = await access.tx.query(`
         SELECT DISTINCT e.dept_id AS deptId, IF(e.status='ACTIVE',e.user_id,NULL) AS learnerId,
@@ -149,9 +165,4 @@ export class EltdFileService {
     return Number(reference.linked) ? Boolean(Number(reference.visible)) : manager && access.actorId === file.ownerId;
   }
 
-  private async directory() {
-    const { options } = await this.database.initialize();
-    if (options.type !== 'mysql' || !options.database) throw new Error('附件存储需要 ELTD MySQL 数据库');
-    return resolve(process.env.ELTD_FILE_DIR ?? '.eltd-files', options.database);
-  }
 }

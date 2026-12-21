@@ -61,3 +61,24 @@ test("plan creation stays minimal and freezing still requires a selection previe
   assert(schemas.PlanFreeze.required.includes("previewId"));
   assert(schemas.ErrorReason.enum.includes("PUBLISH_DEADLINE_EXCEEDED"));
 });
+
+test("result exports share analytics filters and describe replay, retry, and protected files", () => {
+  const { paths } = contract;
+  const root = "/api/v1/jobs/result-export";
+  const memberFilters = paths["/api/v1/analytics/training/members"].get.parameters;
+  for (const name of ["planId", "deptId", "metric"]) {
+    assert.deepEqual(schemas.ResultExportFilter.properties[name], memberFilters.find((param) => param.name === name).schema);
+  }
+  const { get, post } = paths[root];
+  assert(post.parameters.some(({ name, required }) => name === "Idempotency-Key" && required));
+  for (const code of [200, 202]) {
+    assert.equal(post.responses[code].content["application/json"].schema.properties.data.$ref, "#/components/schemas/JobAccepted");
+  }
+  assert(get.responses[200]);
+  assert(paths[root + "/{id}/retry"].post.responses[409]);
+  for (const operation of [get, post, paths[root + "/{id}"].get, paths[root + "/{id}/retry"].post]) {
+    assert.equal(operation.responses[422].$ref, "#/components/responses/Http422");
+  }
+  assert(schemas.ResultExportDetail.properties.resultFileId.type.includes("null"));
+  assert(schemas.ErrorReason.enum.includes("QUEUE_UNAVAILABLE"));
+});

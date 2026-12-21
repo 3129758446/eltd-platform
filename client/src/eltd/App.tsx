@@ -21,6 +21,7 @@ const ReviewDetails = lazy(() => import('./learning/Reviews').then((module) => (
 const Workbench = lazy(() => import('./learning/Workbench'));
 const TrainingProfile = lazy(() => import('./learning/TrainingProfile'));
 const TrainingAnalytics = lazy(() => import('./learning/TrainingAnalytics'));
+const ResultExports = lazy(() => import('./training/ResultExports'));
 
 function canManage(user: CurrentUser) {
   return user.permissionCodes.includes('workspace:admin');
@@ -34,8 +35,8 @@ function canUseWorkbench(user: CurrentUser) {
   return user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'practice:review'].includes(code));
 }
 
-function Workspace({ title, learning = false, review = false, workbench = false, plans = false, analytics = false }: {
-  title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean;
+function Workspace({ title, learning = false, review = false, workbench = false, plans = false, analytics = false, exports = false }: {
+  title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean; exports?: boolean;
 }) {
   const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
   const [logout, logoutState] = useLogoutMutation();
@@ -53,8 +54,10 @@ function Workspace({ title, learning = false, review = false, workbench = false,
   if (error || !user) {
     return <Alert type="error" showIcon title="无法读取登录状态" action={<Button onClick={refetch}>重试</Button>} />;
   }
+  const canExport = user.permissionCodes.includes('analytics:read') && user.permissionCodes.includes('analytics:export');
   const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) :
-    workbench ? canUseWorkbench(user) : plans ? canUsePlans(user) : analytics ? user.permissionCodes.includes('analytics:read') : canManage(user);
+    workbench ? canUseWorkbench(user) : plans ? canUsePlans(user) : exports ? canExport :
+      analytics ? user.permissionCodes.includes('analytics:read') : canManage(user);
 
   const signOut = async () => {
     const result = await logout();
@@ -72,6 +75,7 @@ function Workspace({ title, learning = false, review = false, workbench = false,
           <Space>
             {canManage(user) && <Link to="/admin">管理端</Link>}
             {canUseWorkbench(user) && <Link to="/workbench">待办工作台</Link>}
+            {canExport && <Link to="/admin/jobs/exports">导出作业</Link>}
             {user.permissionCodes.includes('analytics:read') && <Link to="/admin/analytics">培训统计</Link>}
             {canManage(user) && (user.permissionCodes.some((code) => ['org:read', 'employee:read'].includes(code))
               || user.globalPermissionCodes.some((code) => ['system:users', 'system:roles', 'system:audit:read'].includes(code)))
@@ -171,6 +175,10 @@ const router = createBrowserRouter(createRoutesFromElements(
     </Route>
     <Route path="/admin/analytics" element={<Workspace title="培训统计" analytics />}>
       <Route index element={<Suspense fallback={<Spin />}><TrainingAnalytics /></Suspense>} />
+    </Route>
+    <Route path="/admin/jobs/exports" element={<Workspace title="结果导出作业" exports />}>
+      <Route index element={<Suspense fallback={<Spin />}><ResultExports /></Suspense>} />
+      <Route path=":id" element={<Suspense fallback={<Spin />}><ResultExports /></Suspense>} />
     </Route>
     <Route path="/workbench" element={<Workspace title="待办工作台" workbench />}>
       <Route index element={<Suspense fallback={<Spin />}><Workbench /></Suspense>} />

@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { archivedProgress } from '../learning/archived-progress';
 import { OrganizationAccess } from '../organization/organization-access';
-import { AnalyticsFilterDto, AnalyticsMembersDto, AnalyticsPlansDto } from './analytics.dto';
+import { AnalyticsFilterDto, AnalyticsMembersDto, AnalyticsPlansDto, ResultExportFilterDto } from './analytics.dto';
 
 const permission = 'analytics:read';
 const overdueStates = "('OVERDUE_REVIEW_OPEN','OVERDUE_AWAITING_ARCHIVE')";
@@ -9,6 +9,16 @@ type Counts = { memberCount: number; graduatedCount: number; overdueCount: numbe
   overdueAwaitingArchiveCount: number; notGraduatedCount: number };
 type DepartmentCounts = Counts & { deptSnapshotId: string; deptSnapshotName: string };
 type MemberCounts = { completedCount: number | string | null; totalCount: number | string | null; evidenceSummary: unknown };
+type MemberRow = MemberCounts & { id: string; planId: string; planName: string; planStatus: string; employeeId: string; employeeName: string;
+  deptSnapshotId: string; deptSnapshotName: string; dueAt: Date; reviewUntil: Date; memberState: string };
+const memberFields = `id,planId,planName,planStatus,employeeId,employeeName,deptSnapshotId,deptSnapshotName,
+  completedCount,totalCount,evidenceSummary,dueAt,reviewUntil,memberState`;
+
+function memberView({ completedCount, totalCount, evidenceSummary, ...item }: MemberRow) {
+  return { ...item, ...(archivedProgress(evidenceSummary) ?? {
+    completedCount: completedCount === null ? null : Number(completedCount), totalCount: totalCount === null ? null : Number(totalCount),
+  }) };
+}
 
 function metrics(counts: Counts) {
   return { ...counts, completionRate: counts.memberCount ? counts.graduatedCount / counts.memberCount : null };
@@ -43,22 +53,36 @@ export class AnalyticsService {
   async members(access: OrganizationAccess, { page = 1, pageSize = 20, metric = 'ALL', ...query }: AnalyticsMembersDto) {
     const scope = await access.departments(permission);
     const asOf = await this.now(access);
-    const population = this.population(query, scope, asOf);
-    const filter = metric === 'ALL' ? '' : metric === 'OVERDUE' ? ` WHERE memberState IN ${overdueStates}` : ' WHERE memberState=?';
-    const args = metric === 'ALL' || metric === 'OVERDUE' ? population.args : [...population.args, metric];
-    const visible = `WITH visible AS (${population.sql})`;
+    const { from, args } = this.selected({ ...query, metric }, scope, asOf);
     const [[{ total }], items] = await Promise.all([
-      access.tx.query(`${visible} SELECT COUNT(*) AS total FROM visible${filter}`, args),
-      access.tx.query(`${visible} SELECT id,planId,planName,planStatus,employeeId,employeeName,deptSnapshotId,deptSnapshotName,
-        completedCount,totalCount,evidenceSummary,dueAt,reviewUntil,memberState FROM visible${filter} ORDER BY activatedAt DESC,planId,id LIMIT ? OFFSET ?`,
+      access.tx.query(`SELECT COUNT(*) AS total ${from}`, args),
+      access.tx.query(`SELECT ${memberFields} ${from} ORDER BY activatedAt DESC,planId,id LIMIT ? OFFSET ?`,
       [...args, pageSize, (page - 1) * pageSize]),
     ]);
-    return { asOf, items: (items as MemberCounts[]).map(({ completedCount, totalCount, evidenceSummary, ...item }) => ({ ...item,
-      ...(archivedProgress(evidenceSummary) ?? {
-        completedCount: completedCount === null ? null : Number(completedCount),
-        totalCount: totalCount === null ? null : Number(totalCount),
-      }),
-    })), total: Number(total), page, pageSize };
+    return { asOf, items: (items as MemberRow[]).map(memberView), total: Number(total), page, pageSize };
+  }
+
+  async exportHasOutsideScope(access: OrganizationAccess, filter: ResultExportFilterDto, asOf: Date,
+    scope: Set<string> | null, permitted: Set<string> | null) {
+    if (permitted === null || scope !== null && [...scope].every((id) => permitted.has(id))) return false;
+    const { from, args } = this.selected(filter, scope, asOf);
+    const [outside] = await access.tx.query(`SELECT 1 ${from}${permitted.size ? ' AND currentDeptId NOT IN (?)' : ''} LIMIT 1`,
+      permitted.size ? [...args, [...permitted]] : args);
+    return Boolean(outside);
+  }
+
+  async exportRows(access: OrganizationAccess, filter: ResultExportFilterDto, scope: Set<string> | null, asOf: Date, after: string | null) {
+    const { from, args } = this.selected(filter, scope, asOf);
+    const rows: MemberRow[] = await access.tx.query(`SELECT ${memberFields} ${from}${after ? ' AND id>?' : ''} ORDER BY id LIMIT 500`,
+      after ? [...args, after] : args);
+    return rows.map(memberView);
+  }
+
+  private selected({ metric = 'ALL', ...query }: ResultExportFilterDto, scope: Set<string> | null, asOf: Date) {
+    const population = this.population(query, scope, asOf);
+    const predicate = metric === 'ALL' ? '1=1' : metric === 'OVERDUE' ? `memberState IN ${overdueStates}` : 'memberState=?';
+    return { from: `FROM (${population.sql}) visible WHERE ${predicate}`,
+      args: metric === 'ALL' || metric === 'OVERDUE' ? population.args : [...population.args, metric] };
   }
 
   async planOptions(access: OrganizationAccess, { page = 1, pageSize = 20, keyword }: AnalyticsPlansDto) {
@@ -78,7 +102,7 @@ export class AnalyticsService {
     const scoped = this.scopeClause(scope);
     // 归属用于权限，部门快照用于报表分组。同一套事实供汇总、筛选和后续导出复用。
     return { sql: `SELECT m.id,p.id AS planId,p.name AS planName,p.status AS planStatus,p.activated_at AS activatedAt,
-      m.employee_id AS employeeId,e.display_name AS employeeName,m.dept_snapshot_id AS deptSnapshotId,m.dept_snapshot_name AS deptSnapshotName,
+      m.employee_id AS employeeId,e.display_name AS employeeName,e.dept_id AS currentDeptId,m.dept_snapshot_id AS deptSnapshotId,m.dept_snapshot_name AS deptSnapshotName,
       p.due_at AS dueAt,p.review_until AS reviewUntil,i.completed_count AS completedCount,i.total_count AS totalCount,r.evidence_summary AS evidenceSummary,
       CASE WHEN r.outcome='GRADUATED' THEN 'GRADUATED'
         WHEN p.status='CLOSED' AND r.outcome='NOT_GRADUATED' THEN 'NOT_GRADUATED'

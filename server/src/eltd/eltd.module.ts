@@ -29,9 +29,13 @@ import { TrainingProfileController } from './learning/profile.controller';
 import { TrainingProfileService } from './learning/profile.service';
 import { AnalyticsController } from './analytics/analytics.controller';
 import { AnalyticsService } from './analytics/analytics.service';
+import { ResultExportController } from './analytics/result-export.controller';
+import { ResultExportService } from './analytics/result-export.service';
+import { ResultExportWorker } from './analytics/result-export.worker';
 
 @Module({
-  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController, TemplateController, PlanController, LearningController, TrainingProfileController, AnalyticsController],
+  controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController,
+    TemplateController, ResultExportController, PlanController, LearningController, TrainingProfileController, AnalyticsController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -50,6 +54,8 @@ import { AnalyticsService } from './analytics/analytics.service';
     LearningService,
     TrainingProfileService,
     AnalyticsService,
+    ResultExportService,
+    ResultExportWorker,
     { provide: APP_FILTER, useClass: EltdExceptionFilter },
   ],
 })

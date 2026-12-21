@@ -100,6 +100,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `training_results.outcome` | `GRADUATED/NOT_GRADUATED`，每实例最多一个结果。结业与最后任务同事务，未结业由关闭事务补齐 |
 | `files` | 状态 `AVAILABLE/BLOCKED/EXPIRED`，用途 `COURSE_RESOURCE/PRACTICE_ATTACHMENT/EMPLOYEE_IMPORT/RESULT_EXPORT/ERROR_REPORT`，`size_bytes > 0`；文件用途与对象归属在引用和下载时复核 |
 | `async_jobs` | 类型 `PLAN_PUBLISH/EMPLOYEE_IMPORT/RESULT_EXPORT`；发布与非空 plan_id 对应。PARTIAL_SUCCESS 仅员工导入；终态必须设置 finished_at，FAILED 必有 last_error_code，attempt ≥ 1。若已知 expected_count，则成功与失败之和不超过该值；调度只扫描活动且可派发状态 |
+| `result_export_employees` | 主键 `(job_id,employee_id)`，分别外键关联 `async_jobs` 与 `employees`。每次导出对员工去重记录用于下载时重新核对当前员工部门。它与文件登记和作业成功状态在同一事务提交 |
 | `job_items.status` | `SUCCEEDED/FAILED`，失败有 error_code，成功项不可重写为失败。发布批次逐成员检查点，完成度从持久事实计算 |
 | `idempotency_records` | `idempotency_key` 用区分大小写的 ASCII 规则，长度 1–128；`payload_hash` 用 SHA-256 摘要存储。作用域唯一键全部非空，能识别同键异内容 |
 
@@ -119,6 +120,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `PlanDetail/PublishAccepted/Job` | `status/revision` 分别取计划持久字段，`jobId/jobStatus/attempt` 取作业。Job 的 `failureReason` 映射 `last_error_code`，`retryable` 与 `allowedCommands` 派生于当前授权、计划状态、错误分类及截止时间 |
 | `File/LearningTask/Submission/ReviewQueueItem` | `fileId` 引用 `files.id`。任务 revision 来自 `learning_tasks.revision`，提交以 `attempt_no` 区分。审核到期展示及下一刷新边界由 UTC Clock 派生，持久状态仍是 SUBMITTED |
 | `EmployeeFilter/AnalyticsFilter` | 员工列表的 `deptId` 使用当前部门外键；培训报表中的 `deptId` 筛选对应历史部门快照，查询前仍按当前授权裁剪数据 |
+| `ResultExportFilter` | 沿用统计的计划、冻结部门和指标枚举。筛选和提交时的统计部门范围持久化在 `async_jobs.input_json`，`idempotency_records` 记录申请人、请求摘要及作业 ID |
 
 约束必须显式判断可空字段。MySQL CHECK 表达式涉及 NULL 时可能得到 UNKNOWN，因此状态必填规则用 `IS NOT NULL` 明写。冻结模板的实际任务类型、角色覆盖、作业与计划状态联动等跨表规则由事务检查，不能只依赖列级 CHECK。
 
@@ -194,6 +196,11 @@ API 与 Worker 分开运行时，API 设置 `ELTD_PUBLISH_WORKER_ENABLED=false`�
 
 普通业务重试仍通过 `POST /jobs/:id/retry`，仅可恢复且已进入终态 FAILED 的作业可用。CLI 不替代公开 API，也不允许强制激活或绕过发布时间。
 
+### 结果导出派发与文件留存
+
+结果导出复用相同 Worker 启动入口和命名空间，使用独立的 `training-result-export` 队列。MySQL 保留调度检查点，同一轮只允许一次领取。Redis 丢失派发记录或任务提前终结时，Worker 在前三轮内推进到下一轮，旧轮次提交结果时会被拒绝。达到自动恢复上限或派发连续失败后，原申请人可通过导出作业详情按当前轮次发起重试。
+
+生成的 CSV 保存到 `ELTD_FILE_DIR/<数据库名>/result-exports`。独立部署 API 与 Worker 时，两进程须访问同一存储目录。下载在到期瞬间失效，Worker 每小时清扫已到期文件和超过 24 小时未登记的导出对象。导出作业、审计和员工范围清单保留在数据库中。
 
 ## 6. Migration 切分与验收
 

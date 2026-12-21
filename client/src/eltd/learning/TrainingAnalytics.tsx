@@ -1,7 +1,10 @@
 import { Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { useGetCurrentUserQuery } from '../api';
 import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '../api/analytics';
 import type { AnalyticsMetric, DepartmentSummary } from '../api/analytics';
+import { useCreateResultExportMutation } from '../api/result-exports';
 import { QueryError } from '../organization/fields';
 import { timeLabel } from './learning-state';
 
@@ -16,6 +19,10 @@ const percent = (value: number | null) => value === null ? '暂无数据' : new 
 }).format(value);
 
 export default function TrainingAnalytics() {
+  const navigate = useNavigate();
+  const canExport = Boolean(useGetCurrentUserQuery().data?.permissionCodes.includes('analytics:export'));
+  const [createExport, exporting] = useCreateResultExportMutation();
+  const exportRequest = useRef<{ filter: string; key: string }>(undefined);
   const [plan, setPlan] = useState<{ value: string; label: string }>();
   const [dept, setDept] = useState<Pick<DepartmentSummary, 'deptSnapshotId' | 'deptSnapshotName'>>();
   const [metric, setMetric] = useState<AnalyticsMetric>('ALL');
@@ -37,6 +44,14 @@ export default function TrainingAnalytics() {
   const filterDepartment = (value?: DepartmentSummary, next: AnalyticsMetric = 'ALL') => { setDept(value); filterMembers(next); };
   const departmentCount = (row: DepartmentSummary, next: AnalyticsMetric, value: number) =>
     <Button type="link" onClick={() => filterDepartment(row, next)}>{value}</Button>;
+  const exportResults = async () => {
+    const filter = { ...filters, metric };
+    const signature = JSON.stringify(filter);
+    // 请求超时后按原筛选和幂等键核对，避免提交两份相同作业。
+    if (exportRequest.current?.filter !== signature) exportRequest.current = { filter: signature, key: crypto.randomUUID() };
+    const result = await createExport({ filter, key: exportRequest.current.key });
+    if (result.data) navigate('/admin/jobs/exports/' + result.data.jobId);
+  };
   const cards = data ? [
     { label: '结业率', value: percent(data.overall.completionRate) },
     { label: '计划参与人次', value: data.overall.memberCount, metric: 'ALL' },
@@ -60,9 +75,11 @@ export default function TrainingAnalytics() {
       <Button loading={summary.isFetching || members.isFetching || planOptions.isFetching} onClick={() => {
         void summary.refetch(); void members.refetch(); void planOptions.refetch();
       }}>刷新统计</Button>
+      {canExport && <Button loading={exporting.isLoading} onClick={exportResults}>导出当前明细</Button>}
       {data && <Typography.Text type="secondary">汇总时间 {timeLabel(data.asOf)}</Typography.Text>}
     </Space>
     <QueryError error={planOptions.error ?? summary.error} />
+    <QueryError error={exporting.error} />
     <Space wrap>{cards.map((card) => <Card size="small" key={card.label}>
       <Statistic title={'metric' in card ? <Button type="link" onClick={() => filterMembers(card.metric)}>{card.label}</Button> : card.label}
         value={card.value} />
