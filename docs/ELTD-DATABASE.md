@@ -101,6 +101,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `files` | 状态 `AVAILABLE/BLOCKED/EXPIRED`，用途 `COURSE_RESOURCE/PRACTICE_ATTACHMENT/EMPLOYEE_IMPORT/RESULT_EXPORT/ERROR_REPORT`，`size_bytes > 0`；文件用途与对象归属在引用和下载时复核 |
 | `async_jobs` | 类型 `PLAN_PUBLISH/EMPLOYEE_IMPORT/RESULT_EXPORT`；发布与非空 plan_id 对应。PARTIAL_SUCCESS 仅员工导入；终态必须设置 finished_at，FAILED 必有 last_error_code，attempt ≥ 1。若已知 expected_count，则成功与失败之和不超过该值；调度只扫描活动且可派发状态 |
 | `result_export_employees` | 主键 `(job_id,employee_id)`，分别外键关联 `async_jobs` 与 `employees`。每次导出对员工去重记录用于下载时重新核对当前员工部门。它与文件登记和作业成功状态在同一事务提交 |
+| `job_items` 员工导入检查点 | `item_key` 保存原始 Excel 行号，`(job_id,item_key)` 唯一。新增员工和成功检查点同一事务提交，行校验失败记录稳定错误码。源文件 ID 同时用于 `async_jobs.input_file_id` 和业务幂等键，失败明细通过 `error_file_id` 关联 |
 | `job_items.status` | `SUCCEEDED/FAILED`，失败有 error_code，成功项不可重写为失败。发布批次逐成员检查点，完成度从持久事实计算 |
 | `idempotency_records` | `idempotency_key` 用区分大小写的 ASCII 规则，长度 1–128；`payload_hash` 用 SHA-256 摘要存储。作用域唯一键全部非空，能识别同键异内容 |
 
@@ -201,6 +202,8 @@ API 与 Worker 分开运行时，API 设置 `ELTD_PUBLISH_WORKER_ENABLED=false`�
 结果导出复用相同 Worker 启动入口和命名空间，使用独立的 `training-result-export` 队列。MySQL 保留调度检查点，同一轮只允许一次领取。Redis 丢失派发记录或任务提前终结时，Worker 在前三轮内推进到下一轮，旧轮次提交结果时会被拒绝。达到自动恢复上限或派发连续失败后，原申请人可通过导出作业详情按当前轮次发起重试。
 
 生成的 CSV 保存到 `ELTD_FILE_DIR/<数据库名>/result-exports`。独立部署 API 与 Worker 时，两进程须访问同一存储目录。下载在到期瞬间失效，Worker 每小时清扫已到期文件和超过 24 小时未登记的导出对象。导出作业、审计和员工范围清单保留在数据库中。
+
+员工导入使用独立的 `employee-import` 队列并复用文件作业的派发与轮次隔离。每 25 行持锁处理并持久化检查点，恢复时跳过已记录的行。导入源文件与失败明细保存在 `ELTD_FILE_DIR/<数据库名>/employee-import`。源文件有效期 7 天，已受理且仍在执行中的源文件保留至结束，失败明细文件有效期 30 天。
 
 ## 6. Migration 切分与验收
 

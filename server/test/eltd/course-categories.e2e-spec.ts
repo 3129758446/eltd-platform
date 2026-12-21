@@ -2,11 +2,13 @@ import '../../src/config/load-env';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { Readable } from 'node:stream';
 import { dirname, join, resolve } from 'node:path';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import mysql from 'mysql2/promise';
 import request from 'supertest';
+import { Workbook } from 'exceljs';
 import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
@@ -17,6 +19,8 @@ import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database
 import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
 import { EltdModule } from '../../src/eltd/eltd.module';
 import { exportQueueName, ResultExportWorker } from '../../src/eltd/analytics/result-export.worker';
+import { importHeader, importSheet, workbookMime } from '../../src/eltd/organization/employee-import-workbook';
+import { importQueueName } from '../../src/eltd/organization/employee-import.service';
 import { PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
@@ -59,6 +63,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let resultExporter: string;
   let scopedResultExporter: string;
   let exportManager: string;
+  let employeeImporter: string;
+  let scopedImporter: string;
+  let otherImporter: string;
   let rosterReader: string;
   let plannerDepartment: string;
   let fileDirectory: string;
@@ -143,13 +150,16 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     resultExporter = await createSession('result-exporter', ['analytics:read', 'analytics:export']);
     scopedResultExporter = await createSession('result-scoped-exporter', ['analytics:read', 'analytics:export'], true);
     exportManager = await createSession('result-export-manager', ['analytics:read', 'analytics:export', 'analytics:export:manage']);
+    employeeImporter = await createSession('employee-importer', ['employee:manage']);
+    scopedImporter = await createSession('employee-scoped-importer', ['employee:manage'], true);
+    otherImporter = await createSession('employee-other-importer', ['employee:manage'], true);
     rosterReader = await createSession('profile-roster-only', ['employee:read']);
   }, 60_000);
 
   afterAll(async () => {
     await app?.close();
     if (redisTestUrl) {
-      for (const name of [queueName, exportQueueName]) {
+      for (const name of [queueName, exportQueueName, importQueueName]) {
         const queue = new Queue(name, { prefix: schema, connection: { ...publishConnection(redisTestUrl), commandTimeout: 2500 } });
         try { await queue.obliterate({ force: true }); } finally { await queue.close(); }
       }
@@ -1411,6 +1421,103 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       WHERE resource_id=? AND action='TRAINING_PLAN_CANCEL'`, [draft.id]);
     expect(logs).toEqual([{ requestId: accepted.requestId, detail: { previousStatus: 'DRAFT', reason: '计划调整', jobId: null } }]);
   });
+
+  it('exposes employee import jobs only to authorized employee managers', async () => {
+    const imports = '/api/v1/jobs/employee-import';
+    await authGet(imports, employeeImporter).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ total: 0, items: [] }));
+    await authGet(imports, reader).expect(403);
+  });
+
+  (redisTestUrl ? it : it.skip)('imports Excel rows once, reports partial failures, and resumes past committed checkpoints', async () => {
+    const path = '/api/v1/jobs/employee-import';
+    const positionId = randomUUID(), external = randomUUID(), inactive = randomUUID();
+    await db!.query('INSERT INTO positions (id,code,name) VALUES (?,?,?)', [positionId, 'IMPORT-TEST', '导入测试岗位']);
+    await db!.query("INSERT INTO positions (id,code,name,status) VALUES (?,?,?,'INACTIVE')", [inactive, 'IMPORT-INACTIVE', '停用岗位']);
+    await db!.query('INSERT INTO departments (id,name) VALUES (?,?)', [external, '其他部门']);
+    const book = new Workbook();
+    book.addWorksheet(importSheet).addRows([importHeader, ['00001', '新增员工', plannerDepartment, positionId],
+      ['00001', '重复工号', plannerDepartment, positionId], ['00002', '范围外员工', external, positionId],
+      ['00003', '停用岗位', plannerDepartment, inactive], [{ formula: '1+1', result: 2 }, '公式工号', plannerDepartment, positionId]]);
+    const bytes = Buffer.from(await book.xlsx.writeBuffer());
+    const upload = (token: string, file = bytes) => authPost('/api/v1/files', token).field('purpose', 'EMPLOYEE_IMPORT')
+      .attach('file', file, { filename: 'employees.xlsx', contentType: workbookMime });
+    await authGet(path + '/template', scopedImporter).expect(200).expect('Content-Disposition', /attachment/);
+    await upload(reader).expect(403);
+    await upload(scopedImporter, Buffer.from('invalid')).expect(422);
+    const fileId = (await upload(scopedImporter).expect(201)).body.data.id;
+    const key = randomUUID();
+    const submit = (token: string, id = fileId, command = key) =>
+      authPost(path, token).set('Idempotency-Key', command).send({ fileId: id });
+    await submit(otherImporter).expect(404);
+    const queue = new Queue(importQueueName, { prefix: schema, connection: publishConnection(redisTestUrl!) });
+    try {
+      await queue.pause();
+      const jobId = (await submit(scopedImporter).expect(202)).body.data.jobId;
+      await submit(scopedImporter).expect(200).expect(({ body }) => expect(body.data.jobId).toBe(jobId));
+      await submit(scopedImporter, randomUUID()).expect(409);
+      await submit(scopedImporter, fileId, randomUUID()).expect(200).expect(({ body }) => expect(body.data.jobId).toBe(jobId));
+      await authGet(path + '/' + jobId, otherImporter).expect(404);
+      await authGet(path + '/' + jobId, employeeImporter).expect(200);
+      // 模拟首行与检查点已提交后进程中断，下一轮必须从第二行开始。
+      await db!.query('INSERT INTO employees (id,employee_no,display_name,dept_id,position_id) VALUES (?,?,?,?,?)',
+        [randomUUID(), '00001', '新增员工', plannerDepartment, positionId]);
+      await db!.query("INSERT INTO job_items (id,job_id,item_key,status,updated_at) VALUES (?,?,'2','SUCCEEDED',UTC_TIMESTAMP(3))",
+        [randomUUID(), jobId]);
+      await db!.query(`UPDATE async_jobs SET status='RUNNING',attempt=2,started_at=UTC_TIMESTAMP(3),
+        next_dispatch_at=UTC_TIMESTAMP(3),expected_count=5,success_count=1 WHERE id=?`, [jobId]);
+      await queue.resume();
+      let done: { status: string; errorFileId: string } | undefined;
+      for (let spin = 0; spin < 100; spin++) {
+        const { body } = await authGet(path + '/' + jobId, scopedImporter).expect(200);
+        done = body.data;
+        if (done && ['SUCCEEDED', 'PARTIAL_SUCCESS', 'FAILED'].includes(done.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      expect(done).toMatchObject({ status: 'PARTIAL_SUCCESS', attempt: 3, expectedCount: 5, successCount: 1, failedCount: 4 });
+      await authPost(path + '/' + jobId + '/retry', scopedImporter).send({ expectedAttempt: 3 }).expect(409);
+      const reportPath = '/api/v1/files/' + done?.errorFileId + '/download';
+      await authGet(reportPath, otherImporter).expect(404);
+      const { body: reportBytes } = await authGet(reportPath, scopedImporter).expect(200);
+      const report = new Workbook();
+      await report.xlsx.read(Readable.from([reportBytes]));
+      expect(report.getWorksheet('失败明细')?.getColumn(6).values.slice(2)).toEqual([
+        '工号已存在', '部门超出导入授权', '部门或岗位不存在或已停用', '工号、姓名、部门或岗位格式不正确',
+      ]);
+      expect(await db!.query("SELECT employee_no,display_name FROM employees WHERE employee_no IN ('00001','00002','00003')"))
+        .toEqual([{ employee_no: '00001', display_name: '新增员工' }]);
+
+      const correction = report.getWorksheet(importSheet)!;
+      correction.getRow(2).values = ['00004', '修正后导入', plannerDepartment, positionId];
+      for (let line = 3; line <= 5; line++) correction.getRow(line).values = [];
+      const correctedBytes = Buffer.from(await report.xlsx.writeBuffer());
+      const correctionFileId = (await upload(scopedImporter, correctedBytes).expect(201)).body.data.id;
+      await queue.pause();
+      const corrected = (await submit(scopedImporter, correctionFileId, randomUUID()).expect(202)).body.data.jobId;
+      await db!.query(`UPDATE async_jobs SET status='FAILED',finished_at=UTC_TIMESTAMP(3),next_dispatch_at=NULL,
+        last_error_code='DISPATCH_EXHAUSTED' WHERE id=?`, [corrected]);
+      await authPost(path + '/' + corrected + '/retry', scopedImporter).send({ expectedAttempt: 1 }).expect(202)
+        .expect(({ body }) => expect(body.data).toMatchObject({ jobId: corrected, attempt: 2 }));
+      await queue.resume();
+      let correctedStatus: unknown;
+      for (let spin = 0; spin < 100; spin++) {
+        const { body } = await authGet(path + '/' + corrected, scopedImporter).expect(200);
+        correctedStatus = body.data;
+        if (['SUCCEEDED', 'PARTIAL_SUCCESS', 'FAILED'].includes(body.data.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 150));
+      }
+      expect(correctedStatus).toMatchObject({ status: 'SUCCEEDED', attempt: 2, expectedCount: 1, successCount: 1 });
+      expect(await db!.query("SELECT display_name FROM employees WHERE employee_no='00004'"))
+        .toEqual([{ display_name: '修正后导入' }]);
+      const [grant] = await db!.query(`SELECT r.id AS roleId,p.id AS permissionId FROM roles r
+        JOIN permissions p ON p.code='employee:manage' WHERE r.code='employee-scoped-importer'`);
+      await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [grant.roleId, grant.permissionId]);
+      try { await authGet(reportPath, scopedImporter).expect(403); }
+      finally { await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [grant.roleId, grant.permissionId]); }
+    } finally {
+      try { await queue.resume(); } finally { await queue.close(); }
+    }
+  }, 45_000);
 
   it('clears expired export files beyond an undeletable page and preserves live files', async () => {
     const [user] = await db!.query("SELECT id FROM users WHERE username='result-exporter'");

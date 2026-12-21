@@ -1,0 +1,150 @@
+import { Injectable } from '@nestjs/common';
+import { createHash, randomUUID } from 'node:crypto';
+import { Workbook } from 'exceljs';
+import { apiError } from '../auth/auth.errors';
+import { recordAudit } from '../common/audit';
+import { conflict, forbidden, notFound, OrganizationAccess, validate } from './organization-access';
+import { PageDto } from './organization.dto';
+import { importHeader, importSheet } from './employee-import-workbook';
+
+export const importPermission = 'employee:manage';
+export const importQueueName = 'employee-import';
+type Scope = Set<string> | null;
+export type ImportInput = { departments: string[] | null };
+type ImportJob = { id: string; requesterId: string; requesterName: string; status: string; attempt: number; input: ImportInput;
+  fileName: string; expectedCount: number | null; successCount: number; failedCount: number; failureReason: string | null;
+  errorFileId: string | null; reportAvailable: number; inputAvailable: number; createdAt: Date; finishedAt: Date | null };
+
+const jobFields = `j.id,j.requester_id AS requesterId,u.display_name AS requesterName,j.status,j.attempt,j.input_json AS input,
+  f.original_name AS fileName,j.expected_count AS expectedCount,j.success_count AS successCount,j.failed_count AS failedCount,
+  j.last_error_code AS failureReason,j.error_file_id AS errorFileId,
+  (e.status='AVAILABLE' AND e.expires_at>UTC_TIMESTAMP(3)) AS reportAvailable,
+  (f.status='AVAILABLE' AND f.expires_at>UTC_TIMESTAMP(3)) AS inputAvailable,j.created_at AS createdAt,j.finished_at AS finishedAt`;
+const jobs = `async_jobs j JOIN users u ON u.id=j.requester_id JOIN files f ON f.id=j.input_file_id
+  LEFT JOIN files e ON e.id=j.error_file_id`;
+
+@Injectable()
+export class EmployeeImportService {
+  async template(access: OrganizationAccess) {
+    const scope = await access.departments(importPermission);
+    const [departments, positions]: [{ id: string; name: string }[], { id: string; code: string; name: string }[]] = await Promise.all([
+      scope?.size === 0 ? [] : access.tx.query(`SELECT id,name FROM departments WHERE status='ACTIVE'
+        ${scope ? 'AND id IN (?)' : ''} ORDER BY name,id`, scope ? [[...scope]] : []),
+      access.tx.query("SELECT id,code,name FROM positions WHERE status='ACTIVE' ORDER BY code,id"),
+    ]);
+    const workbook = new Workbook();
+    const input = workbook.addWorksheet(importSheet);
+    input.addRow(importHeader);
+    input.columns.forEach((column) => { column.width = 40; column.numFmt = '@'; });
+    const departmentSheet = workbook.addWorksheet('可用部门');
+    departmentSheet.addRows([['部门 ID', '部门名称'], ...departments.map(({ id, name }) => [id, name])]);
+    const positionSheet = workbook.addWorksheet('可用岗位');
+    positionSheet.addRows([['岗位 ID', '岗位编码', '岗位名称'], ...positions.map(({ id, code, name }) => [id, code, name])]);
+    for (const sheet of [departmentSheet, positionSheet]) sheet.columns.forEach((column) => { column.width = 40; });
+    return Buffer.from(await workbook.xlsx.writeBuffer());
+  }
+
+  async submit(access: OrganizationAccess, fileId: string, key: string | undefined, requestId: string) {
+    const scope = await access.departments(importPermission);
+    validate(typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
+    const digest = createHash('sha256').update(fileId).digest();
+    const [receipt]: { digest: Buffer; jobId: string }[] = await access.tx.query(`SELECT payload_hash AS digest,response_ref AS jobId
+      FROM idempotency_records WHERE actor_id=? AND command='EMPLOYEE_IMPORT' AND resource_key='employees' AND idempotency_key=?`,
+    [access.actorId, key]);
+    if (receipt) {
+      if (!receipt.digest.equals(digest)) throw apiError(409, 'IDEMPOTENCY_KEY_REUSED', '幂等标识已用于其他文件');
+      return { replay: true, receipt: this.receipt(await this.get(access, receipt.jobId, scope)) };
+    }
+    const [file] = await access.tx.query(`SELECT id FROM files WHERE id=? AND object_key=id AND owner_id=? AND purpose='EMPLOYEE_IMPORT'
+      AND status='AVAILABLE' AND expires_at>UTC_TIMESTAMP(3)`, [fileId, access.actorId]);
+    if (!file) notFound();
+    const [previous] = await access.tx.query("SELECT id FROM async_jobs WHERE type='EMPLOYEE_IMPORT' AND business_key=?", [fileId]);
+    const job = previous ? await this.get(access, previous.id, scope) : { id: randomUUID(), status: 'QUEUED', attempt: 1 };
+    if (!previous) {
+      this.requireQueue();
+      const input: ImportInput = { departments: scope === null ? null : [...scope].sort() };
+      await access.tx.query(`INSERT INTO async_jobs (id,type,business_key,requester_id,input_json,input_file_id,status,next_dispatch_at,created_at)
+        VALUES (?,'EMPLOYEE_IMPORT',?,?,?,?,'QUEUED',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3))`,
+      [job.id, fileId, access.actorId, JSON.stringify(input), fileId]);
+      await recordAudit(access, requestId, 'EMPLOYEE_IMPORT_SUBMIT', 'JOB', job.id, { fileId });
+    }
+    await access.tx.query(`INSERT INTO idempotency_records (id,actor_id,command,resource_key,idempotency_key,payload_hash,response_ref,created_at)
+      VALUES (?,?,'EMPLOYEE_IMPORT','employees',?,?,?,UTC_TIMESTAMP(3))`, [randomUUID(), access.actorId, key, digest, job.id]);
+    return { replay: Boolean(previous), receipt: this.receipt(job) };
+  }
+
+  async list(access: OrganizationAccess, { page = 1, pageSize = 20 }: PageDto) {
+    const scope = await access.departments(importPermission);
+    const where = "j.type='EMPLOYEE_IMPORT'" + (scope === null ? '' : ' AND j.requester_id=?');
+    const args = scope === null ? [] : [access.actorId];
+    const [[{ total }], rows] = await Promise.all([
+      access.tx.query(`SELECT COUNT(*) AS total FROM ${jobs} WHERE ${where}`, args),
+      access.tx.query(`SELECT ${jobFields} FROM ${jobs} WHERE ${where} ORDER BY j.created_at DESC,j.id LIMIT ? OFFSET ?`,
+        [...args, pageSize, (page - 1) * pageSize]),
+    ]);
+    return { items: (rows as ImportJob[]).map((job) => this.view(access, job, scope)), total: Number(total), page, pageSize };
+  }
+
+  async detail(access: OrganizationAccess, id: string) {
+    const scope = await access.departments(importPermission);
+    const job = await this.get(access, id, scope);
+    return { ...this.view(access, job, scope), errorFileId: job.reportAvailable && this.covers(scope, job.input) ? job.errorFileId : null };
+  }
+
+  async retry(access: OrganizationAccess, id: string, expected: number, requestId: string) {
+    const scope = await access.departments(importPermission);
+    const job = await this.get(access, id, scope, true);
+    if (job.requesterId !== access.actorId) notFound();
+    if (!this.retryable(access, job, scope) || job.attempt !== expected) conflict('作业不可重试或执行轮次已变更');
+    this.requireQueue();
+    await access.tx.query(`UPDATE async_jobs SET attempt=attempt+1,status='RETRY_PENDING',started_at=NULL,finished_at=NULL,
+      last_error_code=NULL,next_dispatch_at=UTC_TIMESTAMP(3),dispatch_failures=0 WHERE id=?`, [id]);
+    await recordAudit(access, requestId, 'EMPLOYEE_IMPORT_RETRY', 'JOB', id, { attempt: expected + 1 });
+    return this.receipt({ id, status: 'RETRY_PENDING', attempt: expected + 1 });
+  }
+
+  async authorizeReport(access: OrganizationAccess, id: string) {
+    const scope = await access.departments(importPermission);
+    const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs}
+      WHERE j.type='EMPLOYEE_IMPORT' AND j.error_file_id=?`, [id]);
+    if (!job || (scope !== null && job.requesterId !== access.actorId)) notFound();
+    if (!this.covers(scope, job.input)) forbidden();
+  }
+
+  async workerAccess(access: OrganizationAccess, input: ImportInput) {
+    const [active] = await access.tx.query(`SELECT id FROM users u WHERE u.id=? AND u.status='ACTIVE'
+      AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')`, [access.actorId]);
+    if (!active || !this.covers(await access.departments(importPermission), input)) forbidden();
+  }
+
+  private covers(scope: Scope, input: ImportInput) {
+    return scope === null || input.departments !== null && input.departments.every((id) => scope.has(id));
+  }
+
+  private async get(access: OrganizationAccess, id: string, scope: Scope, lock = false) {
+    const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs} WHERE j.id=? AND j.type='EMPLOYEE_IMPORT'
+      ${lock ? 'FOR UPDATE' : ''}`, [id]);
+    if (!job || (scope !== null && job.requesterId !== access.actorId)) notFound();
+    return job;
+  }
+
+  private requireQueue() {
+    if (!process.env.ELTD_REDIS_URL?.trim()) throw apiError(503, 'QUEUE_UNAVAILABLE', '员工导入队列尚未配置');
+  }
+
+  private retryable(access: OrganizationAccess, job: ImportJob, scope: Scope) {
+    return job.requesterId === access.actorId && job.status === 'FAILED' && Boolean(job.inputAvailable)
+      && job.attempt < 4294967295 && this.covers(scope, job.input)
+      && ['DISPATCH_EXHAUSTED', 'PROCESSING_FAILED'].includes(job.failureReason ?? '');
+  }
+
+  private receipt({ id, status, attempt }: Pick<ImportJob, 'id' | 'status' | 'attempt'>) {
+    return { jobId: id, status, attempt };
+  }
+
+  private view(access: OrganizationAccess, job: ImportJob, scope: Scope) {
+    return { id: job.id, type: 'EMPLOYEE_IMPORT', requesterName: job.requesterName, fileName: job.fileName, status: job.status,
+      attempt: job.attempt, expectedCount: job.expectedCount, successCount: job.successCount, failedCount: job.failedCount,
+      failureReason: job.failureReason, createdAt: job.createdAt, finishedAt: job.finishedAt, retryable: this.retryable(access, job, scope) };
+  }
+}

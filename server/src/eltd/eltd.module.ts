@@ -12,6 +12,9 @@ import { OrganizationTransactions } from './organization/organization-access';
 import { OrganizationController } from './organization/organization.controller';
 import { OrganizationService } from './organization/organization.service';
 import { OrganizationSystemService } from './organization/organization-system.service';
+import { EmployeeImportController } from './organization/employee-import.controller';
+import { EmployeeImportService } from './organization/employee-import.service';
+import { EmployeeImportWorker } from './organization/employee-import.worker';
 import { EltdCourseCategoryController } from './resources/course-category.controller';
 import { EltdCourseCategoryService } from './resources/course-category.service';
 import { EltdCourseController } from './resources/course.controller';
@@ -35,7 +38,7 @@ import { ResultExportWorker } from './analytics/result-export.worker';
 
 @Module({
   controllers: [EltdHealthController, EltdAuthController, OrganizationController, EltdCourseCategoryController, EltdCourseController, EltdFileController,
-    TemplateController, ResultExportController, PlanController, LearningController, TrainingProfileController, AnalyticsController],
+    TemplateController, ResultExportController, EmployeeImportController, PlanController, LearningController, TrainingProfileController, AnalyticsController],
   providers: [
     { provide: DataSource, useFactory: () => createEltdDataSource() },
     EltdDatabaseService,
@@ -44,6 +47,8 @@ import { ResultExportWorker } from './analytics/result-export.worker';
     OrganizationTransactions,
     OrganizationService,
     OrganizationSystemService,
+    EmployeeImportService,
+    EmployeeImportWorker,
     EltdCourseCategoryService,
     EltdCourseService,
     CourseFileUploadGuard,

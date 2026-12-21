@@ -142,7 +142,7 @@ export class OrganizationService {
     return employee;
   }
 
-  async createEmployee(access: OrganizationAccess, dto: CreateEmployeeDto) {
+  async createEmployee(access: OrganizationAccess, dto: CreateEmployeeDto, duplicateReason?: string) {
     const scope = await access.departments('employee:manage');
     if (scope && !scope.has(dto.deptId)) forbidden();
     await this.assertActiveAssignment(access.tx, dto.deptId, dto.positionId);
@@ -150,7 +150,7 @@ export class OrganizationService {
     await unique(() => access.tx.query(
       'INSERT INTO employees (id, employee_no, display_name, dept_id, position_id) VALUES (?, ?, ?, ?, ?)',
       [id, dto.employeeNo, dto.displayName, dto.deptId, dto.positionId],
-    ), '员工工号已存在');
+    ), '员工工号已存在', duplicateReason);
     return { ...dto, id, status: 'ACTIVE' as const, userId: null };
   }
 

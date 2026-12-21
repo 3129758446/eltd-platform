@@ -38,11 +38,11 @@ export function validate(condition: unknown, message: string): asserts condition
   if (!condition) throw apiError(422, 'VALIDATION_FAILED', message);
 }
 
-export async function unique<T>(operation: () => Promise<T>, message: string) {
+export async function unique<T>(operation: () => Promise<T>, message: string, reason = 'STATE_CONFLICT') {
   try {
     return await operation();
   } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ER_DUP_ENTRY') conflict(message);
+    if (error instanceof Error && 'code' in error && error.code === 'ER_DUP_ENTRY') throw apiError(409, reason, message, 40902);
     throw error;
   }
 }

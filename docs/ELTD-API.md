@@ -174,12 +174,17 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 | GET `/analytics/training` | `analytics:read` 按员工当前部门授权，`planId,deptId` 分别筛选计划与冻结部门。一次 `asOf` 返回总览和部门汇总，分母为 ACTIVE/CLOSED 计划授权冻结成员的人次。按冻结部门 ID 合并，部门名称取筛选范围内最近激活的快照。没有参与人次时结业率为 `null` |
 | GET `/analytics/training/members` · GET `/analytics/training/plan-options` | 成员明细接受 `planId,deptId,metric,page,pageSize`，使用汇总的相同范围和状态定义，返回该次查询的 `asOf`。逾期区分审核窗口开放与待归档，关闭后才计入已归档未结业。计划选项按同一权限分页搜索，只返回有范围内成员的 ACTIVE/CLOSED 计划 |
 | GET `/jobs` · GET `/jobs/:id/items` | 按类型、状态和当前归属分页，逐项进度及脱敏错误 |
-| POST `/jobs/employee-import` | `fileId` + 幂等标识，202。逐行校验，允许部分成功，修正永久错误使用新上传文件 |
+| GET `/jobs/employee-import/template` | 返回 XLSX 模板，包含填报页、授权范围内启用的部门 ID 和启用的岗位 ID |
+| POST `/jobs/employee-import` | 先向 `POST /files` 上传 `EMPLOYEE_IMPORT`，再发送 `{fileId}` 与 `Idempotency-Key`。新作业 202，重复提交同一文件 200，同键改用其他文件 409 |
+| GET `/jobs/employee-import` · GET `/jobs/employee-import/:id` | 列表接受 `page,pageSize`，返回创建人、文件名、状态和处理行数。详情返回可访问的 `errorFileId`，使用通用文件下载接口取 XLSX 失败明细 |
+| POST `/jobs/employee-import/:id/retry` | 原申请人按 `expectedAttempt` 重试可恢复的派发或处理失败，202 返回原作业 ID 和新轮次。永久错误修正后重新上传，部分成功作业保留已新增员工 |
 | POST `/jobs/result-export` | 请求体 `{ filter: { planId?, deptId?, metric? } }`，`metric` 默认 ALL，完整枚举见 OpenAPI。必传 `Idempotency-Key`，202 返回 `jobId,status,attempt`，同一申请人同键同筛选返回原作业 200，同键异筛选返回 409 |
 | GET `/jobs/result-export` · GET `/jobs/result-export/:id` | 列表按 `page,pageSize` 分页，展示状态、轮次、生成行数、失败原因和时间。详情仅在文件有效且当前范围覆盖全部导出成员时返回 `resultFileId,fileName` |
 | POST `/jobs/result-export/:id/retry` | 原申请人传入 `expectedAttempt`，仅可重试调度耗尽或生成中断的终态失败作业。轮次冲突返回 409，202 使用原作业 ID 并递增轮次 |
 
 计划发布作业按当前计划归属和作业权限访问。接管后，有资格的新负责人可查看和重试原作业。失联的发布作业通过 [受控运维 CLI](ELTD-DATABASE.md#publish-deadline-and-recovery) 处理，页面重试只处理终态失败。
+
+员工导入要求 `employee:manage`。使用模板填报工号、姓名、部门 ID 和岗位 ID，最多 5 MiB、5000 行，工号按文本填写。源文件仅可由本人提交。申请时记录部门范围，执行和下载时重验；全组织员工管理员可查看其他人的导入作业。失败明细标明原始行号及可处理的原因，另含可修正后重新上传的「员工导入」工作表，下载有效期为 30 天。
 
 结果导出要求同时具备 `analytics:read` 和 `analytics:export`。Worker 按执行时的单一数据库快照读取与统计成员明细相同的范围和指标，以提交时的统计读取范围为上限。若匹配成员超出当前授权，整单拒绝。拥有 `analytics:export:manage` 的全组织管理员可查看他人作业，具备部门范围的管理员仅可查看其同时具备统计、导出和管理权限覆盖全部员工的成功作业。下载复用 `GET /files/:id/download` 并再次检查当前权限及员工部门。导出为带 BOM 的 UTF-8 CSV，包含 UTC 统计时间，最多 50,000 条成员记录，文件自生成起有效 30 天。
 

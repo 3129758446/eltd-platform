@@ -1,6 +1,6 @@
 import { Alert, Button, Card, Descriptions, Pagination, Popconfirm, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
-import { Link, Route, Routes, useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { useBatchRetryPublishJobsMutation, usePublishJobItemsQuery, usePublishJobQuery, usePublishJobsQuery,
   useRetryPublishJobMutation } from '../api/plans';
 import type { PublishJob } from '../api/plans';
@@ -141,14 +141,7 @@ function JobDetails({ id }: { id: string }) {
   </Space>;
 }
 
-function JobRoute() {
-  const { id = '' } = useParams();
-  return <JobDetails key={id} id={id} />;
-}
-
 export default function Jobs() {
-  return <Routes>
-    <Route index element={<JobsList />} />
-    <Route path=":id" element={<JobRoute />} />
-  </Routes>;
+  const { id } = useParams();
+  return id ? <JobDetails key={id} id={id} /> : <JobsList />;
 }

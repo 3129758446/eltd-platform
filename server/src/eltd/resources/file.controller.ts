@@ -11,7 +11,7 @@ import { OrganizationTransactions } from '../organization/organization-access';
 import { EltdFileService, FileUploadPurpose, maxUploadBytes, UploadedAttachment } from './file.service';
 
 class CourseFileUploadDto {
-  @IsIn(['COURSE_RESOURCE', 'PRACTICE_ATTACHMENT']) purpose!: FileUploadPurpose;
+  @IsIn(['COURSE_RESOURCE', 'PRACTICE_ATTACHMENT', 'EMPLOYEE_IMPORT']) purpose!: FileUploadPurpose;
 }
 
 @Injectable()

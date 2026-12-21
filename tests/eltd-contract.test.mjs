@@ -82,3 +82,14 @@ test("result exports share analytics filters and describe replay, retry, and pro
   assert(schemas.ResultExportDetail.properties.resultFileId.type.includes("null"));
   assert(schemas.ErrorReason.enum.includes("QUEUE_UNAVAILABLE"));
 });
+
+test("employee imports document template, replay, retry, and protected failure reports", () => {
+  const { paths } = contract;
+  const root = "/api/v1/jobs/employee-import";
+  assert(paths[root + "/template"].get.responses[200].content["application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]);
+  assert.deepEqual(schemas.EmployeeImport.required, ["fileId"]);
+  assert(paths[root].post.responses[200] && paths[root].post.responses[202]);
+  assert(paths[root + "/{id}/retry"].post.responses[409]);
+  assert(schemas.EmployeeImportDetail.properties.errorFileId.type.includes("null"));
+  assert(schemas.ErrorReason.enum.includes("IMPORT_INVALID_WORKBOOK"));
+});
