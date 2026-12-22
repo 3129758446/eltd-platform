@@ -1,7 +1,7 @@
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
-import { Job, Queue, Worker } from 'bullmq';
+import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { randomUUID } from 'node:crypto';
-import { EntityManager } from 'typeorm';
+import { EntityManager, QueryFailedError } from 'typeorm';
 import { EltdDatabaseService } from '../database/eltd-database.service';
 
 export type Dispatch = { id: string; planId: string; attempt: number };
@@ -9,13 +9,26 @@ type Locked = Dispatch & {
   status: string; planStatus: string; templateVersionId: string; dueAt: Date; expectedCount: number; expired: number;
   dispatchFailures: number;
 };
-type Failure = 'PUBLISH_DEADLINE_EXCEEDED' | 'PROCESSING_FAILED' | 'INTEGRITY_MISMATCH' | 'DISPATCH_EXHAUSTED';
+const transientFailure = 'TRANSIENT_DEPENDENCY_FAILURE';
+type Failure = 'PUBLISH_DEADLINE_EXCEEDED' | 'PROCESSING_FAILED' | 'INTEGRITY_MISMATCH' | 'DISPATCH_EXHAUSTED' | typeof transientFailure;
 const active = "('QUEUED','RETRY_PENDING','RUNNING')";
 const maxDispatchFailures = 3;
 export const dispatchId = (item: Dispatch) => `${item.id}-${item.attempt}`;
 export const queueName = 'training-publish';
 class DeadlineReached extends Error {}
 class IntegrityMismatch extends Error {}
+
+const transientDatabaseCodes = new Set([
+  'ER_LOCK_DEADLOCK', 'ER_LOCK_WAIT_TIMEOUT', 'ER_CON_COUNT_ERROR', 'ER_SERVER_SHUTDOWN',
+  'PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
+]);
+
+function processingError(error: unknown) {
+  const driverError: unknown = error instanceof QueryFailedError ? error.driverError : error;
+  if (driverError instanceof Error && 'code' in driverError && typeof driverError.code === 'string'
+    && transientDatabaseCodes.has(driverError.code)) return new Error(transientFailure);
+  return new UnrecoverableError('PROCESSING_FAILED');
+}
 
 export function publishConnection(value: string) {
   let url: URL;
@@ -93,7 +106,9 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
         // RUNNING 缺少 Redis 记录时，由受控恢复命令开启新轮次。
         if (state === 'unknown' && row.status !== 'RUNNING') {
           await this.queue!.add(queueName, { id: row.id, planId: row.planId, attempt: row.attempt }, {
-            jobId: dispatchId(row), attempts: 1, removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 },
+            // 同一业务 attempt 内重试，每批重新持锁并跳过已提交的检查点。
+            jobId: dispatchId(row), attempts: 3, backoff: { type: 'exponential', delay: 500 },
+            removeOnComplete: { age: 86400 }, removeOnFail: { age: 86400 },
           });
         }
       } catch {
@@ -101,21 +116,27 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
         this.logger.warn('培训作业派发访问 Redis 失败');
         return;
       }
-      if (state === 'failed' || state === 'completed') {
-        await this.fail(row, state === 'failed' ? 'PROCESSING_FAILED' : 'INTEGRITY_MISMATCH');
+      if (state === 'failed') {
+        const job = await this.queue!.getJob(dispatchId(row));
+        await this.fail(row, job?.failedReason === transientFailure ? transientFailure : 'PROCESSING_FAILED');
+      } else if (state === 'completed') {
+        await this.fail(row, 'INTEGRITY_MISMATCH');
       }
     }
   }
 
   private async run(job: Job<Dispatch>) {
+    let reason: Failure;
     try {
       let more = true;
       while (more) more = await this.withJob(job.data, (tx, current) => this.batch(tx, current));
+      return;
     } catch (error) {
-      if (error instanceof DeadlineReached) await this.fail(job.data, 'PUBLISH_DEADLINE_EXCEEDED');
-      else if (error instanceof IntegrityMismatch) await this.fail(job.data, 'INTEGRITY_MISMATCH');
-      else throw new Error('PROCESSING_FAILED');
+      if (error instanceof DeadlineReached) reason = 'PUBLISH_DEADLINE_EXCEEDED';
+      else if (error instanceof IntegrityMismatch) reason = 'INTEGRITY_MISMATCH';
+      else throw processingError(error);
     }
+    await this.fail(job.data, reason).catch((error: unknown) => { throw processingError(error); });
   }
 
   private async withJob(ref: Dispatch, operation: (tx: EntityManager, current: Locked) => Promise<boolean>) {

@@ -308,7 +308,7 @@ export class PlanService {
       FROM users u JOIN user_roles ur ON ur.user_id = u.id JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
       JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
       JOIN role_scopes s ON s.user_role_id = ur.id
-      WHERE u.status = 'ACTIVE' AND p.code = ? ${kind === 'APPROVER' ? 'AND u.id <> ?' : ''}
+      WHERE ${usableAccount} AND p.code = ? ${kind === 'APPROVER' ? 'AND u.id <> ?' : ''}
         ${keyword ? 'AND (LOCATE(?,u.display_name) > 0 OR LOCATE(?,u.username) > 0)' : ''}
       ORDER BY u.display_name,u.id`, [kind === 'APPROVER' ? approve : mentorPermission,
       ...(kind === 'APPROVER' ? [access.actorId] : []), ...(keyword ? [keyword, keyword] : [])]);
@@ -1076,7 +1076,7 @@ export class PlanService {
   }
 
   private async requireAssignee(access: OrganizationAccess, userId: string, permission: string, members: FrozenMember[]) {
-    const [user] = await access.tx.query("SELECT id FROM users WHERE id = ? AND status = 'ACTIVE'", [userId]);
+    const [user] = await access.tx.query(`SELECT u.id FROM users u WHERE u.id = ? AND ${usableAccount}`, [userId]);
     validate(user, '审批人或导师账号已不可用');
     const scope = await new OrganizationAccess(access.tx, userId).departments(permission);
     if (scope && members.some(({ deptId }) => !scope.has(deptId))) forbidden();

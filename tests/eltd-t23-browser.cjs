@@ -42,13 +42,13 @@ async function expectVisible(page, locator, visible = true) {
   assert.equal(await locator.isVisible(), visible, await page.locator('body').innerText());
 }
 
-async function mockApi(page, handle, onUnexpectedWrite = () => {}) {
+async function mockApi(page, handle, onUnexpectedWrite = () => {}, currentUser = user) {
   await page.route('**/api/v1/**', async (route) => {
     const request = route.request();
     const path = new URL(request.url()).pathname;
     const send = (data) => route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 't23' } });
-    if (path.endsWith('/auth/me')) return send(user);
-    if (path.endsWith('/auth/refresh')) return send({ user, accessToken: 't23-fixture', expiresIn: 3600 });
+    if (path.endsWith('/auth/me')) return send(currentUser);
+    if (path.endsWith('/auth/refresh')) return send({ user: currentUser, accessToken: 't23-fixture', expiresIn: 3600 });
     if (path.endsWith('/reviews/plan-options')) return send(pageData([]));
     const handled = handle(path, request, send);
     if (handled) return handled;
@@ -128,6 +128,37 @@ async function verifyReviewNavigation(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyScopedWorkspaces(browser, origin) {
+  const workspaces = [
+    { permission: 'training:plan:create', route: '/admin/jobs', endpoint: '/api/v1/jobs',
+      link: '作业任务中心', button: '刷新作业' },
+    { permission: 'training:plan:reassign-mentor', route: '/admin/mentor-assignments',
+      endpoint: '/api/v1/training-plans/mentor-assignments', link: '导师替换', button: '刷新名单' },
+  ];
+  for (const { permission, route, endpoint, link, button } of workspaces) {
+    const allowed = await browser.newPage();
+    const forbidden = await browser.newPage();
+    try {
+      await mockApi(allowed, (path, request, send) =>
+        path === endpoint && request.method() === 'GET' ? send(pageData([])) : undefined,
+      undefined, { ...user, permissionCodes: [permission] });
+      const response = allowed.waitForResponse((result) => new URL(result.url()).pathname === endpoint && result.ok());
+      await allowed.goto(origin + route);
+      await response;
+      await allowed.getByRole('link', { name: link, exact: true }).waitFor();
+      await allowed.getByRole('button', { name: button }).waitFor();
+
+      await mockApi(forbidden, () => undefined, undefined, { ...user, permissionCodes: ['workspace:admin'] });
+      await forbidden.goto(origin + route);
+      await forbidden.getByText('没有此工作台的访问权限').waitFor();
+      assert.equal(await forbidden.getByRole('link', { name: link, exact: true }).count(), 0);
+    } finally {
+      await allowed.close();
+      await forbidden.close();
+    }
+  }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -161,7 +192,8 @@ async function run() {
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' })); },
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
     await verifyReviewNavigation(browser, origin);
-    console.log('T23 Chromium passed: learner completion, mentor confirmation, pending review refresh, and review navigation.');
+    await verifyScopedWorkspaces(browser, origin);
+    console.log('M3 Chromium passed: T23 deadlines, review navigation, and scoped workspace access.');
   } finally { await browser.close(); }
 }
 

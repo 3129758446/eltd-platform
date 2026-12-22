@@ -11,7 +11,7 @@ import mysql from 'mysql2/promise';
 import request from 'supertest';
 import { Workbook } from 'exceljs';
 import { Queue } from 'bullmq';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
 import { EltdAuthService } from '../../src/eltd/auth/auth.service';
 import { hashPassword } from '../../src/eltd/auth/password';
@@ -410,6 +410,35 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       learners.push({ id, userId: user.id, member, instance, read, practice });
     }
     const [a, b] = learners;
+    const draftPlan = (await authPost('/api/v1/training-plans').send({ name: '导师资格校验', mode: 'PHASED' }).expect(201)).body.data;
+    const draftPath = '/api/v1/training-plans/' + draftPlan.id;
+    const selection = { mode: 'EXPLICIT', ids: [a.id] };
+    await http().put(draftPath + '/draft').set('Authorization', editor).send({ revision: 1, name: draftPlan.name,
+      startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(), selection,
+      templateVersionId: template.versionId, approverId: approver.id, mentorId: reviewer.id, reviewGraceDays: 3 }).expect(200);
+    const preview = (await authPost('/api/v1/employees/selection-preview')
+      .send({ planId: draftPlan.id, revision: 2, selection }).expect(200)).body.data;
+    const submitWithMentor = () => authPost(draftPath + '/submit').send({ revision: 2, previewId: preview.previewId });
+    const mentorEmployee = randomUUID();
+    const setMentorInactive = () => db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
+      VALUES (?,'inactive-mentor','停用导师',?,?,?,'INACTIVE')`, [mentorEmployee, reviewer.id, plannerDepartment, position]);
+    const removeMentorEmployee = () => db!.query('DELETE FROM employees WHERE id=?', [mentorEmployee]);
+    await setMentorInactive();
+    try {
+      await authGet(draftPath + '/assignee-options').query({ kind: 'MENTOR', keyword: 'learning-mentor' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toEqual([]));
+      await submitWithMentor().expect(422);
+    } finally { await removeMentorEmployee(); }
+    await submitWithMentor().expect(200);
+    await authPost(draftPath + '/approve', approverOnly).send({ revision: 3 }).expect(200);
+    if (redisTestUrl) {
+      await setMentorInactive();
+      try {
+        await authPost(draftPath + '/publish').set('Idempotency-Key', randomUUID()).send({ revision: 4 }).expect(422);
+        await authGet(draftPath).expect(200).expect(({ body }) => expect(body.data.status).toBe('APPROVED'));
+        expect(await db!.query('SELECT id FROM async_jobs WHERE plan_id=?', [draftPlan.id])).toEqual([]);
+      } finally { await removeMentorEmployee(); }
+    }
     const task = (id: string) => '/api/v1/me/learning-tasks/' + id;
     const plan = '/api/v1/me/training-plans/' + planId;
     const analyticsPath = '/api/v1/analytics/training';
@@ -1483,6 +1512,41 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         learningClock.mockRestore();
       }
 
+      const worker = app!.get(PublishQueue);
+      const processBatch = worker['batch'].bind(worker);
+      const temporary = await createDraft(60);
+      const exhausted = await createDraft(60);
+      const faults = new Map([[temporary.id, 1], [exhausted.id, 3]]);
+      const injectDeadlock = jest.spyOn(worker as unknown as { batch: typeof processBatch }, 'batch')
+        .mockImplementation(async (tx, job) => {
+          const remaining = faults.get(job.planId) ?? 0;
+          // 首批已提交后，在真实 Worker 事务中注入与 MySQL 死锁相同的驱动错误。
+          if (job.status === 'RUNNING' && remaining) {
+            faults.set(job.planId, remaining - 1);
+            throw new QueryFailedError('SELECT ... FOR UPDATE', [], Object.assign(new Error('deadlock'), { code: 'ER_LOCK_DEADLOCK' }));
+          }
+          return processBatch(tx, job);
+        });
+      try {
+        const autoJob = (await send(temporary).expect(202)).body.data.jobId;
+        expect(await finish(autoJob, 'SUCCEEDED')).toMatchObject({ id: autoJob, attempt: 1, successCount: 2 });
+        expect(faults.get(temporary.id)).toBe(0);
+
+        const exhaustedJob = (await send(exhausted).expect(202)).body.data.jobId;
+        expect(await finish(exhaustedJob, 'FAILED')).toMatchObject({
+          id: exhaustedJob, failureReason: 'TRANSIENT_DEPENDENCY_FAILURE', attempt: 1, retryable: true, successCount: 2,
+        });
+        expect(faults.get(exhausted.id)).toBe(0);
+        const tasks = () => db!.query(`SELECT lt.id FROM learning_tasks lt JOIN learning_instances i ON i.id=lt.instance_id
+          JOIN plan_members m ON m.id=i.plan_member_id WHERE m.plan_id=? ORDER BY lt.id`, [exhausted.id]);
+        const checkpoint = await tasks();
+        expect(checkpoint).toHaveLength(2);
+        await authPost('/api/v1/jobs/' + exhaustedJob + '/retry').set('Idempotency-Key', randomUUID()).send({ expectedAttempt: 1 })
+          .expect(202).expect(({ body }) => expect(body.data).toMatchObject({ id: exhaustedJob, attempt: 2 }));
+        expect(await finish(exhaustedJob, 'SUCCEEDED')).toMatchObject({ id: exhaustedJob, attempt: 2, successCount: 2 });
+        expect(await tasks()).toEqual(checkpoint);
+      } finally { injectDeadlock.mockRestore(); }
+
       await queue.pause();
       const interrupted = await createDraft(60);
       const pending = (await send(interrupted).expect(202)).body.data;
@@ -1506,7 +1570,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       expect((await authGet('/api/v1/jobs/' + pending.jobId).expect(200)).body.data)
         .toMatchObject({ status: 'RUNNING', attempt: 1, successCount: 0 });
     } finally { await queue.resume(); await queue.close(); }
-  }, 65000);
+  }, 80000);
 
   it('cancels a draft once with independent permission, revision and a durable reason', async () => {
     const plans = '/api/v1/training-plans';
@@ -1703,6 +1767,15 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const stale = await previewFor(4);
     await db!.query("UPDATE departments SET name = '冻结部门调整' WHERE id = ?", [department]);
     await submit(4, stale).expect(409).expect(({ body }) => expect(body.data.reason).toBe('SELECTION_CHANGED'));
+    const inactiveApprover = randomUUID();
+    await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
+      VALUES (?,'inactive-approver','停用审批人',?,?,?,'INACTIVE')`, [inactiveApprover, approver.id, department, position]);
+    try {
+      await authGet(url + '/assignee-options').query({ kind: 'APPROVER', keyword: 'plan-approver' }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toEqual([]));
+      await submit(4, await previewFor(4)).expect(422);
+      await authGet(url).expect(200).expect(({ body }) => expect(body.data.status).toBe('DRAFT'));
+    } finally { await db!.query('DELETE FROM employees WHERE id=?', [inactiveApprover]); }
     const first = (await submit(4, await previewFor(4)).expect(200)).body.data;
     expect(first).toMatchObject({ status: 'PENDING', memberCount: 1, revision: 5, draft: null });
     expect(first.reviewUntil).toBe(first.dueAt);

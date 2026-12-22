@@ -36,8 +36,12 @@ function canUseWorkbench(user: CurrentUser) {
   return user.permissionCodes.some((code) => ['training:plan:create', 'training:plan:approve', 'practice:review'].includes(code));
 }
 
-function Workspace({ title, learning = false, review = false, workbench = false, plans = false, analytics = false, jobs }: {
-  title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean;
+function canReplaceMentors(user: CurrentUser) {
+  return user.permissionCodes.includes('training:plan:reassign-mentor');
+}
+
+function Workspace({ title, learning = false, review = false, workbench = false, plans = false, analytics = false, mentors = false, jobs }: {
+  title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean; mentors?: boolean;
   jobs?: 'publish' | 'import' | 'export';
 }) {
   const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
@@ -58,11 +62,11 @@ function Workspace({ title, learning = false, review = false, workbench = false,
   }
   const canExport = user.permissionCodes.includes('analytics:read') && user.permissionCodes.includes('analytics:export');
   const canImport = user.permissionCodes.includes('employee:manage');
-  const canPublish = canManage(user) && user.permissionCodes.includes('training:plan:create');
+  const canPublish = user.permissionCodes.includes('training:plan:create');
   const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) :
     workbench ? canUseWorkbench(user) : plans ? canUsePlans(user) :
       jobs ? { publish: canPublish, import: canImport, export: canExport }[jobs] :
-      analytics ? user.permissionCodes.includes('analytics:read') : canManage(user);
+      analytics ? user.permissionCodes.includes('analytics:read') : mentors ? canReplaceMentors(user) : canManage(user);
 
   const signOut = async () => {
     const result = await logout();
@@ -93,7 +97,7 @@ function Workspace({ title, learning = false, review = false, workbench = false,
             {canUsePlans(user) && <Link to="/admin/plans">培训计划</Link>}
             {(canPublish || canImport || canExport) &&
               <Link to={canPublish ? '/admin/jobs' : canImport ? '/admin/jobs/imports' : '/admin/jobs/exports'}>作业任务中心</Link>}
-            {canManage(user) && user.permissionCodes.includes('training:plan:reassign-mentor') && <Link to="/admin/mentor-assignments">导师替换</Link>}
+            {canReplaceMentors(user) && <Link to="/admin/mentor-assignments">导师替换</Link>}
             {user.employeeId && <Link to="/learning">员工端</Link>}
             {user.employeeId && <Link to="/learning/profile">我的培训档案</Link>}
             {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
@@ -131,7 +135,8 @@ function Login() {
     if ('data' in result && result.data) {
       const user = result.data.user;
       navigate(canUseWorkbench(user) ? '/workbench' : canManage(user) ? '/admin' : user.permissionCodes.includes('analytics:read') ? '/admin/analytics' : user.employeeId ? '/learning' :
-        canUsePlans(user) ? '/admin/plans' : user.permissionCodes.includes('employee:manage') ? '/admin/jobs/imports' : '/learning', { replace: true });
+        canUsePlans(user) ? '/admin/plans' : user.permissionCodes.includes('employee:manage') ? '/admin/jobs/imports' :
+          canReplaceMentors(user) ? '/admin/mentor-assignments' : '/learning', { replace: true });
     }
   };
   const message = state.error && 'message' in state.error ? state.error.message : '登录失败';
@@ -177,7 +182,9 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
       <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
-      <Route path="mentor-assignments" element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />
+    </Route>
+    <Route path="/admin/mentor-assignments" element={<Workspace title="导师替换" mentors />}>
+      <Route index element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />
     </Route>
     <Route path="/admin/plans" element={<Workspace title="培训管理端" plans />}>
       <Route path="*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
