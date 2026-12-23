@@ -198,6 +198,7 @@ function PublishedVersion({ version, publisher, reload }: { version: CourseVersi
     <QueryError error={reloadError} />
     {publisher && editing !== undefined && version.status === 'PUBLISHED' &&
       <Editor<{ reason: string }> title="下架版本" initial={{}} close={() => setEditing(undefined)}
+        action={{ text: '确认下架', danger: true }}
         save={({ reason }) => change({
           action: 'unpublish', id: version.id, courseId: version.courseId, revision: editing, reason,
         }).unwrap()}>

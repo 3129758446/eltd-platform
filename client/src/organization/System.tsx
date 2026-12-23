@@ -6,7 +6,7 @@ import {
 } from '../api/organization';
 import type { ListQuery, Role, RoleGrants, SystemUser } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
-import { departmentOptions, statusLabel, statusOptions } from './options';
+import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 
 const scopeOptions = [
   { value: 'ALL', label: '全组织' },
@@ -27,6 +27,7 @@ function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) 
   const ready = currentData && !isFetching && !error;
   return <Editor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${user.displayName}`}
     initial={ready ? currentData : { grants: [] }} close={close} disabled={!ready}
+    confirm={() => ({ title: '更新角色授权？', description: '保存将替换该账号的现有角色和数据范围。', okText: '确认更新' })}
     save={({ revision, grants }) => replace({
       id: user.id,
       revision,
@@ -80,10 +81,10 @@ export function Users({ canGrant, currentUserId }: { canGrant: boolean; currentU
   const current = editing === 'create' ? undefined : editing;
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space wrap>
+    <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
       <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
-      <Button type="primary" onClick={() => setEditing('create')}>新增账号</Button>
-    </Space>
+      <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增账号</Button>
+    </div>
     <QueryError error={error} />
     <Table<SystemUser> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
@@ -98,6 +99,7 @@ export function Users({ canGrant, currentUserId }: { canGrant: boolean; currentU
       ]} />
     {editing && <Editor<SystemUser & { initialPassword?: string }> title={current ? '编辑账号' : '新增账号'}
       initial={current ?? {}} close={() => setEditing(undefined)}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, '账号', '停用后，账号将无法登录，现有会话将被撤销。')}
       save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="username" label="用户名" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={64} disabled={Boolean(current)} />
@@ -122,10 +124,10 @@ export function Roles() {
   const current = editing === 'create' ? undefined : editing;
   const permissionNames = new Map(permissions?.map(({ code, name }) => [code, name]));
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space wrap>
+    <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
       <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
-      <Button type="primary" onClick={() => setEditing('create')}>新增角色</Button>
-    </Space>
+      <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增角色</Button>
+    </div>
     <QueryError error={error ?? permissionsError} />
     <Table<Role> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
@@ -137,7 +139,11 @@ export function Roles() {
         { title: '操作', render: (_, row) => row.code !== 'admin' && <Button type="link" onClick={() => setEditing(row)}>编辑</Button> },
       ]} />
     {editing && <Editor<Role> title={current ? '编辑角色' : '新增角色'} initial={current ?? { permissionCodes: [] }}
-      close={() => setEditing(undefined)} disabled={!permissions} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
+      close={() => setEditing(undefined)} disabled={!permissions} save={(value) => save({ ...value, id: current?.id }).unwrap()}
+      confirm={({ status, permissionCodes }) => confirmDeactivation(current?.status, status, '角色', '停用后，此角色授予的权限将失效。')
+        ?? (current && (permissionCodes.length !== current.permissionCodes.length
+          || permissionCodes.some((code) => !current.permissionCodes.includes(code)))
+          ? { title: '更新角色权限？', description: '拥有该角色的账号将使用更新后的权限。', okText: '确认更新' } : undefined)}>
       <Form.Item name="code" label="角色编码" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={64} disabled={Boolean(current)} />
       </Form.Item>

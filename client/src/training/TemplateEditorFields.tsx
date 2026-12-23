@@ -1,4 +1,4 @@
-import { Button, Card, Form, Input, InputNumber, Select, Space, Typography } from 'antd';
+import { Button, Card, Form, Input, InputNumber, Popconfirm, Select, Space, Typography } from 'antd';
 import { DndContext, PointerSensor, pointerWithin, useSensor, useSensors } from '@dnd-kit/core';
 import type { CollisionDetection, DragEndEvent } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
@@ -38,7 +38,10 @@ function Ordering({ index, count, label, onMove, onRemove }: {
   return <>
     <Button aria-label={label + '上移'} disabled={index === 0} onClick={() => onMove(index - 1)}>上移</Button>
     <Button aria-label={label + '下移'} disabled={index >= count - 1} onClick={() => onMove(index + 1)}>下移</Button>
-    <Button aria-label={'移除' + label} danger onClick={onRemove}>移除</Button>
+    <Popconfirm title={`移除${label}？`} description={label.startsWith('阶段') ? '所属任务也会一并移除。' : undefined}
+      okText="确认移除" okButtonProps={{ danger: true }} onConfirm={onRemove}>
+      <Button aria-label={'移除' + label} danger>移除</Button>
+    </Popconfirm>
   </>;
 }
 

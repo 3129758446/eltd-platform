@@ -159,6 +159,50 @@ async function verifyScopedWorkspaces(browser, origin) {
   }
 }
 
+async function verifyCourseToolbarAndConfirmation(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 950, height: 850 } });
+  page.setDefaultTimeout(12000);
+  const category = { id: 'fixture-category', name: '通用培训', status: 'ACTIVE' };
+  let course = { id: 'fixture-course', title: '安全培训入门', categoryId: category.id, status: 'ACTIVE' };
+  const writes = [];
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path === '/api/v1/course-categories') return send(pageData([category]));
+      if (path === '/api/v1/courses') return send(pageData([course]));
+      if (path === '/api/v1/courses/' + course.id && request.method() === 'PATCH') {
+        const changes = request.postDataJSON();
+        writes.push(changes);
+        course = { ...course, ...changes };
+        return send(course);
+      }
+    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'resource:read'],
+      globalPermissionCodes: ['resource:course:manage'] });
+    await page.goto(origin + '/admin/resources/courses');
+    const toolbar = page.getByRole('group', { name: '课程筛选与操作' });
+    await toolbar.getByRole('button', { name: '新增课程' }).waitFor();
+    const tops = await toolbar.locator(':scope > *').evaluateAll((controls) => controls.map((control) => control.getBoundingClientRect().top));
+    assert.equal(tops.length, 4);
+    assert(Math.max(...tops) - Math.min(...tops) <= 2, '搜索、状态、分类与新增应保持同一行');
+
+    const row = page.getByRole('row', { name: /安全培训入门/ });
+    await row.getByRole('button', { name: '编辑' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('combobox', { name: '状态' }).click();
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({ hasText: /^停用$/ }).click();
+    const save = dialog.getByRole('button', { name: /^保\s*存$/ });
+    await save.click();
+    await dialog.getByText('停用「安全培训入门」？').waitFor();
+    assert.deepEqual(writes, []);
+    await dialog.getByRole('button', { name: '返回编辑' }).click();
+    await save.waitFor();
+    assert.deepEqual(writes, []);
+    await save.click();
+    await dialog.getByRole('button', { name: '确认停用' }).click();
+    await row.getByText('停用', { exact: true }).waitFor();
+    assert.deepEqual(writes, [{ status: 'INACTIVE' }]);
+  } finally { await page.close(); }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -193,7 +237,8 @@ async function run() {
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
     await verifyReviewNavigation(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
-    console.log('M3 Chromium passed: T23 deadlines, review navigation, and scoped workspace access.');
+    await verifyCourseToolbarAndConfirmation(browser, origin);
+    console.log('Chromium passed: T23 deadlines, workspace access, course toolbar alignment, and deactivation confirmation.');
   } finally { await browser.close(); }
 }
 

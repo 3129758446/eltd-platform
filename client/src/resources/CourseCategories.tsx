@@ -1,11 +1,12 @@
 import { useState } from 'react';
-import { Alert, Button, Form, Input, Select, Space, Table, Typography, message } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { Alert, Button, Form, Input, Select, Space, Table, message } from 'antd';
 import { useGetCurrentUserQuery } from '../api';
 import type { ListQuery, Status } from '../api/organization';
 import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../api/resources';
 import type { CourseCategory } from '../api/resources';
-import { Editor, ListFilters, QueryError } from '../organization/fields';
-import { statusLabel, statusOptions } from '../organization/options';
+import { Editor, ListFilters, QueryError, StatusTag } from '../organization/fields';
+import { confirmDeactivation, statusOptions } from '../organization/options';
 
 function CategoryTable({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
@@ -33,27 +34,27 @@ function CategoryTable({ editable }: { editable: boolean }) {
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     {messageContext}
-    <Typography.Title level={3}>课程分类</Typography.Title>
-    <Space wrap>
+    <div className="eltd-list-toolbar" role="group" aria-label="课程分类筛选与操作">
       <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
-      {editable && <Button type="primary" onClick={() => setEditing('create')}>新增分类</Button>}
-    </Space>
+      {editable && <Button className="eltd-list-action" icon={<PlusOutlined aria-hidden="true" />} type="primary" onClick={() => setEditing('create')}>新增分类</Button>}
+    </div>
     <QueryError error={error} />
-    <Table<CourseCategory> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+    <Table<CourseCategory> className="eltd-list-table" rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{
         current: query.page, pageSize: query.pageSize, total: currentData?.total,
         onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })),
       }}
       columns={[
         { title: '分类名称', dataIndex: 'name' },
-        { title: '状态', dataIndex: 'status', render: statusLabel },
+        { title: '状态', dataIndex: 'status', render: (status: Status) => <StatusTag status={status} /> },
         ...(editable ? [{ title: '操作', render: (_: unknown, row: CourseCategory) => (
           <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
         ) }] : []),
       ]}
     />
     {editable && editing && <Editor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
-      initial={current ?? {}} close={() => setEditing(undefined)} save={submit}>
+      initial={current ?? {}} close={() => setEditing(undefined)} save={submit}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, `「${current?.name}」`, '停用后，新增或调整课程时将无法选择该分类。')}>
       <Form.Item name="name" label="分类名称" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={120} />
       </Form.Item>

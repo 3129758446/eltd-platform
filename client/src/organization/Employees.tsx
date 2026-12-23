@@ -7,7 +7,7 @@ import {
 } from '../api/organization';
 import type { Employee, EmployeeQuery } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
-import { departmentOptions, statusLabel, statusOptions } from './options';
+import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 
 function AccountBinding({ employee, close }: { employee: Employee; close: () => void }) {
   const [save] = useBindEmployeeMutation();
@@ -19,6 +19,11 @@ function AccountBinding({ employee, close }: { employee: Employee; close: () => 
   }
   return <Editor<{ userId?: string }> title={`绑定账号 · ${employee.displayName}`}
     initial={{ userId: employee.userId ?? undefined }} close={close}
+    confirm={({ userId }) => employee.userId && userId !== employee.userId ? {
+      title: userId ? '替换员工绑定账号？' : '解绑员工账号？',
+      description: `更新后，原账号将无法以「${employee.displayName}」的身份访问学习记录。`,
+      okText: userId ? '确认替换' : '确认解绑',
+    } : undefined}
     save={({ userId }) => save({ id: employee.id, userId: userId ?? null }).unwrap()}>
     <QueryError error={error} />
     <Form.Item name="userId" label="账号">
@@ -44,7 +49,7 @@ export function Employees({ editable, canBind, canReadProfile }: { editable: boo
   const patch = (filter: Partial<EmployeeQuery>) => setQuery((old) => ({ ...old, ...filter, page: 1 }));
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space wrap>
+    <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
       <ListFilters onChange={patch} />
       <Select placeholder="部门" allowClear showSearch optionFilterProp="label" style={{ width: 200 }}
         options={departments.map(({ value, label }) => ({ value, label }))} onChange={(deptId) => patch({ deptId })} />
@@ -52,8 +57,8 @@ export function Employees({ editable, canBind, canReadProfile }: { editable: boo
         options={positionOptions.map(({ value, label }) => ({ value, label }))} onChange={(positionId) => patch({ positionId })} />
       <Select placeholder="排序" allowClear style={{ width: 130 }} onChange={(sort) => patch({ sort })}
         options={[{ value: 'employeeNo', label: '工号' }, { value: 'displayName', label: '姓名' }, { value: 'createdAt', label: '创建时间' }]} />
-      {editable && <Button type="primary" onClick={() => setEditing('create')}>新增员工</Button>}
-    </Space>
+      {editable && <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增员工</Button>}
+    </div>
     <QueryError error={error ?? treeError ?? positionError} />
     <Table<Employee> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
@@ -71,6 +76,7 @@ export function Employees({ editable, canBind, canReadProfile }: { editable: boo
         </Space> }] : []),
       ]} />
     {editing && <Editor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, '员工', '该员工将从新培训的选人名单中排除，绑定的账号也将无法登录。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="employeeNo" label="工号" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={64} disabled={Boolean(current)} />

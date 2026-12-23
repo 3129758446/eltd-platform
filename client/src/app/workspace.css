@@ -154,6 +154,35 @@
   font-weight: 650;
 }
 
+.eltd-list-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: 100%;
+  padding: 12px;
+  border: 1px solid var(--eltd-line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.eltd-list-toolbar .eltd-list-search {
+  flex: 1 1 220px;
+  min-width: min(180px, 100%);
+  max-width: 338px;
+}
+
+.eltd-list-toolbar .eltd-list-action { margin-inline-start: auto; }
+
+.eltd-list-table {
+  overflow: hidden;
+  border: 1px solid var(--eltd-line);
+  border-radius: 8px;
+  background: #fff;
+}
+
+.eltd-list-table .ant-table-pagination { padding-inline: 12px; }
+
 .eltd-workbench-toolbar {
   margin-bottom: 16px;
   padding: 14px 18px;

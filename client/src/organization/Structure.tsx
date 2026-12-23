@@ -3,7 +3,7 @@ import { Button, Form, Input, Select, Space, Table } from 'antd';
 import { useDepartmentTreeQuery, usePositionsQuery, useSaveDepartmentMutation, useSavePositionMutation } from '../api/organization';
 import type { Department, DepartmentNode, ListQuery, Position } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
-import { departmentOptions, statusLabel, statusOptions } from './options';
+import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 
 export function Departments({ editable }: { editable: boolean }) {
   const { data, isFetching, error } = useDepartmentTreeQuery();
@@ -24,6 +24,7 @@ export function Departments({ editable }: { editable: boolean }) {
       ]} />
     {editing && <Editor<Department> title={current ? '编辑部门' : '新增部门'} initial={current ?? {}}
       close={() => setEditing(undefined)}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, '部门', '停用后，不能将员工新增到该部门或把员工调入该部门。')}
       save={({ name, parentId, status }) => save({ id: current?.id, name, parentId: parentId ?? null, status }).unwrap()}>
       <Form.Item name="name" label="部门名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Form.Item name="parentId" label="上级部门">
@@ -42,10 +43,10 @@ export function Positions({ editable }: { editable: boolean }) {
   const current = editing === 'create' ? undefined : editing;
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space wrap>
+    <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
       <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
-      {editable && <Button type="primary" onClick={() => setEditing('create')}>新增岗位</Button>}
-    </Space>
+      {editable && <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增岗位</Button>}
+    </div>
     <QueryError error={error} />
     <Table<Position> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
@@ -58,6 +59,7 @@ export function Positions({ editable }: { editable: boolean }) {
         ) }] : []),
       ]} />
     {editing && <Editor<Position> title={current ? '编辑岗位' : '新增岗位'} initial={current ?? {}}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, '岗位', '停用后，不能再为员工选择该岗位。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="code" label="岗位编码" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={64} disabled={Boolean(current)} />

@@ -475,7 +475,9 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         void reload().then(onTransition).catch(() => undefined);
       }
     }}><Button type="primary" loading={publishing.isLoading}>下发培训</Button></Popconfirm>}
-    {plan.allowedCommands.includes('CLOSE') && <Popconfirm title="关闭培训并归档结果？" onConfirm={async () => {
+    {plan.allowedCommands.includes('CLOSE') && <Popconfirm title="关闭培训并归档结果？"
+      description="关闭后将归档培训结果，员工无法继续提交任务，导师无法继续审核。"
+      okText="确认关闭并归档" okButtonProps={{ danger: true }} onConfirm={async () => {
       const result = await closeTraining({ id: plan.id, revision: plan.revision });
       if (result.data) onTransition(result.data);
       else refresh();

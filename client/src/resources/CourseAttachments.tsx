@@ -1,4 +1,4 @@
-import { Button, Space, Typography, Upload } from 'antd';
+import { Button, Popconfirm, Space, Typography, Upload } from 'antd';
 import { useCourseAttachmentQuery, useDownloadCourseAttachmentMutation, useUploadCourseAttachmentMutation } from '../api/resources';
 import { QueryError } from '../organization/fields';
 
@@ -9,7 +9,10 @@ function AttachmentRow({ id, remove }: { id: string; remove?: () => void }) {
     <Typography.Text>{data?.originalName ?? (error ? '附件不可用' : '读取附件…')}</Typography.Text>
     <Button type="link" disabled={!data || Boolean(error)} loading={downloading.isLoading}
       onClick={() => { if (data) void download({ id, filename: data.originalName }); }}>下载</Button>
-    {remove && <Button type="link" danger onClick={remove}>移除附件</Button>}
+    {remove && <Popconfirm title="移除附件？" description="保存草稿后，此附件将从该课程版本移除。"
+      okText="确认移除" okButtonProps={{ danger: true }} onConfirm={remove}>
+      <Button type="link" danger>移除附件</Button>
+    </Popconfirm>}
     <QueryError error={downloading.error} />
   </Space>;
 }

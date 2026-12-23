@@ -9,6 +9,12 @@ export function statusLabel(status: Status) {
   return status === 'ACTIVE' ? '在用' : '停用';
 }
 
+export function confirmDeactivation(previous: Status | undefined, next: Status | undefined, label: string, description: string) {
+  return previous === 'ACTIVE' && next === 'INACTIVE'
+    ? { title: `停用${label}？`, description, okText: '确认停用' }
+    : undefined;
+}
+
 export function departmentOptions(nodes: DepartmentNode[], path = ''): { value: string; label: string; disabled: boolean }[] {
   return nodes.flatMap((node) => {
     const label = path ? path + ' / ' + node.name : node.name;
