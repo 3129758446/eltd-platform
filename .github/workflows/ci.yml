@@ -110,3 +110,66 @@ jobs:
       - name: Logout from GHCR
         if: always()
         run: docker logout ghcr.io
+  
+  
+  deploy-production:
+    name: Deploy ELTD to production
+
+    needs: publish-images
+
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 20
+
+    permissions:
+      contents: read
+
+    concurrency:
+      group: eltd-production
+      cancel-in-progress: false
+
+    steps:
+      - name: Verify latest main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          MAIN_SHA=$(gh api \
+            "repos/$GITHUB_REPOSITORY/git/ref/heads/main" \
+            --jq '.object.sha')
+
+          if [ "$MAIN_SHA" != "$GITHUB_SHA" ]; then
+            echo "There is a newer main commit."
+            exit 1
+          fi
+
+      - name: Configure SSH
+        env:
+          SSH_PRIVATE_KEY: ${{ secrets.ELTD_SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.ELTD_SSH_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+
+          printf '%s\n' "$SSH_PRIVATE_KEY" | tr -d '\r' > ~/.ssh/eltd_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+          chmod 600 ~/.ssh/eltd_key
+          chmod 600 ~/.ssh/known_hosts
+
+          ssh-keygen -y -f ~/.ssh/eltd_key > /dev/null
+
+      - name: Deploy to Alibaba Cloud
+        run: |
+          ssh -i ~/.ssh/eltd_key \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=15 \
+            deploy@43.108.37.24 \
+            "$GITHUB_SHA"
+
+      - name: Cleanup SSH private key
+        if: always()
+        run: rm -f ~/.ssh/eltd_key
