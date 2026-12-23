@@ -1,10 +1,15 @@
-import { Alert, Button, Flex, Layout, Modal, Space, Spin, Typography } from 'antd';
+import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BookOutlined, CalendarOutlined, DashboardOutlined,
+  FileDoneOutlined, FolderOpenOutlined, IdcardOutlined, LogoutOutlined, ReadOutlined, SolutionOutlined, TeamOutlined,
+  UnorderedListOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Avatar, Button, Layout, Modal, Space, Spin, Typography } from 'antd';
 import { useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
-import { Link, Navigate, Outlet, useNavigate } from 'react-router-dom';
+import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { eltdApi, useGetCurrentUserQuery, useLogoutMutation } from '../api';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
+
+type NavigationItem = { text: string; href: string; icon: typeof AppstoreOutlined; visible: boolean; exact?: boolean; match?: string };
 
 export function Workspace({ title, learning = false, review = false, workbench = false, plans = false, analytics = false, mentors = false, jobs }: {
   title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean; mentors?: boolean;
@@ -14,6 +19,7 @@ export function Workspace({ title, learning = false, review = false, workbench =
   const [logout, logoutState] = useLogoutMutation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const draftChanged = useRef(false);
   const draftState = useMemo(() => ({
     isDirty: () => draftChanged.current,
@@ -35,6 +41,40 @@ export function Workspace({ title, learning = false, review = false, workbench =
       jobs ? { publish: canPublish, import: canImport, export: canExport }[jobs] :
       analytics ? user.permissionCodes.includes('analytics:read') : mentors ? canReplaceMentors(user) : canManage(user);
 
+  const manage = canManage(user);
+  const resources = manage && user.permissionCodes.includes('resource:read');
+  const navigation: { label: string; items: NavigationItem[] }[] = [
+    { label: '工作区', items: [
+      { text: '管理端', href: '/admin', icon: AppstoreOutlined, visible: manage, exact: true },
+      { text: '待办工作台', href: '/workbench', icon: DashboardOutlined, visible: canUseWorkbench(user) },
+    ] },
+    { label: '培训管理', items: [
+      { text: '培训计划', href: '/admin/plans', icon: CalendarOutlined, visible: canUsePlans(user) },
+      { text: '培养模板', href: '/admin/templates', icon: SolutionOutlined,
+        visible: manage && user.globalPermissionCodes.includes('training:template:read') },
+      { text: '课程管理', href: '/admin/resources/courses', icon: BookOutlined, visible: resources },
+      { text: '课程分类', href: '/admin/resources/categories', icon: FolderOpenOutlined, visible: resources },
+      { text: '导师审核', href: '/admin/reviews', icon: FileDoneOutlined, visible: user.permissionCodes.includes('practice:review') },
+      { text: '导师替换', href: '/admin/mentor-assignments', icon: TeamOutlined, visible: canReplaceMentors(user) },
+    ] },
+    { label: '组织与运营', items: [
+      { text: '组织人员', href: '/admin/organization', icon: ApartmentOutlined,
+        visible: manage && (user.permissionCodes.some((code) => ['org:read', 'employee:read'].includes(code))
+          || user.globalPermissionCodes.some((code) => ['system:users', 'system:roles', 'system:audit:read'].includes(code))) },
+      { text: '培训统计', href: '/admin/analytics', icon: BarChartOutlined, visible: user.permissionCodes.includes('analytics:read') },
+      { text: '作业任务中心', href: canPublish ? '/admin/jobs' : canImport ? '/admin/jobs/imports' : '/admin/jobs/exports',
+        match: '/admin/jobs', icon: UnorderedListOutlined, visible: canPublish || canImport || canExport },
+    ] },
+    { label: '员工学习', items: [
+      { text: '员工端', href: '/learning', icon: ReadOutlined, visible: Boolean(user.employeeId) },
+      { text: '我的培训档案', href: '/learning/profile', icon: IdcardOutlined, visible: Boolean(user.employeeId) },
+    ] },
+  ];
+  const groups = navigation.map(({ label, items }) => ({ label, items: items.filter(({ visible }) => visible) }));
+  const selected = groups.flatMap(({ label, items }) => items.map((item) => ({ ...item, group: label })))
+    .filter(({ href, match, exact }) => pathname === (match ?? href) || (!exact && pathname.startsWith((match ?? href) + '/')))
+    .sort((left, right) => (right.match ?? right.href).length - (left.match ?? left.href).length)[0];
+
   const signOut = async () => {
     const result = await logout();
     setConfirmLogout(false);
@@ -45,43 +85,40 @@ export function Workspace({ title, learning = false, review = false, workbench =
   };
 
   return (
-    <Layout style={{ minHeight: '100vh' }}>
-      <Layout.Content style={{ padding: 24 }}>
-        <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
-          <Flex component="header" wrap="wrap" justify="space-between" align="start" gap="small">
-            <nav aria-label="业务导航">
-              <Space wrap>
-                {canManage(user) && <Link to="/admin">管理端</Link>}
-                {canUseWorkbench(user) && <Link to="/workbench">待办工作台</Link>}
-                {user.permissionCodes.includes('analytics:read') && <Link to="/admin/analytics">培训统计</Link>}
-                {canManage(user) && (user.permissionCodes.some((code) => ['org:read', 'employee:read'].includes(code))
-                  || user.globalPermissionCodes.some((code) => ['system:users', 'system:roles', 'system:audit:read'].includes(code)))
-                  && <Link to="/admin/organization">组织人员</Link>}
-                {canManage(user) && user.permissionCodes.includes('resource:read')
-                  && <Link to="/admin/resources/categories">课程分类</Link>}
-                {canManage(user) && user.permissionCodes.includes('resource:read')
-                  && <Link to="/admin/resources/courses">课程管理</Link>}
-                {canManage(user) && user.globalPermissionCodes.includes('training:template:read')
-                  && <Link to="/admin/templates">培养模板</Link>}
-                {canUsePlans(user) && <Link to="/admin/plans">培训计划</Link>}
-                {(canPublish || canImport || canExport) &&
-                  <Link to={canPublish ? '/admin/jobs' : canImport ? '/admin/jobs/imports' : '/admin/jobs/exports'}>作业任务中心</Link>}
-                {canReplaceMentors(user) && <Link to="/admin/mentor-assignments">导师替换</Link>}
-                {user.employeeId && <Link to="/learning">员工端</Link>}
-                {user.employeeId && <Link to="/learning/profile">我的培训档案</Link>}
-                {user.permissionCodes.includes('practice:review') && <Link to="/admin/reviews">导师审核</Link>}
-              </Space>
-            </nav>
-            <Space>
-              <Typography.Text>{user.displayName}</Typography.Text>
-              <Button loading={logoutState.isLoading} onClick={() => {
-                if (draftChanged.current) setConfirmLogout(true);
-                else void signOut();
-              }}>退出登录</Button>
-            </Space>
-          </Flex>
-          <Typography.Title level={2}>{title}</Typography.Title>
-          {jobs && <nav aria-label="作业类型">
+    <Layout className="eltd-workspace">
+      <aside className="eltd-sidebar">
+        <div className="eltd-brand">
+          <span className="eltd-brand-icon"><AppstoreOutlined aria-hidden="true" /></span>
+          <div>ELTD <small>企业培训平台</small></div>
+        </div>
+        <nav aria-label="业务导航" className="eltd-nav">
+          {groups.filter(({ items }) => items.length).map(({ label, items }) => (
+            <section className="eltd-nav-group" key={label} aria-label={label}>
+              <h2>{label}</h2>
+              {items.map(({ text, href, icon: Icon }) => (
+                <Link key={href} to={href} aria-current={selected?.href === href ? 'page' : undefined}>
+                  <Icon aria-hidden="true" /> <span>{text}</span>
+                </Link>
+              ))}
+            </section>
+          ))}
+        </nav>
+      </aside>
+      <Layout className="eltd-workspace-body">
+        <Layout.Header className="eltd-topbar">
+          <span>{selected?.group ?? '企业培训平台'}</span>
+          <Space>
+            <Avatar aria-hidden="true" size="small" icon={<UserOutlined />} className="eltd-user-avatar" />
+            <Typography.Text className="eltd-account">{user.displayName}</Typography.Text>
+            <Button type="text" icon={<LogoutOutlined aria-hidden="true" />} loading={logoutState.isLoading} onClick={() => {
+              if (draftChanged.current) setConfirmLogout(true);
+              else void signOut();
+            }}>退出登录</Button>
+          </Space>
+        </Layout.Header>
+        <Layout.Content className="eltd-content">
+          <Typography.Title level={2} className="eltd-page-title">{selected?.text ?? title}</Typography.Title>
+          {jobs && <nav aria-label="作业类型" className="eltd-job-nav">
             <Space wrap>
               {canPublish && <Link to="/admin/jobs" aria-current={jobs === 'publish' ? 'page' : undefined}>计划下发</Link>}
               {canImport && <Link to="/admin/jobs/imports" aria-current={jobs === 'import' ? 'page' : undefined}>员工导入</Link>}
@@ -96,8 +133,8 @@ export function Workspace({ title, learning = false, review = false, workbench =
             onCancel={() => { if (!logoutState.isLoading) setConfirmLogout(false); }}>
             <Typography.Text>退出后，当前表单中未保存的内容将丢失。</Typography.Text>
           </Modal>
-        </Space>
-      </Layout.Content>
+        </Layout.Content>
+      </Layout>
     </Layout>
   );
 }

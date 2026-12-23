@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Form, Input, Layout } from 'antd';
+import { AppstoreOutlined, ArrowRightOutlined, BookOutlined, CheckCircleOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
+import { Alert, Button, Form, Input, Typography } from 'antd';
 import { useNavigate } from 'react-router-dom';
 import { useLoginMutation } from '../api';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
@@ -18,19 +19,38 @@ export function Login() {
   const message = state.error && 'message' in state.error ? state.error.message : '登录失败';
 
   return (
-    <Layout style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 16 }}>
-      <Card title="登录 ELTD" style={{ width: 'min(100%, 400px)' }}>
-        <Form layout="vertical" onFinish={submit}>
-          <Form.Item label="用户名" name="username" rules={[{ required: true }]}>
-            <Input autoComplete="username" maxLength={64} />
-          </Form.Item>
-          <Form.Item label="密码" name="password" rules={[{ required: true }]}>
-            <Input.Password autoComplete="current-password" maxLength={128} />
-          </Form.Item>
-          {state.isError && <Alert type="error" showIcon title={message} style={{ marginBottom: 16 }} />}
-          <Button type="primary" htmlType="submit" loading={state.isLoading} block>登录</Button>
-        </Form>
-      </Card>
-    </Layout>
+    <main className="eltd-login">
+      <section className="eltd-login-brand" aria-label="ELTD 企业培训平台">
+        <div className="eltd-brand"><span className="eltd-brand-icon"><AppstoreOutlined aria-hidden="true" /></span> ELTD</div>
+        <div className="eltd-login-intro">
+          <h1>企业培训<br />管理平台</h1>
+        </div>
+        <div className="eltd-login-art" aria-hidden="true">
+          <div className="eltd-art-sheet eltd-art-sheet-back" />
+          <div className="eltd-art-sheet eltd-art-sheet-front">
+            <span className="eltd-art-book"><BookOutlined /></span>
+            <span className="eltd-art-bar" />
+            <span className="eltd-art-bar eltd-art-bar-short" />
+            <span className="eltd-art-check"><CheckCircleOutlined /></span>
+          </div>
+        </div>
+      </section>
+      <section className="eltd-login-main" aria-labelledby="eltd-login-title">
+        <div className="eltd-login-form">
+          <Typography.Title id="eltd-login-title" level={2}>登录工作台</Typography.Title>
+          <Form layout="vertical" onFinish={submit} size="large" requiredMark={false}>
+            <Form.Item label="用户名" name="username" rules={[{ required: true }]}>
+              <Input prefix={<UserOutlined />} autoComplete="username" maxLength={64} placeholder="输入用户名" />
+            </Form.Item>
+            <Form.Item label="密码" name="password" rules={[{ required: true }]}>
+              <Input.Password prefix={<LockOutlined />} autoComplete="current-password" maxLength={128} placeholder="输入密码" />
+            </Form.Item>
+            {state.isError && <Alert type="error" showIcon title={message} style={{ marginBottom: 16 }} />}
+            <Button type="primary" htmlType="submit" loading={state.isLoading} block icon={<ArrowRightOutlined aria-hidden="true" />}
+              iconPlacement="end">登录</Button>
+          </Form>
+        </div>
+      </section>
+    </main>
   );
 }

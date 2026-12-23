@@ -1,4 +1,5 @@
-import { Button, Card, Pagination, Space, Statistic, Table, Typography } from 'antd';
+import { ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined, FolderOutlined, ReloadOutlined } from '@ant-design/icons';
+import { Button, Flex, Pagination, Skeleton, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
@@ -30,23 +31,31 @@ function WorkbenchView({ section, params }: { section?: string; params: URLSearc
   const expired = useWorkbenchExpiredReviewsQuery({ page, ...filters }, { ...polling, skip: !showExpired });
   const closures = useWorkbenchClosuresQuery({ page, ...filters }, { ...polling, skip: !showClosures });
   const cards = [
-    { key: 'pendingApprovals', label: '待审批计划', href: '/admin/plans/approvals', visible: approve },
-    { key: 'pendingReviews', label: '待审核实践', href: '/admin/reviews', visible: review },
-    { key: 'expiredReviews', label: '审核已截止', href: '/workbench/expired-reviews', visible: review || manage },
-    { key: 'pendingClosures', label: '待关闭计划', href: '/workbench/closures', visible: close },
+    { key: 'pendingApprovals', label: '待审批计划', href: '/admin/plans/approvals', visible: approve, icon: AuditOutlined },
+    { key: 'pendingReviews', label: '待审核实践', href: '/admin/reviews', visible: review, icon: FileDoneOutlined },
+    { key: 'expiredReviews', label: '审核已截止', href: '/workbench/expired-reviews', visible: review || manage, icon: ClockCircleOutlined },
+    { key: 'pendingClosures', label: '待关闭计划', href: '/workbench/closures', visible: close, icon: FolderOutlined },
   ] as const;
 
   if (!section) return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space wrap>
-      <Button onClick={todos.refetch} loading={todos.isFetching}>刷新待办</Button>
-      {!todos.error && todos.currentData && <Typography.Text type="secondary">统计时间 {timeLabel(todos.currentData.asOf)}</Typography.Text>}
-    </Space>
-    <PlanScopeFilters />
+    <div className="eltd-workbench-toolbar">
+      <Flex align="center" justify="space-between" wrap="wrap" gap="small">
+        <Space wrap>
+          <PlanScopeFilters />
+          {!todos.error && todos.currentData && <Typography.Text type="secondary">统计时间 {timeLabel(todos.currentData.asOf)}</Typography.Text>}
+        </Space>
+        <Button icon={<ReloadOutlined aria-hidden="true" />} onClick={todos.refetch} loading={todos.isFetching}>刷新待办</Button>
+      </Flex>
+    </div>
     <QueryError error={todos.error} />
-    <Space wrap size="middle">
-      {!todos.error && todos.currentData && cards.filter(({ visible }) => visible).map(({ key, label, href }) =>
-        <Card key={key} size="small"><Statistic title={<Link to={href + suffix}>{label}</Link>} value={todos.currentData![key]} /></Card>)}
-    </Space>
+    {todos.isFetching && !todos.currentData && <Skeleton active paragraph={{ rows: 2 }} />}
+    {!todos.error && todos.currentData && <section className="eltd-workbench-metrics" aria-label="待办分类">
+      {cards.filter(({ visible }) => visible).map(({ key, label, href, icon: Icon }) =>
+        <Link key={key} className="eltd-metric" to={href + suffix}>
+          <span className="eltd-metric-icon"><Icon aria-hidden="true" /></span><ArrowRightOutlined aria-hidden="true" />
+          <span>{label}</span><strong>{todos.currentData![key]}</strong>
+        </Link>)}
+    </section>}
   </Space>;
 
   const query = showClosures ? closures : expired;
