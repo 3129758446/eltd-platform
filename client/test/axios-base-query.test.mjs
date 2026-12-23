@@ -26,13 +26,17 @@ test('解包成功响应并将同一个取消信号传给 Axios', async () => {
   assert.deepEqual(await query({ url: '/health/ready' }, api, {}), { data: { status: 'UP' } });
 });
 
-test('并发 401 共享一次刷新并分别重放查询', async () => {
+test('T11 的 20 个并发 401 共享一次刷新并分别重放查询', async () => {
   let token = 'old';
+  let denied = 0;
   let refreshes = 0;
   let succeeded = 0;
   const query = createAxiosBaseQuery(axios.create({
     adapter: async (config) => {
-      if (config.headers.get('Authorization') === 'Bearer old') throw deny(config);
+      if (config.headers.get('Authorization') === 'Bearer old') {
+        denied += 1;
+        throw deny(config);
+      }
       assert.equal(config.headers.get('Authorization'), 'Bearer new');
       succeeded += 1;
       return { data: envelope(null) };
@@ -47,13 +51,12 @@ test('并发 401 共享一次刷新并分别重放查询', async () => {
     },
   });
 
-  const results = await Promise.all([
-    query({ url: '/api/v1/one' }, context(), {}),
-    query({ url: '/api/v1/two' }, context(), {}),
-  ]);
-  assert.deepEqual(results, [{ data: null }, { data: null }]);
+  const results = await Promise.all(Array.from({ length: 20 }, (_, index) =>
+    query({ url: '/api/v1/items/' + index }, context(), {})));
+  assert.deepEqual(results, Array.from({ length: 20 }, () => ({ data: null })));
+  assert.equal(denied, 20);
   assert.equal(refreshes, 1);
-  assert.equal(succeeded, 2);
+  assert.equal(succeeded, 20);
 });
 
 test('无幂等标识的写请求和明确跳过刷新的请求保留原始错误', async () => {
@@ -143,6 +146,43 @@ test('旧标签收到不同账号的续期结果时中止写请求', async () =>
     assert.equal(eltdSession.getAccessToken(), null);
     assert.equal(writes, 0);
   } finally {
+    eltdHttp.defaults.adapter = adapter;
+    eltdSession.endTransition(null);
+  }
+});
+
+test('T11 退出期间已经在途的续期不会恢复会话或重放查询', async () => {
+  const adapter = eltdHttp.defaults.adapter;
+  const first = { accessToken: 'logout-test-token', expiresIn: 900, user: { id: 'logout-test-account' } };
+  const refreshStarted = Promise.withResolvers();
+  const refreshResponse = Promise.withResolvers();
+  let sent = 0;
+  eltdSession.endTransition(first);
+  try {
+    eltdHttp.defaults.adapter = async (config) => {
+      assert.equal(config.url, '/api/v1/auth/refresh');
+      refreshStarted.resolve();
+      await refreshResponse.promise;
+      return { data: envelope({ ...first, accessToken: 'late-refresh-token' }) };
+    };
+    const query = createAxiosBaseQuery(axios.create({
+      adapter: async (config) => {
+        sent += 1;
+        throw deny(config);
+      },
+    }), eltdSession);
+    const request = query({ url: '/api/v1/employees' }, context(), {});
+    await refreshStarted.promise;
+    const logout = eltdSession.beginTransition();
+    refreshResponse.resolve();
+    await logout;
+    eltdSession.endTransition(null);
+    assert.equal((await request).error?.reason, 'SESSION_CHANGED');
+    assert.equal(eltdSession.getAccessToken(), null);
+    assert.equal(eltdSession.expectedAccount(), null);
+    assert.equal(sent, 1);
+  } finally {
+    refreshResponse.resolve();
     eltdHttp.defaults.adapter = adapter;
     eltdSession.endTransition(null);
   }

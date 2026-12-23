@@ -1919,8 +1919,12 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     }
     await unpublish(resource.id).send({ revision: 3, reason: '课程更新' }).expect(200);
     const decide = () => authPost(url + '/approve', approverOnly).send({ revision: 7 });
-    const responses = await Promise.all([decide(), decide()]);
-    expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
+    const responses = await Promise.all(Array.from({ length: 20 }, () => decide()));
+    expect(responses.map(({ status }) => status).sort()).toEqual([200, ...Array<number>(19).fill(409)]);
+    await authGet(url).expect(200).expect(({ body }) => {
+      expect(body.data).toMatchObject({ status: 'APPROVED', revision: 8 });
+      expect(body.data.approvals.filter(({ action }: { action: string }) => action === 'APPROVE')).toHaveLength(1);
+    });
     await authPost(url + '/withdraw').send({ revision: 8, reason: '修订计划' }).expect(200);
     await submit(9, await previewFor(9)).expect(409).expect(({ body }) => expect(body.data.reason).toBe('RESOURCE_UNAVAILABLE'));
     await db!.query("UPDATE training_plans SET status='PENDING', submitted_revision=7, due_at=UTC_TIMESTAMP(3), review_until=UTC_TIMESTAMP(3) WHERE id = ?", [plan.id]);
@@ -2478,4 +2482,48 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       worker.onModuleInit();
     }
   }, 150_000);
+
+  (redisTestUrl && process.env.ELTD_M3_ACCEPTANCE === 'true' ? it : it.skip)(
+    'T10 reconciles a 5000-row employee import and rejects a workbook over capacity', async () => {
+      const department = randomUUID(), position = randomUUID();
+      await db!.query('INSERT INTO departments (id,name) VALUES (?,?)', [department, 'T10 导入部门']);
+      await db!.query('INSERT INTO positions (id,code,name) VALUES (?,?,?)', [position, 'T10-IMPORT', 'T10 导入岗位']);
+      const book = new Workbook();
+      const sheet = book.addWorksheet(importSheet);
+      sheet.addRow(importHeader);
+      for (let i = 1; i <= 4998; i++) sheet.addRow(['T10-' + i, '模拟员工 ' + i, department, position]);
+      sheet.addRow(['T10-1', '重复员工', department, position]);
+      sheet.addRow(['T10-INVALID', '无效岗位', department, 'not-a-uuid']);
+      const endpoint = '/api/v1/jobs/employee-import';
+      const upload = (bytes: Buffer) => authPost('/api/v1/files', employeeImporter).field('purpose', 'EMPLOYEE_IMPORT')
+        .attach('file', bytes, { filename: 't10.xlsx', contentType: workbookMime });
+      const fileId = (await upload(Buffer.from(await book.xlsx.writeBuffer())).expect(201)).body.data.id;
+      sheet.addRow(['T10-EXTRA', '额外员工', department, position]);
+      await upload(Buffer.from(await book.xlsx.writeBuffer())).expect(422)
+        .expect(({ body }) => expect(body.data.reason).toBe('IMPORT_INVALID_WORKBOOK'));
+
+      const { jobId } = (await authPost(endpoint, employeeImporter).set('Idempotency-Key', randomUUID())
+        .send({ fileId }).expect(202)).body.data;
+      let job: { status: string; errorFileId: string } | undefined;
+      const until = Date.now() + 90_000;
+      while (Date.now() < until) {
+        job = (await authGet(endpoint + '/' + jobId, employeeImporter).expect(200)).body.data;
+        if (job && ['SUCCEEDED', 'PARTIAL_SUCCESS', 'FAILED'].includes(job.status)) break;
+        await new Promise((resolve) => setTimeout(resolve, 350));
+      }
+      expect(job).toMatchObject({ status: 'PARTIAL_SUCCESS', expectedCount: 5000, successCount: 4998, failedCount: 2 });
+      const [{ employees }] = await db!.query('SELECT COUNT(*) AS employees FROM employees WHERE dept_id=?', [department]);
+      expect(Number(employees)).toBe(4998);
+      const [{ total, uniqueRows }] = await db!.query('SELECT COUNT(*) AS total,COUNT(DISTINCT item_key) AS uniqueRows FROM job_items WHERE job_id=?', [jobId]);
+      expect([Number(total), Number(uniqueRows)]).toEqual([5000, 5000]);
+      const reportPath = '/api/v1/files/' + job?.errorFileId + '/download';
+      await authGet(reportPath, otherImporter).expect(404);
+      const { body } = await authGet(reportPath, employeeImporter).expect(200);
+      const report = new Workbook();
+      await report.xlsx.read(Readable.from([body]));
+      const rows = report.getWorksheet('失败明细');
+      expect([rows?.getRow(2).getCell(1).text, rows?.getRow(3).getCell(1).text]).toEqual(['5000', '5001']);
+      expect([rows?.getRow(2).getCell(6).value, rows?.getRow(3).getCell(6).value])
+        .toEqual(['工号已存在', '工号、姓名、部门或岗位格式不正确']);
+    }, 120_000);
 });

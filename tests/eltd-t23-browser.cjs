@@ -220,6 +220,33 @@ async function verifyFrozenPlanTaskEstimate(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyImportProgressAfterReload(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const id = 'm41-import';
+  let successCount = 25;
+  let writes = 0;
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path !== '/api/v1/jobs/employee-import/' + id || request.method() !== 'GET') return;
+      const finished = successCount === 49;
+      return send({ id, type: 'EMPLOYEE_IMPORT', requesterName: user.displayName, fileName: 'm41.xlsx', attempt: 1,
+        status: finished ? 'PARTIAL_SUCCESS' : 'RUNNING', expectedCount: 50, successCount, failedCount: finished ? 1 : 0,
+        failureReason: null, createdAt: iso(now), finishedAt: finished ? iso(cutoff) : null,
+        retryable: false, errorFileId: finished ? 'm41-report' : null });
+    }, () => { writes++; }, { ...user, permissionCodes: ['employee:manage'] });
+    await page.goto(origin + '/admin/jobs/imports/' + id);
+    await page.getByText('导入中', { exact: true }).waitFor();
+    await page.getByText('25', { exact: true }).waitFor();
+    successCount = 49;
+    await page.reload();
+    await page.getByText('部分成功', { exact: true }).waitFor();
+    await page.getByText('49', { exact: true }).waitFor();
+    await page.getByRole('button', { name: '员工导入失败明细.xlsx', exact: false }).waitFor();
+    assert.equal(writes, 0);
+  } finally { await page.close(); }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -271,7 +298,8 @@ async function run() {
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);
-    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course toolbar and confirmations.');
+    await verifyImportProgressAfterReload(browser, origin);
+    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations and import progress recovery.');
   } finally { await browser.close(); }
 }
 
