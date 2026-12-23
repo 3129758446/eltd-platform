@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-# 作用：容器只负责准备上传文件目录，业务数据存储在 MySQL。
-mkdir -p "${DATA_ROOT:-/app/data}"
+# 新建 ELTD 私有文件目录，业务数据仍存储在 MySQL。
+mkdir -p "${ELTD_FILE_DIR:-/app/files}"
 
 exec "$@"

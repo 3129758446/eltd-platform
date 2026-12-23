@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { setImmediate as flush } from 'node:timers/promises';
 import { test } from 'node:test';
 import { configureStore } from '@reduxjs/toolkit';
-import { createTemplateEditorSaving } from '../src/eltd/training/template-editor-saving.ts';
-import { editorActions as actions, selectEditor, templateEditorReducer, toDraft, validateDraft } from '../src/eltd/training/template-editor-state.ts';
+import { createTemplateEditorSaving } from '../src/training/template-editor-saving.ts';
+import { editorActions as actions, selectEditor, templateEditorReducer, toDraft, validateDraft } from '../src/training/template-editor-state.ts';
 
 const task = (id) => ({ id, title: id, type: 'PRACTICE', instructions: '说明', acceptanceCriteria: '条件', sortOrder: 1 });
 const version = () => ({ id: 'version', templateId: 'template', name: '模板', description: '', positionId: null,

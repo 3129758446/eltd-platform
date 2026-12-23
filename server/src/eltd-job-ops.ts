@@ -3,8 +3,8 @@ import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
 import { parseArgs } from 'node:util';
 import { EntityManager } from 'typeorm';
-import { createEltdDataSource, loadEltdEnv } from './eltd/database/config';
-import { Dispatch, dispatchId, publishConnection, queueName } from './eltd/training/publish-queue';
+import { createEltdDataSource, loadEltdEnv } from './database/config';
+import { Dispatch, dispatchId, publishConnection, queueName } from './training/publish-queue';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type State = Dispatch & { status: string; planStatus: string; dueAt: Date; expired: number; revision: number;

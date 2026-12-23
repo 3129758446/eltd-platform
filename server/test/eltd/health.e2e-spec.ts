@@ -2,10 +2,10 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { createEltdDataSource } from '../../src/eltd/database/config';
-import { EltdDatabaseService } from '../../src/eltd/database/eltd-database.service';
-import { EltdModule } from '../../src/eltd/eltd.module';
-import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
+import { createEltdDataSource } from '../../src/database/config';
+import { EltdDatabaseService } from '../../src/database/eltd-database.service';
+import { EltdModule } from '../../src/eltd.module';
+import { ELTD_AUTH_CONFIG } from '../../src/auth/auth.config';
 
 const config = {
   ELTD_MYSQL_HOST: '127.0.0.1',

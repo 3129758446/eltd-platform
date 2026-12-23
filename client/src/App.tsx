@@ -1,17 +1,7 @@
-import { ConfigProvider, App as AntdApp } from 'antd';
+import { ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { AppRouterProvider } from './router';
-import 'antd/dist/reset.css';
-import './style/base.css';
+import { EltdRoutes } from './app/routes';
 
-function App() {
-  return (
-    <ConfigProvider locale={zhCN}>
-      <AntdApp>
-        <AppRouterProvider />
-      </AntdApp>
-    </ConfigProvider>
-  );
+export function EltdApp() {
+  return <ConfigProvider locale={zhCN}><EltdRoutes /></ConfigProvider>;
 }
-
-export default App;

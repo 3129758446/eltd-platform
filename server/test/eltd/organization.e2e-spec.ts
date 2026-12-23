@@ -1,16 +1,16 @@
-import '../../src/config/load-env';
+import './load-test-env';
 import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import mysql from 'mysql2/promise';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
-import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
-import { hashPassword } from '../../src/eltd/auth/password';
-import { createEltdDataSource } from '../../src/eltd/database/config';
-import { CreateEltdAuth1797501000000 } from '../../src/eltd/database/migrations/1797501000000-create-eltd-auth';
-import { CreateEltdOrganization1797502000000 } from '../../src/eltd/database/migrations/1797502000000-create-eltd-organization';
-import { EltdModule } from '../../src/eltd/eltd.module';
+import { ELTD_AUTH_CONFIG } from '../../src/auth/auth.config';
+import { hashPassword } from '../../src/auth/password';
+import { createEltdDataSource } from '../../src/database/config';
+import { CreateEltdAuth1797501000000 } from '../../src/database/migrations/1797501000000-create-eltd-auth';
+import { CreateEltdOrganization1797502000000 } from '../../src/database/migrations/1797502000000-create-eltd-organization';
+import { EltdModule } from '../../src/eltd.module';
 
 const origin = 'http://127.0.0.1:5174';
 const password = 'organization-fixture-2026';

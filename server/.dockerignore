@@ -6,7 +6,7 @@ coverage
 .env
 .env.*
 data
+.eltd-files
 docs
 npm-debug.log
 Dockerfile
-docker-compose.nest.yml

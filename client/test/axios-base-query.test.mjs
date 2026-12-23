@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import axios, { AxiosError } from 'axios';
-import { createAxiosBaseQuery } from '../src/eltd/api/axios-base-query.ts';
-import { eltdHttp, eltdSession } from '../src/eltd/api/session.ts';
+import { createAxiosBaseQuery } from '../src/api/axios-base-query.ts';
+import { eltdHttp, eltdSession } from '../src/api/session.ts';
 
 const context = (signal = new AbortController().signal) => ({ signal });
 const envelope = (data) => ({ code: 0, msg: 'success', requestId: 'test', data });

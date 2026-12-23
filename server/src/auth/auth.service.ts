@@ -1,230 +1,232 @@
-// 文件作用：认证业务服务，负责账号密码登录、JWT 签发、当前用户查询和密码修改。
-import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import bcrypt from 'bcryptjs';
+import { Inject, Injectable } from '@nestjs/common';
+import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import { DataSource, EntityManager, MoreThan, Repository } from 'typeorm';
-import { fail } from '../common/api.exception';
-import { RefreshTokenEntity, UserEntity } from '../database/entities';
-import { PermissionService } from '../permissions/permission.service';
-import { JWT_SECRET } from './auth.guard';
-import { ChangePasswordDto, LoginDto } from './dto/auth.dto';
+import { EntityManager } from 'typeorm';
+import { EltdDatabaseService } from '../database/eltd-database.service';
+import { ACCESS_TTL, ELTD_AUTH_CONFIG, EltdAuthConfig, REFRESH_TTL_MS } from './auth.config';
+import { apiError } from './auth.errors';
+import { digest, hashPassword, matchesPassword } from './password';
 
-// Access Token 短期有效，泄露后的可利用窗口最多 15 分钟。
-const ACCESS_TOKEN_TTL = '15m';
-// Refresh Token 每次使用续期，但连续闲置超过 24 小时即失效。
-const REFRESH_IDLE_MS = 24 * 60 * 60 * 1000;
-// 无论是否持续使用，单个登录会话最长不超过 7 天。
-const REFRESH_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000;
+interface Account {
+  id: string;
+  username: string;
+  display_name: string;
+  password_hash: string;
+  status: 'ACTIVE' | 'INACTIVE';
+}
 
-export type SessionResult = {
-  token: string;
-  user: Omit<UserEntity, 'password'> & { permissions: string[] };
-  refreshToken: string;
-  refreshExpiresAt: Date;
-};
+interface RefreshRow {
+  id: string;
+  user_id: string;
+  family_id: string;
+  status: 'ACTIVE' | 'ROTATED' | 'REVOKED';
+  expires_at: Date;
+}
+
+const dummyHash = '$2a$12$C6UzMDM.H6dfI/f/IKcEe.bQj9BVMJzGQpnRD5sF5ChAJCI7Y2v9a';
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const accessIssuer = 'eltd';
+const accessAudience = 'eltd-api';
 
 @Injectable()
-export class AuthService {
+export class EltdAuthService {
   constructor(
-    @InjectRepository(UserEntity)
-    private readonly userRepository: Repository<UserEntity>,
-    @InjectRepository(RefreshTokenEntity)
-    private readonly refreshTokenRepository: Repository<RefreshTokenEntity>,
-    private readonly permissionService: PermissionService,
-    private readonly dataSource: DataSource,
+    private readonly database: EltdDatabaseService,
+    @Inject(ELTD_AUTH_CONFIG) private readonly config: EltdAuthConfig,
   ) {}
 
-  // 作用：完成账号密码登录，签发 JWT，并返回前端初始化菜单/路由/按钮所需的权限集合。
+  async login(username: string, password: string) {
+    const db = await this.database.initialize();
+    const [candidate]: Account[] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
+    const matches = await matchesPassword(password, candidate?.password_hash ?? dummyHash);
+    if (!candidate || !matches || candidate.status !== 'ACTIVE') {
+      throw apiError(401, 'UNAUTHENTICATED', '用户名或密码错误');
+    }
 
-  async login(body: LoginDto) {
-    const { username, password } = body;
-    if (!username || !password) fail(400, '请输入用户名和密码');
-
-    const user = await this.userRepository.findOneBy({ username });
-    if (!user) fail(401, '用户名或密码错误');
-    if (!bcrypt.compareSync(password, String(user.password))) fail(401, '用户名或密码错误');
-
-    return this.createSession(user);
+    const session = await db.transaction(async (tx) => {
+      const account = await this.lockAccount(tx, candidate.id);
+      if (!account || account.status !== 'ACTIVE' || account.password_hash !== candidate.password_hash
+        || await this.hasInactiveEmployee(tx, account.id)) return null;
+      const familyId = randomUUID();
+      const now = new Date();
+      const expiresAt = new Date(now.getTime() + REFRESH_TTL_MS);
+      const refresh = await this.createRefresh(tx, account.id, familyId, now, expiresAt);
+      return this.session(tx, account, familyId, refresh.token, expiresAt);
+    });
+    if (!session) throw apiError(401, 'UNAUTHENTICATED', '账号状态已变化，请重新登录');
+    return session;
   }
 
-  async refresh(refreshToken: string): Promise<SessionResult> {
-    // 数据库仅保存摘要；原始 Refresh Token 只存在于 HttpOnly Cookie 中。
-    const tokenHash = hashRefreshToken(refreshToken);
-    const now = new Date();
-    const nextRefreshToken = createRefreshToken();
-    const nextTokenId = randomUUID();
-    const refreshState: { result?: { userId: number; tokenId: string; refreshExpiresAt: Date } } = {};
-    let replayedFamilyId: string | null = null;
+  // 持锁轮换刷新会话。检测到旧令牌被重用时，撤销所属会话族。
+  async refresh(token: string, expectedUserId?: string) {
+    const db = await this.database.initialize();
+    const tokenHash = tokenPattern.test(token) ? digest(token) : null;
+    const [reference]: Pick<RefreshRow, 'user_id'>[] = tokenHash
+      ? await db.query('SELECT user_id FROM refresh_tokens WHERE token_hash = ?', [tokenHash]) : [];
+    if (!reference) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    this.requireExpectedUser(reference.user_id, expectedUserId);
 
-    await this.dataSource.transaction(async (manager) => {
-      // 行锁保证同一个旧 Token 只能被成功轮换一次，避免并发刷新产生多个有效后继令牌。
-      const current = await manager.getRepository(RefreshTokenEntity)
-        .createQueryBuilder('refreshToken')
-        .setLock('pessimistic_write')
-        .where('refreshToken.token_hash = :tokenHash', { tokenHash })
-        .getOne();
-      if (!current) return;
-
-      if (current.status !== 'active') {
-        // 已轮换或已撤销的令牌再次出现视为重放，撤销整条设备会话链。
-        replayedFamilyId = current.family_id;
-        await this.revokeFamily(manager, current.family_id, now);
-        return;
+    const result = await db.transaction(async (tx) => {
+      // 认证写入按账号行串行化，轮换、登出及改密使用相同锁顺序。
+      const account = await this.lockAccount(tx, reference.user_id);
+      const [current]: RefreshRow[] = await tx.query(
+        'SELECT * FROM refresh_tokens WHERE token_hash = ? FOR UPDATE', [tokenHash],
+      );
+      if (!account || !current) return null;
+      const now = new Date();
+      if (current.status === 'ROTATED' || account.status !== 'ACTIVE' || await this.hasInactiveEmployee(tx, account.id)) {
+        await this.revokeFamily(tx, current.family_id, now);
+        return null;
       }
+      if (current.status !== 'ACTIVE' || current.expires_at <= now) return null;
+      const next = await this.createRefresh(tx, account.id, current.family_id, now, current.expires_at);
+      await tx.query("UPDATE refresh_tokens SET status = 'ROTATED', replaced_by_id = ? WHERE id = ?", [next.id, current.id]);
+      return this.session(tx, account, current.family_id, next.token, current.expires_at);
+    });
+    if (!result) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    return result;
+  }
 
-      if (current.idle_expires_at <= now || current.absolute_expires_at <= now) {
-        await manager.update(RefreshTokenEntity, { id: current.id }, { status: 'revoked', revoked_at: now });
-        return;
+  async logout(token: string, expectedUserId?: string) {
+    if (!tokenPattern.test(token)) return;
+    const db = await this.database.initialize();
+    const [current]: RefreshRow[] = await db.query('SELECT * FROM refresh_tokens WHERE token_hash = ?', [digest(token)]);
+    if (!current) return;
+    this.requireExpectedUser(current.user_id, expectedUserId);
+    await db.transaction(async (tx) => {
+      await this.lockAccount(tx, current.user_id);
+      await this.revokeFamily(tx, current.family_id, new Date());
+    });
+  }
+
+  private requireExpectedUser(actualUserId: string, expectedUserId?: string) {
+    if (expectedUserId !== undefined && actualUserId !== expectedUserId) {
+      throw apiError(401, 'SESSION_CHANGED', '浏览器账号已切换，请重新登录');
+    }
+  }
+
+  async me(authorization?: string, manager?: EntityManager) {
+    const actor = this.accessClaims(authorization);
+    const tx = manager ?? (await this.database.initialize()).manager;
+    return this.publicUser(tx, await this.activeAccount(actor, tx));
+  }
+
+  async authenticatedUserId(authorization: string | undefined, manager: EntityManager) {
+    return (await this.activeAccount(this.accessClaims(authorization), manager)).id;
+  }
+
+  private async activeAccount(actor: { userId: string; familyId: string }, tx: EntityManager) {
+    const [account]: Account[] = await tx.query(
+      `SELECT u.* FROM users u
+       WHERE u.id = ? AND u.status = 'ACTIVE'
+       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id AND e.status = 'INACTIVE')
+       AND EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.user_id = u.id AND t.family_id = ?
+                   AND t.status = 'ACTIVE' AND t.expires_at > UTC_TIMESTAMP(3))`,
+      [actor.userId, actor.familyId],
+    );
+    if (!account) throw apiError(401, 'SESSION_REVOKED', '请重新登录');
+    return account;
+  }
+
+  async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string, refreshToken: string) {
+    const actor = this.accessClaims(authorization);
+    const db = await this.database.initialize();
+    const passwordHash = await hashPassword(newPassword);
+    return db.transaction(async (tx) => {
+      const account = await this.lockAccount(tx, actor.userId);
+      const [session]: { id: string }[] = await tx.query(
+        "SELECT id FROM refresh_tokens WHERE user_id = ? AND family_id = ? AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(3)",
+        [actor.userId, actor.familyId],
+      );
+      if (!account || account.status !== 'ACTIVE' || !session || await this.hasInactiveEmployee(tx, actor.userId)) {
+        throw apiError(401, 'SESSION_REVOKED', '请重新登录');
       }
-
-      // 闲置续期不能突破创建时确定的 7 天最大会话期限。
-      const nextIdleExpiry = new Date(Math.min(now.getTime() + REFRESH_IDLE_MS, current.absolute_expires_at.getTime()));
-      const next = manager.create(RefreshTokenEntity, {
-        id: nextTokenId,
-        user_id: current.user_id,
-        family_id: current.family_id,
-        token_hash: hashRefreshToken(nextRefreshToken),
-        status: 'active',
-        last_used_at: now,
-        idle_expires_at: nextIdleExpiry,
-        absolute_expires_at: current.absolute_expires_at,
-        rotated_at: null,
-        revoked_at: null,
-        replaced_by_id: null,
-      });
-      // 先写入后继令牌，再将旧令牌标记为已轮换，保留完整轮换链路。
-      await manager.save(next);
-      await manager.update(RefreshTokenEntity, { id: current.id }, {
-        status: 'rotated',
-        last_used_at: now,
-        rotated_at: now,
-        replaced_by_id: nextTokenId,
-      });
-      refreshState.result = { userId: current.user_id, tokenId: nextTokenId, refreshExpiresAt: nextIdleExpiry };
-    });
-
-    if (replayedFamilyId) fail(401, '登录会话已失效，请重新登录');
-    const result = refreshState.result;
-    if (!result) fail(401, '刷新令牌无效或已过期');
-    const user = await this.userRepository.findOneBy({ id: result.userId });
-    if (!user) fail(401, '用户不存在');
-    return this.buildSessionResult(user, result.tokenId, nextRefreshToken, result.refreshExpiresAt);
-  }
-
-  async logout(refreshToken: string | undefined) {
-    if (!refreshToken) return;
-    const token = await this.refreshTokenRepository.findOneBy({ token_hash: hashRefreshToken(refreshToken) });
-    if (!token) return;
-    // 当前设备退出时撤销该 Refresh Token 家族，已签发的 Access Token 也会被 Guard 拒绝。
-    await this.revokeFamily(this.dataSource.manager, token.family_id, new Date());
-  }
-
-  async logoutAll(userId: number) {
-    // 用于“退出全部设备”和改密码：撤销用户的所有活跃会话。
-    await this.dataSource.manager.update(RefreshTokenEntity, { user_id: userId, status: 'active' }, {
-      status: 'revoked',
-      revoked_at: new Date(),
+      if (!await matchesPassword(oldPassword, account.password_hash)) {
+        throw apiError(422, 'VALIDATION_FAILED', '原密码不正确');
+      }
+      await tx.query('UPDATE users SET password_hash = ?, authz_revision = authz_revision + 1 WHERE id = ?', [passwordHash, account.id]);
+      await tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE user_id = ? AND status = 'ACTIVE'", [new Date(), account.id]);
+      if (!tokenPattern.test(refreshToken)) return false;
+      const [ownedCookie] = await tx.query('SELECT id FROM refresh_tokens WHERE user_id = ? AND token_hash = ?', [account.id, digest(refreshToken)]);
+      return Boolean(ownedCookie);
     });
   }
 
-  // 作用：根据已通过 Guard 验证的用户 ID 查询最新用户信息和权限。
+  private accessClaims(authorization?: string) {
+    const token = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
+    if (token) {
+      try {
+        const payload = jwt.verify(token, this.config.secret, {
+          algorithms: ['HS256'], issuer: accessIssuer, audience: accessAudience,
+        });
+        if (typeof payload === 'object' && typeof payload.sub === 'string' && typeof payload.sid === 'string') {
+          return { userId: payload.sub, familyId: payload.sid as string };
+        }
+      } catch {
+        // 统一返回未认证；无需向客户端返回签名或时钟细节。
+      }
+    }
+    throw apiError(401, 'UNAUTHENTICATED', '请重新登录');
+  }
 
-  async getCurrentUser(userId: number) {
-    const user = await this.userRepository.findOneBy({ id: userId });
-    if (!user) fail(404, '用户不存在');
-    const { password: _, ...userInfo } = user;
+  private async lockAccount(tx: EntityManager, id: string) {
+    const [account]: Account[] = await tx.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [id]);
+    return account;
+  }
+
+  private revokeFamily(tx: EntityManager, familyId: string, now: Date) {
+    return tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE family_id = ? AND status = 'ACTIVE'", [now, familyId]);
+  }
+
+  private async hasInactiveEmployee(tx: EntityManager, userId: string) {
+    const [employee] = await tx.query("SELECT id FROM employees WHERE user_id = ? AND status = 'INACTIVE'", [userId]);
+    return Boolean(employee);
+  }
+
+  private async createRefresh(tx: EntityManager, userId: string, familyId: string, now: Date, expiresAt: Date) {
+    const id = randomUUID();
+    const token = randomBytes(32).toString('base64url');
+    await tx.query(
+      "INSERT INTO refresh_tokens (id, user_id, family_id, token_hash, status, issued_at, expires_at) VALUES (?, ?, ?, ?, 'ACTIVE', ?, ?)",
+      [id, userId, familyId, digest(token), now, expiresAt],
+    );
+    return { id, token };
+  }
+
+  private async session(tx: EntityManager, account: Account, familyId: string, refreshToken: string, expiresAt: Date) {
     return {
-      ...userInfo,
-      permissions: await this.permissionService.getEffectivePermissions(userInfo),
-    };
-  }
-
-  // 作用：只允许当前登录用户修改自己的密码，避免通过传入 userId 越权改密。
-
-  async changePassword(userId: number, body: ChangePasswordDto) {
-    const oldPassword = String(body?.oldPassword ?? '');
-    const newPassword = String(body?.newPassword ?? '');
-    if (!oldPassword || !newPassword) fail(400, '原密码和新密码不能为空');
-    if (newPassword.length < 6) fail(400, '新密码至少需要 6 位');
-
-    const user = await this.userRepository.findOneBy({ id: userId });
-    if (!user) fail(404, '用户不存在');
-    if (!bcrypt.compareSync(oldPassword, user.password)) fail(400, '原密码不正确');
-
-    await this.userRepository.update({ id: user.id }, { password: bcrypt.hashSync(newPassword, 10) });
-    // 修改密码后撤销所有设备会话，防止旧凭据继续使用。
-    await this.logoutAll(userId);
-  }
-
-  async isSessionActive(sessionId: string) {
-    // Guard 的在线会话校验：令牌即使尚未过期，也必须关联活跃且未超时的会话。
-    return this.refreshTokenRepository.exist({
-      where: {
-        id: sessionId,
-        status: 'active',
-        idle_expires_at: MoreThan(new Date()),
-        absolute_expires_at: MoreThan(new Date()),
-      },
-    });
-  }
-
-  private async createSession(user: UserEntity): Promise<SessionResult> {
-    const now = new Date();
-    const refreshExpiresAt = new Date(now.getTime() + REFRESH_IDLE_MS);
-    // 原始令牌只在本次响应中返回；数据库只持久化不可逆摘要。
-    const refreshToken = createRefreshToken();
-    const tokenId = randomUUID();
-    await this.refreshTokenRepository.save(this.refreshTokenRepository.create({
-      id: tokenId,
-      user_id: user.id,
-      family_id: randomUUID(),
-      token_hash: hashRefreshToken(refreshToken),
-      status: 'active',
-      last_used_at: now,
-      idle_expires_at: refreshExpiresAt,
-      absolute_expires_at: new Date(now.getTime() + REFRESH_ABSOLUTE_MS),
-      rotated_at: null,
-      revoked_at: null,
-      replaced_by_id: null,
-    }));
-    return this.buildSessionResult(user, tokenId, refreshToken, refreshExpiresAt);
-  }
-
-  private async buildSessionResult(user: UserEntity, sessionId: string, refreshToken: string, refreshExpiresAt: Date): Promise<SessionResult> {
-    const { password: _, ...userInfo } = user;
-    return {
-      token: jwt.sign(
-        // sessionId 将短期 JWT 关联到服务端会话，以支持即时失效。
-        { id: user.id, username: user.username, role: user.role, name: user.name, sessionId, type: 'access' },
-        process.env.JWT_SECRET || JWT_SECRET,
-        { expiresIn: ACCESS_TOKEN_TTL },
-      ),
-      user: {
-        ...userInfo,
-        permissions: await this.permissionService.getEffectivePermissions(userInfo),
-      },
+      accessToken: jwt.sign({ sid: familyId }, this.config.secret, {
+        algorithm: 'HS256', expiresIn: ACCESS_TTL, subject: account.id, issuer: accessIssuer, audience: accessAudience,
+      }),
+      expiresIn: ACCESS_TTL,
+      user: await this.publicUser(tx, account),
       refreshToken,
-      refreshExpiresAt,
+      expiresAt,
     };
   }
 
-  private async revokeFamily(manager: EntityManager, familyId: string, now: Date) {
-    // 一个轮换链对应一个设备会话；重放或退出时整链撤销。
-    await manager.update(RefreshTokenEntity, { family_id: familyId, status: 'active' }, {
-      status: 'revoked',
-      revoked_at: now,
-    });
+  private async publicUser(tx: EntityManager, account: Account) {
+    const grants: { roleCode: string; permissionCode: string | null; hasAllScope: number }[] = await tx.query(
+      `SELECT r.code AS roleCode, p.code AS permissionCode, (s.id IS NOT NULL) AS hasAllScope
+       FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
+       LEFT JOIN role_permissions rp ON rp.role_id = r.id
+       LEFT JOIN permissions p ON p.id = rp.permission_id
+       LEFT JOIN role_scopes s ON s.user_role_id = ur.id AND s.scope_key = 'ALL:'
+       WHERE ur.user_id = ? ORDER BY r.code, p.code`,
+      [account.id],
+    );
+    const [employee]: { id: string }[] = await tx.query(
+      "SELECT id FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [account.id],
+    );
+    return {
+      id: account.id,
+      username: account.username,
+      displayName: account.display_name,
+      employeeId: employee?.id ?? null,
+      roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
+      permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
+      globalPermissionCodes: [...new Set(grants.flatMap(({ permissionCode, hasAllScope }) =>
+        permissionCode && hasAllScope ? [permissionCode] : []))],
+    };
   }
-}
-
-function createRefreshToken() {
-  // 256 位随机值使用 URL 安全编码，适合直接写入 Cookie。
-  return randomBytes(32).toString('base64url');
-}
-
-function hashRefreshToken(token: string) {
-  // 泄露数据库时不能直接拿到可用的 Refresh Token。
-  return createHash('sha256').update(token).digest('hex');
 }

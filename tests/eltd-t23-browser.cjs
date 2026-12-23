@@ -4,7 +4,7 @@ const { readFile } = require('node:fs/promises');
 const { extname, resolve, sep } = require('node:path');
 const { chromium } = require(process.env.ELTD_PLAYWRIGHT_MODULE || 'playwright');
 
-const root = resolve(__dirname, '../client/eltd/dist');
+const root = resolve(__dirname, '../client/dist');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css' };
 const server = createServer(async (req, res) => {
   const path = new URL(req.url, 'http://localhost').pathname;

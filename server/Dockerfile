@@ -20,15 +20,14 @@ COPY package.json package-lock.json ./
 RUN npm config set registry https://registry.npmmirror.com/ && npm ci --omit=dev --legacy-peer-deps
 
 COPY --from=builder /app/dist ./dist
-COPY scripts ./scripts
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN sed -i 's/\r$//' ./docker-entrypoint.sh && chmod +x ./docker-entrypoint.sh
 
-ENV PORT=3000
-ENV DATA_ROOT=/app/data
-ENV SERVE_STATIC=false
+ENV ELTD_ADDRESS=0.0.0.0
+ENV ELTD_PORT=3001
+ENV ELTD_FILE_DIR=/app/files
 ENV NODE_ENV=production
-EXPOSE 3000
+EXPOSE 3001
 
 ENTRYPOINT ["./docker-entrypoint.sh"]
 CMD ["node", "dist/main.js"]

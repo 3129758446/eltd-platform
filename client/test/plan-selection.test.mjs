@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { availableStaffPage, changeSelectionPage, pageSelection, sameEmployeeFilter } from '../src/eltd/training/plan-selection.ts';
+import { availableStaffPage, changeSelectionPage, pageSelection, sameEmployeeFilter } from '../src/training/plan-selection.ts';
 
 test('人员减少或刷新旧链接时，页码收敛到最后一个有效页', () => {
   assert.equal(availableStaffPage(3, 20, 39), 2);

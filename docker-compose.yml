@@ -21,31 +21,34 @@ services:
         condition: service_healthy
 
   server:
-    image: eduflow-course-admin-server-nest
+    image: eltd-platform-server
     build:
       context: ./server
       dockerfile: Dockerfile
     extra_hosts:
       - "host.docker.internal:host-gateway"
     env_file:
-      - ./server/.env
+      - ./server/.env.eltd
     environment:
-      - NODE_ENV=production
-      - PORT=3000
-      - SERVE_STATIC=false
-      - DATA_ROOT=/app/data
-      # 后端容器访问宿主机 MySQL 时，需要使用 Docker Desktop 提供的 host.docker.internal。
-      - MYSQL_HOST=host.docker.internal
-      - REDIS_URL=redis://redis:6379
-      - REDIS_KEY_PREFIX=${REDIS_KEY_PREFIX:-eduflow:compose:v1}
-      # migration、JWT 与 Cookie 配置统一读取上面的 server/.env，避免覆盖其值。
+      NODE_ENV: production
+      ELTD_ADDRESS: 0.0.0.0
+      ELTD_PORT: '3001'
+      ELTD_FILE_DIR: /app/files
+      ELTD_MYSQL_HOST: ${ELTD_COMPOSE_MYSQL_HOST:-host.docker.internal}
+      ELTD_REDIS_URL: redis://redis:6379
+      ELTD_PUBLISH_WORKER_ENABLED: 'true'
     volumes:
-      - ./server/data:/app/data
+      - eltd-files:/app/files
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
     healthcheck:
-      # /api/auth/me returns 401 without a token after NestJS is ready.
-      test: ["CMD", "node", "-e", "require('http').get('http://127.0.0.1:3000/api/auth/me', r => process.exit(r.statusCode === 401 ? 0 : 1)).on('error', () => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health/ready').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 20s
+
+volumes:
+  eltd-files:

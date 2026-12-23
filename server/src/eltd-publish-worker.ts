@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
-import { loadEltdEnv } from './eltd/database/config';
-import { EltdModule } from './eltd/eltd.module';
+import { loadEltdEnv } from './database/config';
+import { EltdModule } from './eltd.module';
 
 async function startWorker() {
   loadEltdEnv();

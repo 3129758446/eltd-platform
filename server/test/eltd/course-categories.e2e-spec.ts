@@ -1,4 +1,4 @@
-import '../../src/config/load-env';
+import './load-test-env';
 import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
@@ -12,20 +12,20 @@ import request from 'supertest';
 import { Workbook } from 'exceljs';
 import { Queue } from 'bullmq';
 import { DataSource, QueryFailedError } from 'typeorm';
-import { ELTD_AUTH_CONFIG } from '../../src/eltd/auth/auth.config';
-import { EltdAuthService } from '../../src/eltd/auth/auth.service';
-import { hashPassword } from '../../src/eltd/auth/password';
-import { createEltdDataSource } from '../../src/eltd/database/config';
-import { CreateEltdCourseCategories1797503000000 } from '../../src/eltd/database/migrations/1797503000000-create-eltd-course-categories';
-import { CreateEltdCourses1797504000000 } from '../../src/eltd/database/migrations/1797504000000-create-eltd-courses';
-import { EltdModule } from '../../src/eltd/eltd.module';
-import { LearningService } from '../../src/eltd/learning/learning.service';
-import { AnalyticsService } from '../../src/eltd/analytics/analytics.service';
-import { OrganizationAccess } from '../../src/eltd/organization/organization-access';
-import { exportQueueName, ResultExportWorker } from '../../src/eltd/analytics/result-export.worker';
-import { importHeader, importSheet, workbookMime } from '../../src/eltd/organization/employee-import-workbook';
-import { importQueueName } from '../../src/eltd/organization/employee-import.service';
-import { dispatchId, PublishQueue, publishConnection, queueName } from '../../src/eltd/training/publish-queue';
+import { ELTD_AUTH_CONFIG } from '../../src/auth/auth.config';
+import { EltdAuthService } from '../../src/auth/auth.service';
+import { hashPassword } from '../../src/auth/password';
+import { createEltdDataSource } from '../../src/database/config';
+import { CreateEltdCourseCategories1797503000000 } from '../../src/database/migrations/1797503000000-create-eltd-course-categories';
+import { CreateEltdCourses1797504000000 } from '../../src/database/migrations/1797504000000-create-eltd-courses';
+import { EltdModule } from '../../src/eltd.module';
+import { LearningService } from '../../src/learning/learning.service';
+import { AnalyticsService } from '../../src/analytics/analytics.service';
+import { OrganizationAccess } from '../../src/organization/organization-access';
+import { exportQueueName, ResultExportWorker } from '../../src/analytics/result-export.worker';
+import { importHeader, importSheet, workbookMime } from '../../src/organization/employee-import-workbook';
+import { importQueueName } from '../../src/organization/employee-import.service';
+import { dispatchId, PublishQueue, publishConnection, queueName } from '../../src/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
 const password = 'category-fixture-2026';
@@ -2135,9 +2135,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         // 其他作业可正常执行，仅目标作业首个批次提交后触发进程退出。
         const stopped = await node(['-e', `
           require('reflect-metadata');
-          const { createEltdDataSource } = require('./dist/eltd/database/config');
-          const { EltdDatabaseService } = require('./dist/eltd/database/eltd-database.service');
-          const { PublishQueue } = require('./dist/eltd/training/publish-queue');
+          const { createEltdDataSource } = require('./dist/database/config');
+          const { EltdDatabaseService } = require('./dist/database/eltd-database.service');
+          const { PublishQueue } = require('./dist/training/publish-queue');
           const worker = new PublishQueue(new EltdDatabaseService(createEltdDataSource()));
           const original = worker.withJob.bind(worker);
           const targetJobId = process.argv[1];
