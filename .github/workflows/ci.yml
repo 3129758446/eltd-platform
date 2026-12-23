@@ -54,3 +54,59 @@ jobs:
         working-directory: server
       - run: npm test
         working-directory: server
+  
+  publish-images:
+    name: Build and publish Docker images
+
+    needs: eltd-contract
+
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+
+    runs-on: ubuntu-24.04
+
+    timeout-minutes: 30
+
+    permissions:
+      contents: read
+      packages: write
+
+    env:
+      CLIENT_IMAGE: ghcr.io/3129758446/eltd-platform-client
+      SERVER_IMAGE: ghcr.io/3129758446/eltd-platform-server
+      IMAGE_TAG: ${{ github.sha }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io \
+            -u "${{ github.actor }}" \
+            --password-stdin
+
+      - name: Build client image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --tag "$CLIENT_IMAGE:$IMAGE_TAG" \
+            ./client
+
+      - name: Build server image
+        run: |
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${{ github.repository }}" \
+            --tag "$SERVER_IMAGE:$IMAGE_TAG" \
+            ./server
+
+      - name: Push client image
+        run: docker push "$CLIENT_IMAGE:$IMAGE_TAG"
+
+      - name: Push server image
+        run: docker push "$SERVER_IMAGE:$IMAGE_TAG"
+
+      - name: Logout from GHCR
+        if: always()
+        run: docker logout ghcr.io
