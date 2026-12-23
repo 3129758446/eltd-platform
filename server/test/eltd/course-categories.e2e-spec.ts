@@ -25,6 +25,8 @@ import { OrganizationAccess } from '../../src/organization/organization-access';
 import { exportQueueName, ResultExportWorker } from '../../src/analytics/result-export.worker';
 import { importHeader, importSheet, workbookMime } from '../../src/organization/employee-import-workbook';
 import { importQueueName } from '../../src/organization/employee-import.service';
+import { EltdCourseService } from '../../src/resources/course.service';
+import { PlanService } from '../../src/training/plan.service';
 import { dispatchId, PublishQueue, publishConnection, queueName } from '../../src/training/publish-queue';
 
 const origin = 'http://127.0.0.1:5174';
@@ -366,6 +368,207 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   const unpublish = (id: string, token = editor) => authPost(versionPath(id) + '/unpublish', token);
   const newVersion = async (courseId: string, sourceVersionId?: string) =>
     (await authPost(`${courses}/${courseId}/versions`).send({ sourceVersionId }).expect(201)).body.data;
+
+  const phasedAcceptanceDraft = async (name: string) => {
+    const position = randomUUID(), employeeId = randomUUID(), userId = randomUUID();
+    const username = 'uat-' + userId;
+    const [seed] = await db!.query("SELECT password_hash FROM users WHERE username='category-reader'");
+    const [approver] = await db!.query("SELECT id FROM users WHERE username='plan-approver'");
+    await db!.query('INSERT INTO positions (id,code,name) VALUES (?,?,?)', [position, position, name]);
+    await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES (?,?,?,?)',
+      [userId, username, name, seed.password_hash]);
+    await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,?,?,?,?,?)',
+      [employeeId, employeeId, name, userId, plannerDepartment, position]);
+    const { accessToken } = await app!.get(EltdAuthService).login(username, password);
+    const { course } = await courseFixture(name);
+    const { id: versionId } = await newVersion(course.id);
+    const content = '验收冻结正文';
+    await http().put(versionPath(versionId) + '/draft').set('Authorization', editor)
+      .send({ revision: 1, title: name, content, summary: '', estimatedMinutes: 0, fileIds: [] }).expect(200);
+    await publish(versionId).send({ revision: 2 }).expect(200);
+    const templateFields = { name, positionId: null, description: '' };
+    const { versionId: templateVersionId } = (await authPost('/api/v1/templates').send(templateFields).expect(201)).body.data;
+    const templateUrl = '/api/v1/template-versions/' + templateVersionId;
+    await http().put(templateUrl + '/draft').set('Authorization', editor)
+      .send({ ...templateFields, revision: 1, stages: [{
+        id: randomUUID(), title: '阅读', sortOrder: 1, suggestedDays: null,
+        tasks: [{ id: randomUUID(), type: 'READ', courseVersionId: versionId, title: '阅读', sortOrder: 1 }],
+      }] }).expect(200);
+    await authPost(templateUrl + '/publish').send({ revision: 2 }).expect(200);
+    const root = '/api/v1/training-plans';
+    const { id } = (await authPost(root).send({ name, mode: 'PHASED' }).expect(201)).body.data;
+    const url = root + '/' + id;
+    const selection = { mode: 'EXPLICIT', ids: [employeeId] };
+    await http().put(url + '/draft').set('Authorization', editor)
+      .send({ name, revision: 1, startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(),
+        selection, templateVersionId, mentorId: null, approverId: approver.id, reviewGraceDays: 0 }).expect(200);
+    const preview = async (revision: number, token = editor) =>
+      (await authPost('/api/v1/employees/selection-preview', token).send({ planId: id, revision, selection }).expect(200)).body.data.previewId;
+    return { id, url, versionId, employeeId, preview, learnerToken: 'Bearer ' + accessToken, content };
+  };
+
+  const writeGate = () => {
+    let open!: () => void;
+    const reached = new Promise<void>((resolve) => { open = resolve; });
+    return { reached, open };
+  };
+
+  const racePlanWrites = async (
+    firstRequest: request.Test,
+    secondRequest: request.Test,
+    secondToken: string,
+    firstEntered: Promise<void>,
+    releaseFirst: () => void,
+  ) => {
+    const auth = app!.get(EltdAuthService);
+    const authenticate = auth.authenticatedUserId.bind(auth);
+    const secondEntered = writeGate();
+    const spy = jest.spyOn(auth, 'authenticatedUserId');
+    const expectArrival = (response: Promise<request.Response>, reached: Promise<void>) =>
+      Promise.race([reached, response.then(() => { throw new Error('请求提前返回，未进入预期的并发窗口'); })]);
+    const first = firstRequest.then((response) => response);
+    let second: Promise<request.Response> | undefined;
+    try {
+      await expectArrival(first, firstEntered);
+      spy.mockImplementation(async (token, manager) => {
+        const id = await authenticate(token, manager);
+        // 写事务在预鉴权后竞争同一把组织写锁。
+        if (token === secondToken && !manager.queryRunner) secondEntered.open();
+        return id;
+      });
+      second = secondRequest.then((response) => response);
+      await expectArrival(second, secondEntered.reached);
+      releaseFirst();
+      return await Promise.all([first, second]);
+    } finally {
+      releaseFirst();
+      await Promise.allSettled(second ? [first, second] : [first]);
+      spy.mockRestore();
+    }
+  };
+
+  const finish = async (jobId: string, expected: string, token = editor, timeout = 12000) => {
+    const stop = Date.now() + timeout;
+    let last: unknown;
+    while (Date.now() < stop) {
+      const { body } = await authGet('/api/v1/jobs/' + jobId, token).expect(200);
+      last = body.data;
+      if (body.data.status === expected) return body.data;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    throw new Error(`Job was not ${expected}: ${JSON.stringify(last)}`);
+  };
+
+  const approveAndPublish = async (url: string, revision: number, token = editor) => {
+    const { body } = await authPost(url + '/approve', approverOnly).send({ revision }).expect(200);
+    const { jobId } = (await authPost(url + '/publish', token).set('Idempotency-Key', randomUUID())
+      .send({ revision: body.data.revision }).expect(202)).body.data;
+    expect(await finish(jobId, 'SUCCEEDED', token)).toMatchObject({ expectedCount: 1, successCount: 1 });
+    return jobId;
+  };
+
+  (redisTestUrl ? it : it.skip)('T19 serializes downlisting and freezing in both orders and publishes frozen content', async () => {
+    if (!app!.getHttpServer().listening) await app!.listen(0, '127.0.0.1');
+    const plans = app!.get(PlanService);
+    const courseService = app!.get(EltdCourseService);
+    for (const freezeFirst of [true, false]) {
+      const draft = await phasedAcceptanceDraft(freezeFirst ? 'T19 先冻结' : 'T19 先下架');
+      const previewId = await draft.preview(2);
+      const submit = authPost(draft.url + '/submit').send({ revision: 2, previewId });
+      const downlist = unpublish(draft.versionId).send({ revision: 3, reason: '资料更新' });
+      const entered = writeGate(), release = writeGate();
+      const pause = async () => {
+        // 先进入的服务已经持有写锁，暂停到另一个 HTTP 请求完成预鉴权。
+        entered.open();
+        await release.reached;
+      };
+      const submitPlan = plans.submit.bind(plans);
+      const downlistCourse = courseService.unpublish.bind(courseService);
+      const spy = freezeFirst
+        ? jest.spyOn(plans, 'submit').mockImplementationOnce(async (...args) => { await pause(); return submitPlan(...args); })
+        : jest.spyOn(courseService, 'unpublish').mockImplementationOnce(async (...args) => { await pause(); return downlistCourse(...args); });
+      try {
+        if (!freezeFirst) {
+          const [removed, rejected] = await racePlanWrites(downlist, submit, editor, entered.reached, release.open);
+          expect(removed.body.data).toMatchObject({ status: 'UNPUBLISHED' });
+          expect(rejected.status).toBe(409);
+          expect(rejected.body.data.reason).toBe('RESOURCE_UNAVAILABLE');
+          await authGet(draft.url).expect(200)
+            .expect(({ body }) => expect(body.data).toMatchObject({ status: 'DRAFT', revision: 2, memberCount: 0 }));
+          expect(await db!.query('SELECT id FROM plan_members WHERE plan_id=?', [draft.id])).toEqual([]);
+          expect(await db!.query('SELECT id FROM plan_approvals WHERE plan_id=?', [draft.id])).toEqual([]);
+          continue;
+        }
+        const [frozen, removed] = await racePlanWrites(submit, downlist, editor, entered.reached, release.open);
+        expect(frozen.body.data).toMatchObject({ status: 'PENDING', revision: 3, memberCount: 1 });
+        expect(removed.body.data).toMatchObject({ status: 'UNPUBLISHED' });
+        await approveAndPublish(draft.url, 3);
+        const tasks = await db!.query(`SELECT t.id,m.employee_id AS employeeId FROM learning_tasks t
+          JOIN learning_instances i ON i.id=t.instance_id JOIN plan_members m ON m.id=i.plan_member_id
+          WHERE m.plan_id=?`, [draft.id]);
+        expect(tasks).toMatchObject([{ employeeId: draft.employeeId }]);
+        await authGet('/api/v1/me/learning-tasks/' + tasks[0].id, draft.learnerToken).expect(200)
+          .expect(({ body }) => expect(body.data.resource).toMatchObject({ content: draft.content }));
+      } finally {
+        spy.mockRestore();
+      }
+    }
+  }, 35_000);
+
+  (redisTestUrl ? it : it.skip)('T22 transfers a disabled owner’s pending plan before approval and rejects the old preview', async () => {
+    if (!app!.getHttpServer().listening) await app!.listen(0, '127.0.0.1');
+    const name = 'T22 待审负责人停用';
+    const draft = await phasedAcceptanceDraft(name);
+    const oldPreview = await draft.preview(2);
+    const submit = (revision: number, previewId: string, token = editor) =>
+      authPost(draft.url + '/submit', token).send({ revision, previewId });
+    await submit(2, oldPreview).expect(200);
+    const [owner] = await db!.query("SELECT id FROM users WHERE username='category-editor'");
+    const [receiver] = await db!.query("SELECT id FROM users WHERE username='plan-takeover'");
+    const members = () => db!.query('SELECT * FROM plan_members WHERE plan_id=? ORDER BY id', [draft.id]);
+    const approvals = () => db!.query('SELECT * FROM plan_approvals WHERE plan_id=? ORDER BY id', [draft.id]);
+    const frozenMembers = await members();
+    const recordedApprovals = await approvals();
+    expect(frozenMembers).toMatchObject([{ employee_id: draft.employeeId }]);
+    expect(recordedApprovals).toMatchObject([{ action: 'SUBMIT', actor_id: owner.id }]);
+    const plans = app!.get(PlanService);
+    const transferOwner = plans.transferOwner.bind(plans);
+    await db!.query("UPDATE users SET status='INACTIVE' WHERE id=?", [owner.id]);
+    try {
+      await authGet(draft.url).expect(401);
+      await authGet('/api/v1/training-plans/transfer-candidates', transferOperator).query({ keyword: name }).expect(200)
+        .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: draft.id, status: 'PENDING' }]));
+      const entered = writeGate(), release = writeGate();
+      const transfer = authPost(draft.url + '/transfer-owner', transferOperator)
+        .send({ revision: 3, newOwnerId: receiver.id, reason: '原负责人停用' });
+      const approve = authPost(draft.url + '/approve', approverOnly).send({ revision: 3 });
+      const spy = jest.spyOn(plans, 'transferOwner').mockImplementationOnce(async (...args) => {
+        entered.open();
+        await release.reached;
+        return transferOwner(...args);
+      });
+      try {
+        const [moved, stale] = await racePlanWrites(transfer, approve, approverOnly, entered.reached, release.open);
+        expect(moved.body.data).toMatchObject({ ownerId: receiver.id, status: 'PENDING', revision: 4 });
+        expect(stale.status).toBe(409);
+        expect(stale.body.data.reason).toBe('VERSION_CONFLICT');
+      } finally { spy.mockRestore(); }
+      expect(await members()).toEqual(frozenMembers);
+      expect(await approvals()).toEqual(recordedApprovals);
+      expect(await db!.query("SELECT actor_id FROM audit_logs WHERE resource_id=? AND action='TRAINING_PLAN_TRANSFER_OWNER'",
+        [draft.id])).toEqual([{ actor_id: receiver.id }]);
+      expect(await db!.query('SELECT id FROM async_jobs WHERE plan_id=?', [draft.id])).toEqual([]);
+    } finally {
+      await db!.query("UPDATE users SET status='ACTIVE' WHERE id=?", [owner.id]);
+    }
+    await authPost(draft.url + '/withdraw').send({ revision: 4, reason: '原负责人尝试撤回' }).expect(403);
+    await authPost(draft.url + '/withdraw', transferOperator).send({ revision: 4, reason: '接管后重新确认名单' }).expect(200);
+    await submit(5, oldPreview, transferOperator).expect(409)
+      .expect(({ body }) => expect(body.data.reason).toBe('PREVIEW_EXPIRED'));
+    await submit(5, await draft.preview(5, transferOperator), transferOperator).expect(200);
+    const jobId = await approveAndPublish(draft.url, 6, transferOperator);
+    expect(await db!.query('SELECT requester_id FROM async_jobs WHERE id=?', [jobId])).toEqual([{ requester_id: receiver.id }]);
+  }, 35_000);
 
   it('executes private staged learning, preserves evidence, enforces review windows, and archives both results', async () => {
     const [planOwner] = await db!.query("SELECT id FROM users WHERE username='category-editor'");
@@ -1181,17 +1384,6 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     };
     const send = (plan: Awaited<ReturnType<typeof createDraft>>, revision = 2, key = plan.key) => authPost(plan.url + '/direct-publish')
       .set('Idempotency-Key', key).send({ revision, previewId: plan.previewId });
-    const finish = async (jobId: string, expected: string, token = editor, timeout = 12000) => {
-      const stop = Date.now() + timeout;
-      let last: unknown;
-      while (Date.now() < stop) {
-        const { body } = await authGet('/api/v1/jobs/' + jobId, token).expect(200);
-        last = body.data;
-        if (body.data.status === expected) return body.data;
-        await new Promise((resolve) => setTimeout(resolve, 150));
-      }
-      throw new Error(`Job was not ${expected}: ${JSON.stringify(last)}`);
-    };
     const plan = await createDraft(60);
     const accepted = (await send(plan).expect(202)).body.data;
     expect(accepted).toMatchObject({ id: plan.id, status: 'PUBLISHING' });

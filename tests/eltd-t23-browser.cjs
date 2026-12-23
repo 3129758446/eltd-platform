@@ -50,7 +50,7 @@ async function mockApi(page, handle, onUnexpectedWrite = () => {}, currentUser =
     if (path.endsWith('/auth/me')) return send(currentUser);
     if (path.endsWith('/auth/refresh')) return send({ user: currentUser, accessToken: 't23-fixture', expiresIn: 3600 });
     if (path.endsWith('/reviews/plan-options')) return send(pageData([]));
-    const handled = handle(path, request, send);
+    const handled = handle(path, request, send, route);
     if (handled) return handled;
     if (request.method() === 'POST') onUnexpectedWrite();
     return route.fulfill({ status: 404, json: { code: 404, msg: 'Unexpected request', requestId: 't23' } });
@@ -220,6 +220,42 @@ async function verifyFrozenPlanTaskEstimate(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyDownlistedDraftWarning(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const id = 'm41-downlisted', revision = 2, previewId = 'm41-preview';
+  const url = '/api/v1/training-plans/' + id;
+  const draft = { name: '下架验证计划', startAt: iso(now), dueAt: iso(cutoff), templateVersionId: 'm41-template',
+    approverId: 'm41-approver', mentorId: null, reviewGraceDays: 0, selection: { mode: 'EXPLICIT', ids: ['employee-1'] } };
+  const message = '模板中存在不可引用的课程版本，请更换模板';
+  const submits = [];
+  try {
+    await mockApi(page, (path, request, send, route) => {
+      if (path === url && request.method() === 'GET') {
+        return send({ id, mode: 'PHASED', status: 'DRAFT', revision, ownerId: user.id, memberCount: 0,
+          ...draft, draft, approvals: [], allowedCommands: ['SUBMIT'] });
+      }
+      if (path === url + '/definition-options' || path === url + '/assignee-options' || path === '/api/v1/employees') {
+        return send(pageData([]));
+      }
+      if (path === '/api/v1/employees/selection-preview' && request.method() === 'POST') {
+        return send({ previewId, count: 1, sample: [{ displayName: '验收员工' }], expiresAt: iso(cutoff) });
+      }
+      if (path === url + '/submit' && request.method() === 'POST') {
+        submits.push(request.postDataJSON());
+        return route.fulfill({ status: 409, json: { code: 40900, msg: message, data: { reason: 'RESOURCE_UNAVAILABLE' }, requestId: 'm41' } });
+      }
+    }, undefined, { ...user, permissionCodes: ['training:plan:create'] });
+    await page.goto(origin + '/admin/plans/' + id);
+    await page.getByRole('button', { name: '预览名单' }).click();
+    await page.getByRole('button', { name: '确认名单并提交审批' }).click();
+    await page.getByRole('alert').filter({ hasText: message }).waitFor();
+    await page.getByText('名单预览 · 1 人', { exact: true }).waitFor();
+    assert.deepEqual(submits, [{ revision, previewId }]);
+    assert.equal(new URL(page.url()).pathname, '/admin/plans/' + id);
+  } finally { await page.close(); }
+}
+
 async function verifyImportProgressAfterReload(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -298,8 +334,9 @@ async function run() {
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);
+    await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);
-    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations and import progress recovery.');
+    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations, downlisted draft warning and import progress recovery.');
   } finally { await browser.close(); }
 }
 
