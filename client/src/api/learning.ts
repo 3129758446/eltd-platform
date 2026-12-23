@@ -7,6 +7,9 @@ type FileInfo = { id: string; originalName: string };
 export type TaskSummary = { id: string; title: string; type: 'READ' | 'PRACTICE'; displayStatus: string; revision: number; allowedCommands: string[] };
 export type LearnerPlan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: string; dueAt: string; reviewUntil: string;
   outcome: 'GRADUATED' | 'NOT_GRADUATED' | null; completedCount: number; totalCount: number };
+type LearnerPlanPage = Page<LearnerPlan> & Window & {
+  nextTask: Pick<TaskSummary, 'id' | 'title' | 'type'> & { planId: string; planName: string; dueAt: string; dueSoon: boolean } | null;
+};
 type Plan = LearnerPlan & Window & { stages: { order: number; title: string; completedCount: number; totalCount: number; tasks: TaskSummary[] }[] };
 type Task = TaskSummary & Window & { planId: string; lockedReason: string | null; completedCount: number; totalCount: number;
   resource: { title: string; content: string; files: FileInfo[] } | null; practice: { instructions: string; acceptanceCriteria: string } | null };
@@ -24,7 +27,7 @@ const submissions = root + '/submissions/';
 
 const learningApi = eltdApi.injectEndpoints({
   endpoints: (builder) => ({
-    learnerPlans: builder.query<Page<LearnerPlan>, { page: number }>({
+    learnerPlans: builder.query<LearnerPlanPage, { page: number }>({
       query: (params) => ({ url: plans, params }),
       providesTags: ['Learning'],
     }),

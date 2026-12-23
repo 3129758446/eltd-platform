@@ -126,6 +126,8 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 - 已实现的草稿列表、详情、写入和选项查询按 `training:plan:create` 的数据范围执行。草稿只有负责人可访问，已选名单越出当前范围时不再显示。显式选人的员工 ID 用排序后的规范表示参与预览摘要，预览有效期为 10 分钟，返回最多 20 条样本。
 - 阶段培养提交时，将当前授权名单、部门和岗位写入成员快照，并记录审批轮次。审批人必须有 `training:plan:approve`，导师必须有 `practice:review`，对应权限须覆盖所有目标员工。审批命令在事务内按数据库 UTC 时间校验，达到计划 `dueAt` 后拒绝通过和驳回。负责人仍可撤回修订。驳回或撤回后，重新提交须生成新的预览并复验课程版本。
 
+- `PlanDetail.expectedTaskCount` 为可见冻结成员数乘以冻结模板的任务数。快速培训使用下发时创建的私有模板。草稿、未绑定冻结模板或当前账号不可读冻结名单时返回 `null`。下发中的实际生成数及课程下架均不改变预计量。
+
 #### 发布截止时间处理
 
 | 场景 | API 与页面行为 |
@@ -141,7 +143,7 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 
 | 方法与路径 | 请求与响应要点 |
 | --- | --- |
-| GET `/me/training-plans` · GET `/me/training-plans/:id` | 从登录用户推导员工，计划列表/详情、阶段及任务进度 |
+| GET `/me/training-plans` · GET `/me/training-plans/:id` | 从登录用户推导员工。列表同时返回 `nextTask` 和服务端时间边界。详情返回阶段及任务进度 |
 | GET `/me/learning-tasks/:id` | 任务和授权内容，含 `status,displayStatus,revision,allowedCommands,serverNow,nextBoundaryAt`。`lockedReason` 也用于说明关闭归档时最新实践提交仍未审核的未结业原因 |
 | POST `/me/learning-tasks/:id/start` · `/me/learning-tasks/:id/complete` | 携带 revision；完成 READ 携带幂等标识。仅在员工窗口，返回任务和实例进度 |
 | POST `/me/learning-tasks/:id/submissions` | `revision,content,attachmentId?` + 幂等标识，创建实践提交；REWORK 可在截止前重提 |
@@ -154,6 +156,8 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | POST `/jobs/batch-retry` | `Idempotency-Key` 与 1–20 个不同的 `{jobId,expectedAttempt}`。返回 HTTP 200 和同顺序的逐项 `ACCEPTED`、`REPLAYED` 或 `REJECTED`。成功项含当前 `attempt,status`，拒绝项含 `reason,message`。每项独立事务；同一键按作业和尝试轮次核对 |
 
 员工学习权限由启用的员工账号绑定和已激活的本人计划共同确定。审核操作要求 `practice:review`、当前导师身份及员工当前部门范围。关闭计划须为负责人并具备 `training:plan:close`，且覆盖全部冻结成员的当前部门。实践附件经 `POST /files` 上传并指定 `PRACTICE_ATTACHMENT`。未绑定至提交的实践附件在 24 小时后失效，绑定后的读取复验员工归属、当前导师授权或原审核人的单次审核记录和部门范围。
+
+员工首页的 `nextTask` 按本人所有已激活计划的培训截止时间选出，同一计划内按阶段及任务顺序排列。结果不受计划列表翻页或状态筛选影响。候选任务须在学习窗口内且可执行，排除内容已阻断的阅读任务。没有候选任务时返回 `null`。任务距培训截止不超过 24 小时时，`dueSoon` 为 `true`。列表同时返回 `serverNow,nextBoundaryAt`，用于在计划开放、截止或进入提醒时段时刷新。
 
 ## 4. M3 专项完善
 

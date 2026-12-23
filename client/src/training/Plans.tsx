@@ -439,6 +439,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
     <Card title="计划摘要">
       <Space orientation="vertical">
         <Typography.Text>冻结成员 {plan.memberCount} 人</Typography.Text>
+        {plan.expectedTaskCount != null && <Typography.Text>预计任务总数 {plan.expectedTaskCount} 项</Typography.Text>}
         <Typography.Text>开始时间 {dateLabel(plan.startAt)}</Typography.Text>
         <Typography.Text>培训截止 {dateLabel(plan.dueAt)}</Typography.Text>
         <Typography.Text>审核截止 {dateLabel(plan.reviewUntil)}</Typography.Text>

@@ -410,9 +410,31 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       learners.push({ id, userId: user.id, member, instance, read, practice });
     }
     const [a, b] = learners;
+    const learnerPlans = (token = learnerA) => authGet('/api/v1/me/training-plans', token);
+    await learnerPlans().query({ page: 2, pageSize: 1 }).expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ items: [], nextTask: { id: a.read, planId, type: 'READ' } }));
+    await learnerPlans(learnerB).expect(200)
+      .expect(({ body }) => expect(body.data.nextTask.id).toBe(b.read));
+    await learnerPlans(reader).expect(200).expect(({ body }) => expect(body.data.nextTask).toBeNull());
+    const [{ dueAt }] = await db!.query('SELECT due_at AS dueAt FROM training_plans WHERE id=?', [planId]);
+    const noticeAt = dueAt.getTime() - 86_400_000;
+    const listClock = jest.spyOn(app!.get(LearningService) as unknown as { now(): Promise<Date> }, 'now');
+    try {
+      listClock.mockResolvedValue(new Date(noticeAt - 1));
+      await learnerPlans().expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+        nextTask: { id: a.read, dueSoon: false }, nextBoundaryAt: new Date(noticeAt).toISOString(),
+      }));
+      listClock.mockResolvedValue(new Date(noticeAt));
+      await learnerPlans().expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+        nextTask: { id: a.read, dueSoon: true }, nextBoundaryAt: dueAt.toISOString(),
+      }));
+      listClock.mockResolvedValue(dueAt);
+      await learnerPlans().expect(200).expect(({ body }) => expect(body.data.nextTask).toBeNull());
+    } finally { listClock.mockRestore(); }
     const draftPlan = (await authPost('/api/v1/training-plans').send({ name: '导师资格校验', mode: 'PHASED' }).expect(201)).body.data;
+    expect(draftPlan.expectedTaskCount).toBeNull();
     const draftPath = '/api/v1/training-plans/' + draftPlan.id;
-    const selection = { mode: 'EXPLICIT', ids: [a.id] };
+    const selection = { mode: 'EXPLICIT', ids: [a.id, b.id] };
     await http().put(draftPath + '/draft').set('Authorization', editor).send({ revision: 1, name: draftPlan.name,
       startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(), selection,
       templateVersionId: template.versionId, approverId: approver.id, mentorId: reviewer.id, reviewGraceDays: 3 }).expect(200);
@@ -429,7 +451,10 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .expect(({ body }) => expect(body.data.items).toEqual([]));
       await submitWithMentor().expect(422);
     } finally { await removeMentorEmployee(); }
-    await submitWithMentor().expect(200);
+    await submitWithMentor().expect(200)
+      .expect(({ body }) => expect(body.data).toMatchObject({ status: 'PENDING', memberCount: 2, expectedTaskCount: 4 }));
+    await authGet(draftPath, approverOnly).expect(200)
+      .expect(({ body }) => expect(body.data.expectedTaskCount).toBe(4));
     await authPost(draftPath + '/approve', approverOnly).send({ revision: 3 }).expect(200);
     if (redisTestUrl) {
       await setMentorInactive();
@@ -488,6 +513,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       .expect(({ body }) => expect(body.data).toMatchObject({ total: 2, page: 2, items: [{ id: a.practice, submissionCount: 0 }] }));
     await authGet(task(a.read), learnerB).expect(404);
     await db!.query('UPDATE training_plans SET start_at=UTC_TIMESTAMP(3)+INTERVAL 1 MINUTE WHERE id=?', [planId]);
+    await learnerPlans().expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      nextTask: null, nextBoundaryAt: expect.any(String),
+    }));
     await authGet(task(a.read), learnerA).expect(200).expect(({ body }) => expect(body.data).toMatchObject({ displayStatus: 'LOCKED', resource: null }));
     await authPost(task(a.read) + '/start', learnerA).send({ revision: 1 }).expect(409);
     await db!.query('UPDATE training_plans SET start_at=UTC_TIMESTAMP(3)-INTERVAL 2 DAY WHERE id=?', [planId]);
@@ -501,6 +529,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const complete = () => authPost(task(a.read) + '/complete', learnerA).set('Idempotency-Key', readKey).send({ revision: 2 });
     await complete().expect(200);
     await complete().expect(200);
+    await learnerPlans().expect(200)
+      .expect(({ body }) => expect(body.data.nextTask).toMatchObject({ id: a.practice, planId, type: 'PRACTICE' }));
     await authPost(task(a.practice) + '/start', learnerA).send({ revision: 2 }).expect(200);
     const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n');
     const attachment = (await authPost('/api/v1/files', learnerA).field('purpose', 'PRACTICE_ATTACHMENT')
@@ -510,6 +540,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const submit = (revision: number, submitKey: string) => authPost(task(a.practice) + '/submissions', learnerA)
       .set('Idempotency-Key', submitKey).send({ revision, content: '实践结果与记录', attachmentId: attachment.id });
     const first = (await submit(3, key).expect(201)).body.data;
+    await learnerPlans().expect(200).expect(({ body }) => expect(body.data.nextTask).toBeNull());
     await submit(3, key).expect(200).expect(({ body }) => expect(body.data.id).toBe(first.id));
     await authGet('/api/v1/files/' + attachment.id + '/download', mentor).expect(200);
     await authGet(task(a.practice) + '/submissions', learnerA).query({ pageSize: 1 }).expect(200)
@@ -1138,13 +1169,14 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       ids.push(employeeId);
     }
     const selection = { mode: 'EXPLICIT', ids };
-    const createDraft = async (seconds: number) => {
+    const createDraft = async (seconds: number, selected = selection, courseVersionIds = [resource.id]) => {
       const base = '/api/v1/training-plans';
       const plan = (await authPost(base).send({ name: '快速下发', mode: 'QUICK' }).expect(201)).body.data;
       const dueAt = new Date(Date.now() + seconds * 1000).toISOString();
       await http().put(base + '/' + plan.id + '/draft').set('Authorization', editor).send({ revision: 1, name: plan.name,
-        startAt: '2020-01-01T00:00:00Z', dueAt, selection, courseVersionIds: [resource.id] }).expect(200);
-      const preview = (await authPost('/api/v1/employees/selection-preview').send({ planId: plan.id, revision: 2, selection }).expect(200)).body.data;
+        startAt: '2020-01-01T00:00:00Z', dueAt, selection: selected, courseVersionIds }).expect(200);
+      const preview = (await authPost('/api/v1/employees/selection-preview')
+        .send({ planId: plan.id, revision: 2, selection: selected }).expect(200)).body.data;
       return { ...plan, previewId: preview.previewId, url: base + '/' + plan.id, key: randomUUID() };
     };
     const send = (plan: Awaited<ReturnType<typeof createDraft>>, revision = 2, key = plan.key) => authPost(plan.url + '/direct-publish')
@@ -1570,6 +1602,33 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       expect((await authGet('/api/v1/jobs/' + pending.jobId).expect(200)).body.data)
         .toMatchObject({ status: 'RUNNING', attempt: 1, successCount: 0 });
     } finally { await queue.resume(); await queue.close(); }
+
+    const supplemental = await courseFixture('UAT-13 补充阅读');
+    const secondVersion = await newVersion(supplemental.course.id);
+    await http().put(versionPath(secondVersion.id) + '/draft').set('Authorization', editor)
+      .send({ revision: 1, title: '补充阅读', content: '阅读正文', summary: '', estimatedMinutes: 0, fileIds: [] }).expect(200);
+    await publish(secondVersion.id).send({ revision: 2 }).expect(200);
+    const extras = Array.from({ length: 18 }, (_, index) => ({
+      userId: randomUUID(), employeeId: randomUUID(), code: 'quick-uat13-' + index,
+    }));
+    await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES ?',
+      [extras.map(({ userId, code }) => [userId, code, code, seed.passwordHash])]);
+    await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES ?',
+      [extras.map(({ employeeId, userId, code }) => [employeeId, code, code, userId, plannerDepartment, positionId])]);
+    const cohort = [...ids, ...extras.map(({ employeeId }) => employeeId)];
+    const versions = [resource.id, secondVersion.id];
+    const acceptance = await createDraft(60, { mode: 'EXPLICIT', ids: cohort }, versions);
+    const { jobId: acceptanceJob } = (await send(acceptance).expect(202)).body.data;
+    await authGet(acceptance.url).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      memberCount: 20, expectedTaskCount: 40, approvals: [],
+    }));
+    expect(await finish(acceptanceJob, 'SUCCEEDED')).toMatchObject({ successCount: 20 });
+    const delivered: { employeeId: string; type: string; versionId: string }[] = await db!.query(`SELECT m.employee_id AS employeeId,
+      t.type,t.course_version_id AS versionId FROM learning_tasks lt JOIN learning_instances i ON i.id=lt.instance_id
+      JOIN plan_members m ON m.id=i.plan_member_id JOIN template_tasks t ON t.id=lt.template_task_id
+      WHERE m.plan_id=? ORDER BY m.employee_id,t.course_version_id`, [acceptance.id]);
+    expect(delivered).toEqual(cohort.sort().flatMap((employeeId) => [...versions].sort()
+      .map((versionId) => ({ employeeId, type: 'READ', versionId }))));
   }, 80000);
 
   it('cancels a draft once with independent permission, revision and a durable reason', async () => {

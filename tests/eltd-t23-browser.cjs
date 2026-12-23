@@ -203,11 +203,43 @@ async function verifyCourseToolbarAndConfirmation(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyFrozenPlanTaskEstimate(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path === '/api/v1/training-plans/t23-frozen' && request.method() === 'GET') {
+        return send({ id: 't23-frozen', name: '培训计划', mode: 'PHASED', status: 'PENDING', revision: 3,
+          ownerId: 't23-planner', memberCount: 20, expectedTaskCount: 40, templateVersionId: 't23-template',
+          startAt: iso(now), dueAt: iso(cutoff), reviewUntil: iso(cutoff), draft: null, approvals: [], allowedCommands: [] });
+      }
+    }, undefined, { ...user, permissionCodes: ['training:plan:approve'] });
+    await page.goto(origin + '/admin/plans/t23-frozen');
+    await page.getByText('冻结成员 20 人').waitFor();
+    await page.getByText('预计任务总数 40 项').waitFor();
+  } finally { await page.close(); }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
   const browser = await chromium.launch({ headless: true, executablePath: process.env.ELTD_CHROMIUM_PATH || undefined });
   try {
+    await verify(browser, origin, '/learning', '/api/v1/me/training-plans',
+      (closed) => ({ ...pageData([]), ...times(closed), nextTask: closed ? null : {
+        id: 't23-next-read', title: '先读入职资料', type: 'READ', planId: 't23-plan',
+        planName: '入职培训', dueAt: iso(cutoff), dueSoon: true,
+      } }),
+      async (page) => {
+        const task = page.getByRole('link', { name: '先读入职资料' });
+        await expectVisible(page, task);
+        assert.equal(await task.getAttribute('href'), '/learning/tasks/t23-next-read');
+        await expectVisible(page, page.getByText('24 小时内截止'));
+      },
+      async (page) => {
+        await expectVisible(page, page.getByText('当前暂无可操作任务'));
+        await expectVisible(page, page.getByRole('link', { name: '先读入职资料' }), false);
+      });
     await verify(browser, origin, '/learning/tasks/t23-read', '/api/v1/me/learning-tasks/t23-read',
       (closed) => ({ id: 't23-read', type: 'READ', planId: 't23-plan', title: '边界阅读', displayStatus: 'IN_PROGRESS',
         status: 'IN_PROGRESS', revision: 2, completedCount: 0, totalCount: 1, allowedCommands: closed ? [] : ['COMPLETE'],
@@ -238,7 +270,8 @@ async function run() {
     await verifyReviewNavigation(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
-    console.log('Chromium passed: T23 deadlines, workspace access, course toolbar alignment, and deactivation confirmation.');
+    await verifyFrozenPlanTaskEstimate(browser, origin);
+    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course toolbar and confirmations.');
   } finally { await browser.close(); }
 }
 

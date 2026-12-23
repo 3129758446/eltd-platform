@@ -1233,6 +1233,13 @@ export class PlanService {
       await access.tx.query(`SELECT id,actor_id AS actorId,submission_revision AS submissionRevision,action,reason,created_at AS createdAt
       FROM plan_approvals WHERE plan_id = ? ORDER BY submission_revision, created_at, FIELD(action,'SUBMIT','APPROVE','REJECT','WITHDRAW'), id`, [plan.id]);
     const memberCount = await this.visibleMemberCount(access, plan);
+    // 与下发使用同一冻结版本，不以已生成任务数或当前可用课程数作为预计量。
+    let expectedTaskCount: number | null = null;
+    if (memberCount && templateVersionId) {
+      const [{ taskCount }] = await access.tx.query(`SELECT COUNT(*) AS taskCount FROM template_tasks k
+        JOIN template_stages s ON s.id=k.stage_id WHERE s.template_version_id=?`, [templateVersionId]);
+      expectedTaskCount = memberCount * Number(taskCount);
+    }
     const submittedBy = plan.status === 'PENDING' ? approvals.find(({ action, submissionRevision }) =>
       action === 'SUBMIT' && submissionRevision === plan.submittedRevision)?.actorId : undefined;
     const allowed = owner ? this.ownerCommands(plan) : approver && submittedBy && submittedBy !== access.actorId
@@ -1266,7 +1273,7 @@ export class PlanService {
     }
     return { ...this.summary(plan, allowed), createdBy, templateVersionId: plan.status === 'DRAFT' && !owner ? null : templateVersionId,
       approverId: plan.status === 'DRAFT' && !owner ? null : approverId, mentorId: plan.status === 'DRAFT' && !owner ? null : mentorId,
-      activatedAt, closedAt, draft: plan.status === 'DRAFT' && owner ? draft : null, memberCount, approvals,
+      activatedAt, closedAt, draft: plan.status === 'DRAFT' && owner ? draft : null, memberCount, expectedTaskCount, approvals,
       jobId: owner || approver ? jobs[0]?.id ?? null : null, cancellationReason: plan.cancellationReason };
   }
 }

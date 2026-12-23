@@ -18,9 +18,18 @@ function ProgressValue({ completedCount, totalCount }: Pick<LearnerPlan, 'comple
 export function MyPlans() {
   const [page, setPage] = useState(1);
   const result = useLearnerPlansQuery({ page }, { refetchOnMountOrArgChange: true });
+  const data = result.error ? undefined : result.currentData;
+  useBoundary(data, result.refetch);
+  const nextTask = data?.nextTask;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Typography.Title level={3}>我的培训</Typography.Title>
     <QueryError error={result.error} />
+    {data && <Card title="下一学习任务" extra={nextTask?.dueSoon && <Tag color="warning">24 小时内截止</Tag>}>
+      {nextTask ? <Space orientation="vertical">
+        <Link to={'/learning/tasks/' + nextTask.id}>{nextTask.title}</Link>
+        <Typography.Text type="secondary">{nextTask.planName} · {nextTask.type === 'READ' ? '阅读' : '实践'} · 截止 {timeLabel(nextTask.dueAt)}</Typography.Text>
+      </Space> : <Typography.Text type="secondary">当前暂无可操作任务</Typography.Text>}
+    </Card>}
+    <Typography.Title level={3}>我的培训</Typography.Title>
     <Button onClick={() => { void result.refetch(); }} loading={result.isFetching}>刷新计划</Button>
     <Table<LearnerPlan> rowKey="id" dataSource={result.error ? [] : result.currentData?.items} loading={result.isFetching} pagination={false}
       columns={[

@@ -62,6 +62,16 @@ test("plan creation stays minimal and freezing still requires a selection previe
   assert(schemas.ErrorReason.enum.includes("PUBLISH_DEADLINE_EXCEEDED"));
 });
 
+test("learner homepage and frozen plan details describe due notices and expected task totals", () => {
+  assert(schemas.PlanDetail.required.includes("expectedTaskCount"));
+  assert.deepEqual(schemas.PlanDetail.properties.expectedTaskCount, { type: ["integer", "null"], minimum: 0 });
+  for (const field of ["nextTask", "serverNow", "nextBoundaryAt"]) {
+    assert(schemas.LearnerPlanPage.required.includes(field));
+  }
+  assert(schemas.LearnerPlanPage.properties.nextTask.anyOf.some(({ type }) => type === "null"));
+  assert(schemas.LearnerNextTask.required.includes("dueSoon"));
+});
+
 test("result exports share analytics filters and describe replay, retry, and protected files", () => {
   const { paths } = contract;
   const root = "/api/v1/jobs/result-export";

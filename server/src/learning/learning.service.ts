@@ -34,6 +34,8 @@ const taskFields = `t.id,t.instance_id AS instanceId,p.id AS planId,p.status AS 
   t.status,t.revision,t.stage_order AS stageOrder,k.type,k.title,k.course_version_id AS courseVersionId,k.instructions,
   k.acceptance_criteria AS acceptanceCriteria,i.completed_count AS completedCount,i.total_count AS totalCount`;
 const fileFields = `f.id,f.original_name AS originalName,f.mime,f.size_bytes AS sizeBytes,f.purpose,f.status`;
+const readableVersion = "cv.status IN ('PUBLISHED','UNPUBLISHED') AND cv.content_blocked_at IS NULL";
+const deadlineNoticeMs = 24 * 60 * 60 * 1000;
 const submissionFields = `s.id,s.task_id AS taskId,s.attempt_no AS attemptNo,s.content,s.attachment_id AS attachmentId,
   s.submitted_at AS submittedAt,v.id AS reviewId,v.reviewer_id AS reviewerId,v.decision,v.reason,v.reviewed_at AS reviewedAt`;
 const mentorReviewScope = '(m.mentor_user_id=? AND NOT (e.user_id <=> m.mentor_user_id))';
@@ -50,14 +52,33 @@ export class LearningService {
   constructor(private readonly plans: PlanService) {}
 
   async list(access: OrganizationAccess, { page = 1, pageSize = 20, status }: LearningPlanListDto) {
-    const where = `WHERE e.user_id=? AND e.status='ACTIVE' AND p.status IN ('ACTIVE','CLOSED')${status ? ' AND p.status=?' : ''}`;
+    const ownPlan = "e.user_id=? AND e.status='ACTIVE'";
+    const actionablePlan = `${ownPlan} AND p.status='ACTIVE' AND r.outcome IS NULL AND i.completed_count<i.total_count`;
+    const where = `WHERE ${ownPlan} AND p.status IN ('ACTIVE','CLOSED')${status ? ' AND p.status=?' : ''}`;
     const args = status ? [access.actorId, status] : [access.actorId];
-    const [[{ total }], items] = await Promise.all([
+    const now = await this.now(access);
+    // 首页待办查询覆盖本人所有计划，分页和列表筛选不会让更紧急的任务消失。
+    const [[{ total }], items, [next], [{ planBoundary }]] = await Promise.all([
       access.tx.query(`SELECT COUNT(*) AS total FROM ${joins} ${where}`, args),
       access.tx.query(`SELECT ${planFields} FROM ${joins} ${where} ORDER BY p.due_at,p.id LIMIT ? OFFSET ?`,
         [...args, pageSize, (page - 1) * pageSize]),
+      access.tx.query(`SELECT t.id,k.title,k.type,p.id AS planId,p.name AS planName,p.due_at AS dueAt FROM ${tasks}
+        WHERE ${actionablePlan} AND p.start_at<=? AND p.due_at>? AND t.revision<4294967295
+          AND ((k.type='PRACTICE' AND t.status IN ('READY','IN_PROGRESS','REWORK'))
+            OR (k.type='READ' AND t.status IN ('READY','IN_PROGRESS') AND EXISTS (
+              SELECT 1 FROM course_versions cv WHERE cv.id=k.course_version_id AND ${readableVersion}
+            )))
+        ORDER BY p.due_at,p.id,t.stage_order,t.task_order,t.id LIMIT 1`, [access.actorId, now, now]) as Promise<{
+          id: string; title: string; type: Task['type']; planId: string; planName: string; dueAt: Date;
+        }[]>,
+      access.tx.query(`SELECT MIN(CASE WHEN p.start_at>? THEN p.start_at ELSE p.due_at END) AS planBoundary
+        FROM ${joins} WHERE ${actionablePlan} AND p.due_at>?`, [now, access.actorId, now]) as Promise<{ planBoundary: Date | null }[]>,
     ]);
-    return { items, total: Number(total), page, pageSize };
+    const noticeAt = next ? new Date(next.dueAt.getTime() - deadlineNoticeMs) : null;
+    let nextBoundaryAt = planBoundary;
+    if (noticeAt && noticeAt > now && (!nextBoundaryAt || noticeAt < nextBoundaryAt)) nextBoundaryAt = noticeAt;
+    return { items, total: Number(total), page, pageSize, serverNow: now, nextBoundaryAt,
+      nextTask: next ? { ...next, dueSoon: Boolean(noticeAt && noticeAt <= now) } : null };
   }
 
   async plan(access: OrganizationAccess, id: string) {
@@ -467,8 +488,8 @@ export class LearningService {
   }
 
   private async resource(access: OrganizationAccess, id: string) {
-    const [resource] = await access.tx.query(`SELECT id AS versionId,title,content FROM course_versions WHERE id=?
-      AND status IN ('PUBLISHED','UNPUBLISHED') AND content_blocked_at IS NULL`, [id]);
+    const [resource] = await access.tx.query(`SELECT cv.id AS versionId,cv.title,cv.content FROM course_versions cv WHERE cv.id=?
+      AND ${readableVersion}`, [id]);
     if (!resource) return null;
     const files = await access.tx.query(`SELECT ${fileFields} FROM course_version_files cvf JOIN files f ON f.id=cvf.file_id
       WHERE cvf.course_version_id=? AND f.purpose='COURSE_RESOURCE' AND f.status='AVAILABLE'

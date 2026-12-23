@@ -16,7 +16,8 @@ export type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'due
 };
 type Approval = { id: string; action: 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW'; reason: string | null; createdAt: string };
 export type PlanDetail = PlanSummary & {
-  draft: Draft | null; approvals: Approval[]; memberCount: number; templateVersionId: string | null; jobId: string | null;
+  draft: Draft | null; approvals: Approval[]; memberCount: number; expectedTaskCount: number | null;
+  templateVersionId: string | null; jobId: string | null;
   approverId: string | null; cancellationReason: string | null;
 };
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
