@@ -73,7 +73,8 @@ M1.0 由启动与请求基础设施闭环验收。EduFlow 基线结果留在开�
 本地用 `server/.env.eltd.example` 准备 `server/.env.eltd`，填写有权访问 `eltd_platform_db` 的数据库账号，设置至少 32 字节的独立随机 `ELTD_AUTH_SECRET`。`ELTD_WEB_ORIGIN` 默认是 `http://127.0.0.1:5174`，与实际浏览器访问的 Origin 一致且无尾部斜杠。
 
 1. 在 `server` 执行 `npm run build`，再执行 `npm run db:eltd:migrate` 安装或升级认证和组织人员表。
-2. 通过当前终端的环境变量设置 `ELTD_BOOTSTRAP_USERNAME` 和 `ELTD_BOOTSTRAP_PASSWORD`，执行 `npm run auth:eltd:bootstrap` 创建第一个管理员，随后从终端环境移除这两个变量。已有同名用户时命令失败，保留原账号。
+2. 本机 MySQL 的开发库在迁移成功后自动创建首个管理员，初始用户名和密码均为 `admin`。已有管理员时保留现有账号和密码。已完成迁移的本地库也可运行 `npm run auth:eltd:bootstrap -- --local-admin`。
+3. 生产环境通过当前终端的环境变量设置 `ELTD_BOOTSTRAP_USERNAME` 和 `ELTD_BOOTSTRAP_PASSWORD`，执行 `npm run auth:eltd:bootstrap` 创建第一个管理员，随后移除这两个变量。已有同名用户时命令失败，保留原账号。
 3. 分别在 `server`、`client` 执行 `npm run dev`。API 默认监听 `127.0.0.1:3001`，Vite 默认监听 `127.0.0.1:5174`。打开 `/login` 登录。后端可先运行 `npm run build`，再运行 `npm start`。前端 `npm run build` 产物位于 `client/dist`。
 
 根目录的 Compose 使用 `server/.env.eltd`。部署前先对目标 ELTD 数据库执行迁移，将 `ELTD_WEB_ORIGIN` 设置为用户实际访问的 HTTPS 来源。容器默认连接宿主机 MySQL，可通过 Compose 变量 `ELTD_COMPOSE_MYSQL_HOST` 指定其他主机。上传文件保存在独立的 `eltd-files` 命名卷。

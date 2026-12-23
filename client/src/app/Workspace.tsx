@@ -8,6 +8,7 @@ import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-d
 import { eltdApi, useGetCurrentUserQuery, useLogoutMutation } from '../api';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
+import { PersonalAccount } from './PersonalAccount';
 
 type NavigationItem = { text: string; href: string; icon: typeof AppstoreOutlined; visible: boolean; exact?: boolean; match?: string };
 
@@ -75,13 +76,18 @@ export function Workspace({ title, learning = false, review = false, workbench =
     .filter(({ href, match, exact }) => pathname === (match ?? href) || (!exact && pathname.startsWith((match ?? href) + '/')))
     .sort((left, right) => (right.match ?? right.href).length - (left.match ?? left.href).length)[0];
 
+  const returnToLogin = (passwordChanged = false) => {
+    draftChanged.current = false;
+    // 先卸载受保护页面，再清理缓存，避免会话查询抢先触发一次登录跳转。
+    void navigate('/login', { replace: true, flushSync: true, state: passwordChanged ? { passwordChanged: true } : undefined });
+    dispatch(eltdApi.util.resetApiState());
+  };
+
   const signOut = async () => {
     const result = await logout();
     setConfirmLogout(false);
     if ('error' in result) return;
-    draftChanged.current = false;
-    navigate('/login', { replace: true });
-    dispatch(eltdApi.util.resetApiState());
+    returnToLogin();
   };
 
   return (
@@ -110,6 +116,8 @@ export function Workspace({ title, learning = false, review = false, workbench =
           <Space>
             <Avatar aria-hidden="true" size="small" icon={<UserOutlined />} className="eltd-user-avatar" />
             <Typography.Text className="eltd-account">{user.displayName}</Typography.Text>
+            <PersonalAccount user={user} hasUnsavedDraft={draftState.isDirty} disabled={logoutState.isLoading}
+              onPasswordChanged={() => returnToLogin(true)} />
             <Button type="text" icon={<LogoutOutlined aria-hidden="true" />} loading={logoutState.isLoading} onClick={() => {
               if (draftChanged.current) setConfirmLogout(true);
               else void signOut();

@@ -9,7 +9,7 @@
     "dev:eltd": "npm run dev --",
     "start:eltd": "npm start",
     "start:eltd:worker": "node dist/eltd-publish-worker.js",
-    "db:eltd:migrate": "typeorm migration:run -d dist/database/data-source.js",
+    "db:eltd:migrate": "typeorm migration:run -d dist/database/data-source.js && node dist/auth/bootstrap-admin.js --auto-local-admin",
     "auth:eltd:bootstrap": "node dist/auth/bootstrap-admin.js",
     "build": "nest build",
     "test": "jest --runInBand"

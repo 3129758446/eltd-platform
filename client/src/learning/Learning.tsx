@@ -92,7 +92,8 @@ function TaskDetails({ id }: { id: string }) {
   const [attachment, setAttachment] = useState<{ id: string; originalName: string }>();
   const workspace = useContext(WorkspaceDraftContext);
   const dirty = Boolean(content || attachment);
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
+  const blocker = useBlocker(({ currentLocation, nextLocation }) =>
+    (workspace?.isDirty() ?? dirty) && currentLocation.pathname !== nextLocation.pathname);
   const keyFor = useLearningKey();
   useBoundary(task, result.refetch);
   useEffect(() => {

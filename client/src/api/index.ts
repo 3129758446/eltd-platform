@@ -42,7 +42,17 @@ export const eltdApi = createApi({
         return failure ? { error: failure } : { data: null };
       },
     }),
+    changePassword: builder.mutation<null, { oldPassword: string; newPassword: string }>({
+      async queryFn(credentials, _api, _extra, request) {
+        const result = await request({ url: '/api/v1/auth/password', method: 'PATCH', data: credentials });
+        if (result.error) return { error: result.error };
+        // 服务端已撤销会话，阻止在途刷新恢复旧令牌。
+        await eltdSession.beginTransition();
+        eltdSession.endTransition(null);
+        return { data: null };
+      },
+    }),
   }),
 });
 
-export const { useGetReadinessQuery, useGetCurrentUserQuery, useLoginMutation, useLogoutMutation } = eltdApi;
+export const { useGetReadinessQuery, useGetCurrentUserQuery, useLoginMutation, useLogoutMutation, useChangePasswordMutation } = eltdApi;

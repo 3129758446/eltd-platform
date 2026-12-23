@@ -6,9 +6,17 @@ import { hashPassword } from './password';
 
 async function bootstrapAdmin() {
   loadEltdEnv();
-  const username = process.env.ELTD_BOOTSTRAP_USERNAME?.trim();
-  const password = process.env.ELTD_BOOTSTRAP_PASSWORD;
-  if (!username || username.length > 64 || !password || password.length < 12 || password.length > 128) {
+  const autoLocalAdmin = process.argv.includes('--auto-local-admin');
+  const localAdmin = autoLocalAdmin || process.argv.includes('--local-admin');
+  const isLocalMysql = ['localhost', '127.0.0.1', '::1'].includes(process.env.ELTD_MYSQL_HOST?.trim() ?? '');
+  const isDevelopment = !process.env.NODE_ENV || process.env.NODE_ENV === 'development';
+  if (localAdmin && !(isLocalMysql && isDevelopment)) {
+    if (autoLocalAdmin) return;
+    throw new Error('--local-admin 仅支持使用本机 MySQL 的开发环境');
+  }
+  const username = localAdmin ? 'admin' : process.env.ELTD_BOOTSTRAP_USERNAME?.trim();
+  const password = localAdmin ? 'admin' : process.env.ELTD_BOOTSTRAP_PASSWORD;
+  if (!username || username.length > 64 || !password || (!localAdmin && password.length < 12) || password.length > 128) {
     throw new Error('请提供 ELTD_BOOTSTRAP_USERNAME 与 12–128 字符的 ELTD_BOOTSTRAP_PASSWORD');
   }
 
@@ -16,15 +24,20 @@ async function bootstrapAdmin() {
   try {
     if (await source.showMigrations()) throw new Error('请先执行 ELTD 数据库迁移');
     const passwordHash = await hashPassword(password);
-    await source.transaction(async (tx) => {
+    const created = await source.transaction(async (tx) => {
+      // 先锁定管理员角色行，让首次初始化检查与并发引导在同一事务中完成。
+      await tx.query("INSERT INTO roles (id, code, name) VALUES (?, 'admin', '系统管理员') ON DUPLICATE KEY UPDATE id = id", [randomUUID()]);
+      const [role]: { id: string; status: string }[] = await tx.query("SELECT id, status FROM roles WHERE code = 'admin'");
+      if (localAdmin) {
+        const [existing] = await tx.query('SELECT id FROM user_roles WHERE role_id = ? LIMIT 1 FOR UPDATE', [role.id]);
+        if (existing) return false;
+      }
+      if (role.status !== 'ACTIVE') throw new Error('管理员角色已停用');
       const userId = randomUUID();
       await tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
         [userId, username, passwordHash, username]);
-      await tx.query("INSERT INTO roles (id, code, name) VALUES (?, 'admin', '系统管理员') ON DUPLICATE KEY UPDATE id = id", [randomUUID()]);
       await tx.query('INSERT INTO permissions (id, code, name) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE id = id',
         [randomUUID(), ADMIN_WORKSPACE_PERMISSION, '进入管理端']);
-      const [role]: { id: string; status: string }[] = await tx.query("SELECT id, status FROM roles WHERE code = 'admin'");
-      if (role.status !== 'ACTIVE') throw new Error('管理员角色已停用');
       const [permission]: { id: string }[] = await tx.query('SELECT id FROM permissions WHERE code = ?', [ADMIN_WORKSPACE_PERMISSION]);
       const grantId = randomUUID();
       await tx.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?, ?, ?)', [grantId, userId, role.id]);
@@ -38,8 +51,9 @@ async function bootstrapAdmin() {
           'training:template:read','training:template:manage','training:template:publish','training:plan:create','training:plan:approve','practice:review',
           'training:plan:publish','training:plan:direct-publish','training:plan:close','training:plan:transfer-owner'
         ) ON DUPLICATE KEY UPDATE role_id = role_id`, [role.id]);
+      return true;
     });
-    console.log('ELTD 初始管理员已创建');
+    console.log(created ? 'ELTD 初始管理员已创建' : '已有管理员账号，保留现有密码');
   } finally {
     await source.destroy();
   }

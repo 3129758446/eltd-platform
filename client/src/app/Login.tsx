@@ -1,12 +1,13 @@
 import { AppstoreOutlined, ArrowRightOutlined, BookOutlined, CheckCircleOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Typography } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useLoginMutation } from '../api';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
 
 export function Login() {
   const [login, state] = useLoginMutation();
   const navigate = useNavigate();
+  const { state: arrival } = useLocation();
   const submit = async (credentials: { username: string; password: string }) => {
     const result = await login(credentials);
     if ('data' in result && result.data) {
@@ -38,12 +39,13 @@ export function Login() {
       <section className="eltd-login-main" aria-labelledby="eltd-login-title">
         <div className="eltd-login-form">
           <Typography.Title id="eltd-login-title" level={2}>登录工作台</Typography.Title>
+          {arrival?.passwordChanged && <Alert type="success" showIcon title="密码已修改，请使用新密码登录" style={{ marginBottom: 16 }} />}
           <Form layout="vertical" onFinish={submit} size="large" requiredMark={false}>
             <Form.Item label="用户名" name="username" rules={[{ required: true }]}>
               <Input prefix={<UserOutlined />} autoComplete="username" maxLength={64} placeholder="输入用户名" />
             </Form.Item>
-            <Form.Item label="密码" name="password" rules={[{ required: true }]}>
-              <Input.Password prefix={<LockOutlined />} autoComplete="current-password" maxLength={128} placeholder="输入密码" />
+            <Form.Item label="密码" name="password" rules={[{ required: true }, { max: 128, message: '密码最多 128 个字符' }]}>
+              <Input.Password prefix={<LockOutlined />} autoComplete="current-password" placeholder="输入密码" />
             </Form.Item>
             {state.isError && <Alert type="error" showIcon title={message} style={{ marginBottom: 16 }} />}
             <Button type="primary" htmlType="submit" loading={state.isLoading} block icon={<ArrowRightOutlined aria-hidden="true" />}

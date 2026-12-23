@@ -283,6 +283,77 @@ async function verifyImportProgressAfterReload(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyPersonalPasswordChange(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const admin = { ...user, username: 'account-fixture', permissionCodes: ['workspace:admin'] };
+  const initial = 'fixture-old-password', replacement = 'fixture-new-password';
+  let password = initial;
+  let token = 'before-password-change';
+  let changes = 0;
+  try {
+    await page.route('**/health/ready', (route) =>
+      route.fulfill({ json: { code: 0, msg: 'success', data: { status: 'UP' }, requestId: 'account' } }));
+    await page.route('**/api/v1/auth/**', async (route) => {
+      const request = route.request();
+      const action = new URL(request.url()).pathname.split('/').at(-1);
+      const ok = (data) => route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 'account' } });
+      const fail = (status, msg, reason) => route.fulfill({ status, json: { code: status, msg, data: { reason }, requestId: 'account' } });
+      const unauthenticated = () => fail(401, '请重新登录', 'SESSION_REVOKED');
+      const session = () => ({ accessToken: token, expiresIn: 3600, user: admin });
+      if (action === 'refresh') return token ? ok(session()) : unauthenticated();
+      if (action === 'me') return token && request.headers().authorization === 'Bearer ' + token ? ok(admin) : unauthenticated();
+      if (action === 'login' && request.method() === 'POST') {
+        if (request.postDataJSON()?.password !== password) return fail(401, '用户名或密码错误', 'UNAUTHENTICATED');
+        token = 'after-password-change';
+        return ok(session());
+      }
+      if (action === 'password' && request.method() === 'PATCH') {
+        assert.equal(request.headers().authorization, 'Bearer before-password-change');
+        assert.deepEqual(Object.keys(request.postDataJSON()).sort(), ['newPassword', 'oldPassword']);
+        changes++;
+        const { oldPassword, newPassword } = request.postDataJSON();
+        if (oldPassword !== password) return fail(422, '原密码不正确', 'VALIDATION_FAILED');
+        password = newPassword;
+        token = null;
+        return ok(null);
+      }
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto(origin + '/admin');
+    await page.getByRole('button', { name: '个人中心' }).click();
+    const dialog = page.getByRole('dialog', { name: '个人中心' });
+    const change = dialog.getByRole('button', { name: '修改密码' });
+    const old = dialog.getByLabel('当前密码', { exact: true });
+    const confirm = dialog.getByLabel('确认新密码', { exact: true });
+    await dialog.getByText(admin.username).waitFor();
+    await old.fill('incorrect-password');
+    await dialog.getByLabel('新密码', { exact: true }).fill(replacement);
+    await confirm.fill('different-password');
+    await change.click();
+    await dialog.getByText('两次输入的新密码不一致').waitFor();
+    assert.equal(changes, 0);
+    await confirm.fill(replacement);
+    await change.click();
+    await dialog.getByRole('alert').filter({ hasText: '原密码不正确' }).waitFor();
+    await old.fill(initial);
+    await change.click();
+    await page.waitForURL('**/login');
+    await page.getByText('密码已修改，请使用新密码登录').waitFor();
+    assert.equal(changes, 2);
+    assert.equal(await page.evaluate(() => sessionStorage.getItem('eltd:tab-account')), null);
+    const login = page.getByRole('button', { name: /^登\s*录$/ });
+    await page.getByLabel('用户名', { exact: true }).fill(admin.username);
+    await page.getByLabel('密码', { exact: true }).fill(initial);
+    await login.click();
+    await page.getByText('用户名或密码错误').waitFor();
+    await page.getByLabel('密码', { exact: true }).fill(replacement);
+    await login.click();
+    await page.waitForURL('**/admin');
+    await page.getByRole('button', { name: '个人中心' }).waitFor();
+  } finally { await page.close(); }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -336,7 +407,8 @@ async function run() {
     await verifyFrozenPlanTaskEstimate(browser, origin);
     await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);
-    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations, downlisted draft warning and import progress recovery.');
+    await verifyPersonalPasswordChange(browser, origin);
+    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations, downlisted draft warning, import progress recovery and personal password change.');
   } finally { await browser.close(); }
 }
 
