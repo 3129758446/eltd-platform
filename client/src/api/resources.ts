@@ -11,7 +11,7 @@ export type CourseVersion = VersionSummary & {
   summary: string; content: string; estimatedMinutes: number; fileIds: string[]; contentBlockedAt: string | null;
 };
 export type CourseDraft = Pick<CourseVersion, 'revision' | 'title' | 'summary' | 'content' | 'estimatedMinutes' | 'fileIds'>;
-export type CourseAttachment = { id: string; originalName: string; mime: string; sizeBytes: number };
+type CourseAttachment = { id: string; originalName: string; mime: string; sizeBytes: number };
 type PublicationCommand = { id: string; courseId: string; revision: number } &
   ({ action: 'publish' } | { action: 'unpublish'; reason: string });
 type CategoryEdit = Partial<Pick<CourseCategory, 'name' | 'status'>>;

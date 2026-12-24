@@ -43,7 +43,7 @@ export function PersonalAccount({ user, hasUnsavedDraft, disabled, onPasswordCha
         {dialog?.unsavedDraft && <Alert type="warning" showIcon title="退出后，当前表单中未保存的内容将丢失。" />}
       </Space>}
       {!confirming && <Descriptions size="small" column={1} items={[
-        { key: 'username', label: '用户名', children: user.username },
+        { key: 'username', label: user.employeeId ? '工号' : '用户名', children: user.username },
         { key: 'displayName', label: '显示名称', children: user.displayName },
       ]} />}
       <Form<PasswordFields> form={form} layout="vertical" clearOnDestroy disabled={state.isLoading}

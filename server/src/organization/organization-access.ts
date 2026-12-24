@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { EntityManager } from 'typeorm';
+import { adminIdentity } from '../auth/admin-identity';
 import { apiError } from '../auth/auth.errors';
 import { EltdAuthService } from '../auth/auth.service';
 import { EltdDatabaseService } from '../database/eltd-database.service';
@@ -23,8 +24,8 @@ export function notFound(): never {
   throw apiError(404, 'NOT_FOUND', '记录不存在');
 }
 
-export function conflict(message: string): never {
-  throw apiError(409, 'STATE_CONFLICT', message, 40902);
+export function conflict(message: string, reason = 'STATE_CONFLICT'): never {
+  throw apiError(409, reason, message, 40902);
 }
 
 export async function isBootstrapAdmin(tx: EntityManager, userId: string) {
@@ -103,9 +104,7 @@ export class OrganizationAccess {
   }
 
   async hasSystemAdmin() {
-    const [row] = await this.tx.query(`SELECT ur.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id
-      JOIN role_scopes s ON s.user_role_id=ur.id AND s.scope_type='ALL'
-      WHERE ur.user_id=? AND r.code='admin' AND r.status='ACTIVE' LIMIT 1`, [this.actorId]);
+    const [row] = await this.tx.query(`SELECT u.id FROM users u WHERE u.id = ? AND ${adminIdentity}`, [this.actorId]);
     return Boolean(row);
   }
 

@@ -25,7 +25,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | --- | --- | --- |
 | `departments` | `id,parent_id?,name,status`，父节点自关联 | IDX `(parent_id,status,id)`，移动写操作串行校验防环 |
 | `positions` | `id,code,name,status` | UQ `code` |
-| `users` | `id,username,password_hash,display_name,status,authz_revision` | UQ `username`，停用账号在认证时即时生效 |
+| `users` | `id,username,password_hash,display_name,status,authz_revision` | UQ `username`。管理员以此登录，员工用 `employees.employee_no`。自动开户以默认凭据标识关联工号，员工改密后保存普通 bcrypt 摘要 |
 | `roles` / `permissions` | `id,code,name`，角色带 `status,authz_revision` | 各表 UQ `code` |
 | `user_roles` / `role_permissions` | 分别为账号与角色、角色与权限的关联 | UQ `(user_id,role_id)`、`(role_id,permission_id)`，配反向索引 |
 | `role_scopes` | `id,user_role_id,scope_type,department_id?` | 范围归属单次角色授予。以类型和部门组合生成非空 `scope_key`，UQ `(user_role_id,scope_key)`，避免 MySQL 唯一键允许多个 NULL |

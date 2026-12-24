@@ -7,7 +7,7 @@ import type { AuditEvent } from '../api/organization';
 import { Employees } from './Employees';
 import { QueryError } from './fields';
 import { Departments, Positions } from './Structure';
-import { Roles, Users } from './System';
+import { Roles } from './System';
 
 function AuditLogs() {
   const [query, setQuery] = useState<{ page: number; pageSize: number; action?: string }>({ page: 1, pageSize: 20 });
@@ -45,10 +45,8 @@ export default function Organization() {
   if (has('employee:read')) {
     items.push({ key: 'employees', label: '员工', children: <Employees editable={has('employee:manage')}
       canReadProfile={has('training:profile:read')}
-      canBind={Boolean(user?.roleCodes.includes('admin')) && global('system:users') && global('employee:bind') && global('employee:manage')} /> });
-  }
-  if (user && global('system:users')) {
-    items.push({ key: 'users', label: '账号', children: <Users canGrant={global('system:roles')} currentUserId={user.id} /> });
+      currentUserId={user?.id} canGrant={global('system:roles')}
+      canDelete={Boolean(user?.roleCodes.includes('admin')) && global('employee:manage')} /> });
   }
   if (global('system:roles')) items.push({ key: 'roles', label: '角色', children: <Roles /> });
   if (global('system:audit:read')) items.push({ key: 'audit', label: '审计记录', children: <AuditLogs /> });

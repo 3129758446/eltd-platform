@@ -5,7 +5,8 @@ import { EntityManager } from 'typeorm';
 import { EltdDatabaseService } from '../database/eltd-database.service';
 import { ACCESS_TTL, ELTD_AUTH_CONFIG, EltdAuthConfig, REFRESH_TTL_MS } from './auth.config';
 import { apiError } from './auth.errors';
-import { digest, hashPassword, matchesPassword } from './password';
+import { adminIdentity, usableAccount } from './admin-identity';
+import { digest, hashPassword, matchesLoginPassword } from './password';
 
 interface Account {
   id: string;
@@ -14,6 +15,7 @@ interface Account {
   password_hash: string;
   status: 'ACTIVE' | 'INACTIVE';
   authz_revision: number;
+  employeeNo?: string;
 }
 
 interface RefreshRow {
@@ -24,7 +26,6 @@ interface RefreshRow {
   expires_at: Date;
 }
 
-const dummyHash = '$2a$12$C6UzMDM.H6dfI/f/IKcEe.bQj9BVMJzGQpnRD5sF5ChAJCI7Y2v9a';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const accessIssuer = 'eltd';
 const accessAudience = 'eltd-api';
@@ -36,18 +37,18 @@ export class EltdAuthService {
     @Inject(ELTD_AUTH_CONFIG) private readonly config: EltdAuthConfig,
   ) {}
 
-  async login(username: string, password: string) {
+  async login(identifier: string, password: string) {
     const db = await this.database.initialize();
-    const [candidate]: Account[] = await db.query('SELECT * FROM users WHERE username = ?', [username]);
-    const matches = await matchesPassword(password, candidate?.password_hash ?? dummyHash);
+    const candidate = await this.findLogin(db.manager, identifier);
+    const matches = await matchesLoginPassword(password, candidate?.password_hash, candidate?.employeeNo);
     if (!candidate || !matches || candidate.status !== 'ACTIVE') {
-      throw apiError(401, 'UNAUTHENTICATED', '用户名或密码错误');
+      throw apiError(401, 'UNAUTHENTICATED', '工号、管理员用户名或密码错误');
     }
 
     const session = await db.transaction(async (tx) => {
       const account = await this.lockAccount(tx, candidate.id);
       if (!account || account.status !== 'ACTIVE' || account.password_hash !== candidate.password_hash
-        || await this.hasInactiveEmployee(tx, account.id)) return null;
+        || (await this.findLogin(tx, identifier))?.id !== account.id) return null;
       const familyId = randomUUID();
       const now = new Date();
       const expiresAt = new Date(now.getTime() + REFRESH_TTL_MS);
@@ -75,7 +76,7 @@ export class EltdAuthService {
       );
       if (!account || !current) return null;
       const now = new Date();
-      if (current.status === 'ROTATED' || account.status !== 'ACTIVE' || await this.hasInactiveEmployee(tx, account.id)) {
+      if (current.status === 'ROTATED' || account.status !== 'ACTIVE' || !await this.canSignIn(tx, account.id)) {
         await this.revokeFamily(tx, current.family_id, now);
         return null;
       }
@@ -119,8 +120,7 @@ export class EltdAuthService {
   private async activeAccount(actor: { userId: string; familyId: string }, tx: EntityManager) {
     const [account]: Account[] = await tx.query(
       `SELECT u.* FROM users u
-       WHERE u.id = ? AND u.status = 'ACTIVE'
-       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id = u.id AND e.status = 'INACTIVE')
+       WHERE u.id = ? AND ${usableAccount}
        AND EXISTS (SELECT 1 FROM refresh_tokens t WHERE t.user_id = u.id AND t.family_id = ?
                    AND t.status = 'ACTIVE' AND t.expires_at > UTC_TIMESTAMP(3))`,
       [actor.userId, actor.familyId],
@@ -139,10 +139,13 @@ export class EltdAuthService {
         "SELECT id FROM refresh_tokens WHERE user_id = ? AND family_id = ? AND status = 'ACTIVE' AND expires_at > UTC_TIMESTAMP(3)",
         [actor.userId, actor.familyId],
       );
-      if (!account || account.status !== 'ACTIVE' || !session || await this.hasInactiveEmployee(tx, actor.userId)) {
+      if (!account || account.status !== 'ACTIVE' || !session || !await this.canSignIn(tx, actor.userId)) {
         throw apiError(401, 'SESSION_REVOKED', '请重新登录');
       }
-      if (!await matchesPassword(oldPassword, account.password_hash)) {
+      const [employee]: { employeeNo: string }[] = await tx.query(
+        "SELECT employee_no AS employeeNo FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [actor.userId],
+      );
+      if (!await matchesLoginPassword(oldPassword, account.password_hash, employee?.employeeNo)) {
         throw apiError(422, 'VALIDATION_FAILED', '原密码不正确');
       }
       await tx.query('UPDATE users SET password_hash = ?, authz_revision = authz_revision + 1 WHERE id = ?', [passwordHash, account.id]);
@@ -179,9 +182,17 @@ export class EltdAuthService {
     return tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE family_id = ? AND status = 'ACTIVE'", [now, familyId]);
   }
 
-  private async hasInactiveEmployee(tx: EntityManager, userId: string) {
-    const [employee] = await tx.query("SELECT id FROM employees WHERE user_id = ? AND status = 'INACTIVE'", [userId]);
-    return Boolean(employee);
+  private async findLogin(tx: EntityManager, identifier: string): Promise<Account | undefined> {
+    const [admin]: Account[] = await tx.query(`SELECT u.* FROM users u WHERE u.username = ? AND ${adminIdentity}`, [identifier]);
+    if (admin) return admin;
+    const [employee]: Account[] = await tx.query(`SELECT u.*,e.employee_no AS employeeNo FROM employees e JOIN users u ON u.id = e.user_id
+      WHERE e.employee_no = ? AND e.status = 'ACTIVE' AND NOT ${adminIdentity}`, [identifier]);
+    return employee;
+  }
+
+  private async canSignIn(tx: EntityManager, userId: string) {
+    const [account] = await tx.query(`SELECT u.id FROM users u WHERE u.id = ? AND ${usableAccount}`, [userId]);
+    return Boolean(account);
   }
 
   private async createRefresh(tx: EntityManager, userId: string, familyId: string, now: Date, expiresAt: Date) {
@@ -216,16 +227,17 @@ export class EltdAuthService {
        WHERE ur.user_id = ? ORDER BY r.code,p.code,s.scope_key`,
       [account.id],
     );
-    const [employee]: { id: string; departmentId: string }[] = await tx.query(
-      "SELECT id,dept_id AS departmentId FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [account.id],
+    const [employee]: { id: string; departmentId: string; employeeNo: string; displayName: string }[] = await tx.query(
+      `SELECT id,dept_id AS departmentId,employee_no AS employeeNo,display_name AS displayName
+       FROM employees WHERE user_id = ? AND status = 'ACTIVE'`, [account.id],
     );
     // 部门树调整可能改变同一授权范围的有效成员，即使权限码没有变化。
     const departmentTree = grants.some(({ scopeType }) => scopeType === 'DEPARTMENT_TREE')
       ? await tx.query('SELECT id,parent_id AS parentId FROM departments ORDER BY id') : [];
     return {
       id: account.id,
-      username: account.username,
-      displayName: account.display_name,
+      username: employee?.employeeNo ?? account.username,
+      displayName: employee?.displayName ?? account.display_name,
       employeeId: employee?.id ?? null,
       authorizationVersion: digest(JSON.stringify([account.id, account.authz_revision, employee, grants, departmentTree])),
       roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],

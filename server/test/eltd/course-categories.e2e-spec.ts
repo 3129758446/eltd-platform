@@ -74,6 +74,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let scopedImporter: string;
   let otherImporter: string;
   let rosterReader: string;
+  const operatorDepartment = randomUUID();
+  const operatorPosition = randomUUID();
   let plannerDepartment: string;
   let fileDirectory: string;
   const previousFileDirectory = process.env.ELTD_FILE_DIR;
@@ -102,6 +104,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const departmentId = randomUUID();
     plannerDepartment = departmentId;
     await db.query('INSERT INTO departments (id, name) VALUES (?, ?)', [departmentId, '测试部门']);
+    await db.query("INSERT INTO departments (id,name) VALUES (?,'操作员档案部门')", [operatorDepartment]);
+    await db.query("INSERT INTO positions (id,code,name) VALUES (?,'TEST-OPERATOR','操作员岗位')", [operatorPosition]);
     const passwordHash = await hashPassword(password);
     const module = await Test.createTestingModule({ imports: [EltdModule] })
       .overrideProvider(DataSource).useValue(db)
@@ -114,6 +118,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       const userId = randomUUID();
       await db!.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
         [userId, username, passwordHash, username]);
+      await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,?,?,?,?,?)',
+        [randomUUID(), username, username, userId, operatorDepartment, operatorPosition]);
       if (permissions.length) {
         const roleId = randomUUID();
         const grantId = randomUUID();
@@ -386,7 +392,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       [userId, username, name, seed.password_hash]);
     await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,?,?,?,?,?)',
       [employeeId, employeeId, name, userId, plannerDepartment, position]);
-    const { accessToken } = await app!.get(EltdAuthService).login(username, password);
+    const { accessToken } = await app!.get(EltdAuthService).login(employeeId, password);
     const { course } = await courseFixture(name);
     const { id: versionId } = await newVersion(course.id);
     const content = '验收冻结正文';
@@ -503,6 +509,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const userId = randomUUID(), grant = randomUUID(), username = 'rbac-seeded-hr';
     await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES (?,?,?,?)',
       [userId, username, '预置培训管理员', seed.password_hash]);
+    await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES (?,?,?,?,?,?)',
+      [randomUUID(), username, '预置培训管理员', userId, operatorDepartment, operatorPosition]);
     await db!.query("INSERT INTO user_roles (id,user_id,role_id) SELECT ?,?,id FROM roles WHERE code='eltd:training-hr'", [grant, userId]);
     await db!.query("INSERT INTO role_scopes (id,user_role_id,scope_type,department_id) VALUES (?,?,'DEPARTMENT',?)",
       [randomUUID(), grant, plannerDepartment]);
@@ -665,16 +673,15 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         UTC_TIMESTAMP(3)+INTERVAL 2 DAY,'ACTIVE',5,2,UTC_TIMESTAMP(3)-INTERVAL 1 DAY)`,
     [planId, template.versionId, planOwner.id, planOwner.id, approver.id, reviewer.id]);
     for (const username of ['learning-a', 'learning-b']) {
-      const [user] = await db!.query('SELECT id FROM users WHERE username=?', [username]);
-      const id = randomUUID(), member = randomUUID(), instance = randomUUID(), read = randomUUID(), practice = randomUUID();
-      await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,created_at)
-        VALUES (?,?,?,?,?,?,UTC_TIMESTAMP(3))`, [id, username, username, user.id, plannerDepartment, position]);
+      const [{ id, userId }] = await db!.query('SELECT id,user_id AS userId FROM employees WHERE employee_no=?', [username]);
+      const member = randomUUID(), instance = randomUUID(), read = randomUUID(), practice = randomUUID();
+      await db!.query('UPDATE employees SET dept_id=?,position_id=? WHERE id=?', [plannerDepartment, position, id]);
       await db!.query(`INSERT INTO plan_members (id,plan_id,employee_id,dept_snapshot_id,dept_snapshot_name,position_snapshot,mentor_user_id)
         VALUES (?,?,?,?,'测试部门',?,?)`, [member, planId, id, plannerDepartment, position, reviewer.id]);
       await db!.query('INSERT INTO learning_instances (id,plan_member_id,total_count) VALUES (?,?,2)', [instance, member]);
       await db!.query('INSERT INTO learning_tasks (id,instance_id,template_task_id,stage_order,task_order,status) VALUES (?,?,?,1,1,\'READY\'),(?,?,?,2,1,\'LOCKED\')',
         [read, instance, readNode, practice, instance, practiceNode]);
-      learners.push({ id, userId: user.id, member, instance, read, practice });
+      learners.push({ id, userId, member, instance, read, practice });
     }
     const [a, b] = learners;
     const learnerPlans = (token = learnerA) => authGet('/api/v1/me/training-plans', token);
@@ -708,10 +715,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const preview = (await authPost('/api/v1/employees/selection-preview')
       .send({ planId: draftPlan.id, revision: 2, selection }).expect(200)).body.data;
     const submitWithMentor = () => authPost(draftPath + '/submit').send({ revision: 2, previewId: preview.previewId });
-    const mentorEmployee = randomUUID();
-    const setMentorInactive = () => db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
-      VALUES (?,'inactive-mentor','停用导师',?,?,?,'INACTIVE')`, [mentorEmployee, reviewer.id, plannerDepartment, position]);
-    const removeMentorEmployee = () => db!.query('DELETE FROM employees WHERE id=?', [mentorEmployee]);
+    const setMentorInactive = () => db!.query("UPDATE employees SET status='INACTIVE' WHERE user_id=?", [reviewer.id]);
+    const removeMentorEmployee = () => db!.query("UPDATE employees SET status='ACTIVE' WHERE user_id=?", [reviewer.id]);
     await setMentorInactive();
     try {
       await authGet(draftPath + '/assignee-options').query({ kind: 'MENTOR', keyword: 'learning-mentor' }).expect(200)
@@ -773,7 +778,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       employeeId: a.id, employeeName: 'learning-a', total: 1,
       items: [{ plan: { id: planId, mode: 'PHASED', status: 'ACTIVE', outcome: null }, completedTags: [], evidenceTaskIds: [] }],
     }));
-    await authGet(ownProfile, reader).expect(404);
+    await authGet(ownProfile, reader).expect(200)
+      .expect(({ body }) => expect(body.data.items).toEqual([]));
     await authGet(employeeProfile(a.id), rosterReader).expect(403);
     await authGet(employeeProfile(a.id), mentor).expect(403);
     await authGet(employeeProfile(a.id) + evidencePath, profileReader).query({ page: 2, pageSize: 1 }).expect(200)
@@ -1087,17 +1093,28 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     await authGet('/api/v1/submissions/' + pending.id, nextMentor).expect(200).expect(({ body }) =>
       expect(body.data).toMatchObject({ review: null, displayStatus: 'NOT_GRADUATED' }));
     const [replacement] = await db!.query("SELECT id FROM users WHERE username='draft-manager'");
+    const [replacementEmployee] = await db!.query('SELECT id FROM employees WHERE user_id=?', [replacement.id]);
     const [original] = await db!.query('SELECT user_id AS userId FROM employees WHERE id=?', [a.id]);
+    await db!.query('UPDATE employees SET user_id=NULL WHERE id=?', [replacementEmployee.id]);
     await db!.query('UPDATE employees SET user_id=? WHERE id=?', [replacement.id, a.id]);
     try {
       await authGet('/api/v1/files/' + attachment.id + '/download', draftManager).expect(200);
-      await authGet('/api/v1/files/' + attachment.id + '/download', learnerA).expect(404);
-    } finally { await db!.query('UPDATE employees SET user_id=? WHERE id=?', [original.userId, a.id]); }
+      await authGet('/api/v1/files/' + attachment.id + '/download', learnerA).expect(401);
+    } finally {
+      await db!.query('UPDATE employees SET user_id=? WHERE id=?', [original.userId, a.id]);
+      await db!.query('UPDATE employees SET user_id=? WHERE id=?', [replacement.id, replacementEmployee.id]);
+    }
   }, 30000);
 
   it('keeps both plan modes separate and binds an authorized preview to the saved revision and employee IDs', async () => {
     const path = '/api/v1/training-plans';
     const previewPath = '/api/v1/employees/selection-preview';
+    const quickCoursesPath = path + '/quick-course-options';
+    await http().get(quickCoursesPath).expect(401);
+    await authGet(quickCoursesPath, scopedPlanner).expect(403);
+    await authGet(quickCoursesPath, reader).expect(403);
+    await authGet(quickCoursesPath).query({ page: 1, pageSize: 20, keyword: '未匹配的课程名称' }).expect(200)
+      .expect(({ body }) => expect(body.data).toEqual({ items: [], total: 0, page: 1, pageSize: 20 }));
     const employeeId = randomUUID();
     const outsideEmployeeId = randomUUID();
     const outsideDepartment = randomUUID();
@@ -1282,14 +1299,12 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const takeover = (token: string, newOwnerId = receiver.id) => authPost(url + '/transfer-owner', token)
       .send({ revision: 5, newOwnerId, reason: '原负责人被撤回培训下发权限' });
     await takeover(transferOperator).expect(409).expect(({ body }) => expect(body.data.reason).toBe('OWNER_STILL_ELIGIBLE'));
-    const inactiveBinding = randomUUID();
-    await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
-      VALUES (?,'TRANSFER-OLD','停用负责人',?,?,?,'INACTIVE')`, [inactiveBinding, creator.id, department, position]);
+    await db!.query("UPDATE employees SET status='INACTIVE' WHERE user_id=?", [creator.id]);
     try {
       await authGet(base + '/transfer-candidates', transferOperator).query({ keyword: '审批后接管' }).expect(200)
         .expect(({ body }) => expect(body.data.items[0].id).toBe(planId));
       await authGet(url, editor).expect(401);
-    } finally { await db!.query('UPDATE employees SET user_id=NULL WHERE id=?', [inactiveBinding]); }
+    } finally { await db!.query("UPDATE employees SET status='ACTIVE' WHERE user_id=?", [creator.id]); }
     await takeover(scopedTransferOperator).expect(403);
     await takeover(editor).expect(403);
     const [role] = await db!.query("SELECT id FROM roles WHERE code='category-editor'");
@@ -1397,6 +1412,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       [ids.map((id, index) => [id, '接管批量分页', 'QUICK', index === 0 || index === 100 ? explicit : '{}', owner.id, owner.id])]);
     await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES ?',
       [userIds.map((id, index) => [id, 'bulk-owner-' + index, '接管候选批量', fixture.passwordHash])]);
+    await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES ?',
+      [userIds.map((id, index) => [randomUUID(), 'bulk-owner-' + index, '接管候选批量', id, operatorDepartment, operatorPosition])]);
     await db!.query('INSERT INTO user_roles (id,user_id,role_id) VALUES ?', [roleGrants]);
     await db!.query('INSERT INTO role_scopes (id,user_role_id,scope_type) VALUES ?',
       [roleGrants.map(([id]) => [randomUUID(), id, 'ALL'])]);
@@ -1476,8 +1493,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       JOIN template_tasks k ON k.id = lt.template_task_id JOIN learning_instances i ON i.id = lt.instance_id
       JOIN plan_members m ON m.id = i.plan_member_id WHERE m.plan_id = ? ORDER BY m.employee_id`, [plan.id]);
     expect(generated).toEqual(ids.sort().map((employeeId) => ({ employeeId, courseVersionId: resource.id, status: 'READY' })));
-    const [learner] = await db!.query("SELECT e.id,u.username FROM employees e JOIN users u ON u.id=e.user_id WHERE u.username='queue-test-1'");
-    const { accessToken } = await app!.get(EltdAuthService).login(learner.username, password);
+    const [learner] = await db!.query("SELECT e.id,e.employee_no AS employeeNo FROM employees e JOIN users u ON u.id=e.user_id WHERE u.username='queue-test-1'");
+    const { accessToken } = await app!.get(EltdAuthService).login(learner.employeeNo, password);
     const learnerToken = 'Bearer ' + accessToken;
     const profilePath = '/api/v1/me/training-profile';
     const [quickTask] = await db!.query(`SELECT t.id FROM learning_tasks t JOIN learning_instances i ON i.id=t.instance_id
@@ -2093,15 +2110,13 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const stale = await previewFor(4);
     await db!.query("UPDATE departments SET name = '冻结部门调整' WHERE id = ?", [department]);
     await submit(4, stale).expect(409).expect(({ body }) => expect(body.data.reason).toBe('SELECTION_CHANGED'));
-    const inactiveApprover = randomUUID();
-    await db!.query(`INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id,status)
-      VALUES (?,'inactive-approver','停用审批人',?,?,?,'INACTIVE')`, [inactiveApprover, approver.id, department, position]);
+    await db!.query("UPDATE employees SET status='INACTIVE' WHERE user_id=?", [approver.id]);
     try {
       await authGet(url + '/assignee-options').query({ kind: 'APPROVER', keyword: 'plan-approver' }).expect(200)
         .expect(({ body }) => expect(body.data.items).toEqual([]));
       await submit(4, await previewFor(4)).expect(422);
       await authGet(url).expect(200).expect(({ body }) => expect(body.data.status).toBe('DRAFT'));
-    } finally { await db!.query('DELETE FROM employees WHERE id=?', [inactiveApprover]); }
+    } finally { await db!.query("UPDATE employees SET status='ACTIVE' WHERE user_id=?", [approver.id]); }
     const first = (await submit(4, await previewFor(4)).expect(200)).body.data;
     expect(first).toMatchObject({ status: 'PENDING', memberCount: 1, revision: 5, draft: null });
     expect(first.reviewUntil).toBe(first.dueAt);
@@ -2416,7 +2431,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         await db!.query('INSERT INTO employees (id,employee_no,display_name,user_id,dept_id,position_id) VALUES ?',
           [fixtures.map(({ id, number, userId }) => [id, 'M3-' + number, 'M3 验收员工', userId, plannerDepartment, positionId])]);
       }
-      const login = await app!.get(EltdAuthService).login('m3-acceptance-learner', password);
+      const login = await app!.get(EltdAuthService).login('M3-0', password);
       const learnerToken = 'Bearer ' + login.accessToken;
       const { course } = await courseFixture('M3 八项课程');
       const courseVersionIds: string[] = [];
@@ -2485,9 +2500,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         });
         const checkpoint = await rows();
         expect(checkpoint).toHaveLength(80);
-        const [owner] = await db!.query('SELECT u.username FROM employees e JOIN users u ON u.id=e.user_id WHERE e.id=?',
+        const [owner] = await db!.query('SELECT e.employee_no AS employeeNo FROM employees e WHERE e.id=?',
           [checkpoint[0].employeeId]);
-        const checkpointUser = 'Bearer ' + (await app!.get(EltdAuthService).login(owner.username, password)).accessToken;
+        const checkpointUser = 'Bearer ' + (await app!.get(EltdAuthService).login(owner.employeeNo, password)).accessToken;
         await authGet('/api/v1/me/training-plans/' + plan.id, learnerToken).expect(404);
         await authGet('/api/v1/me/learning-tasks/' + checkpoint[0].taskId, checkpointUser).expect(404);
         const recover = ['recover', '--job-id', jobId, '--expected-attempt', '1', '--action', 'requeue', '--reason', 'M3 隔离环境中断验收'];

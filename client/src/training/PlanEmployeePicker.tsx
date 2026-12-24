@@ -15,7 +15,7 @@ function readStaffPage(value: string | null) {
 }
 
 export function PlanEmployeePicker({ planId, revision, value = null, onChange, disabled = false }: {
-  planId: string; revision: number; value?: PlanSelection | null; onChange?: (value: PlanSelection | null) => void; disabled?: boolean;
+  planId?: string; revision?: number; value?: PlanSelection | null; onChange?: (value: PlanSelection | null) => void; disabled?: boolean;
 }) {
   const initial = value?.mode === 'ALL_MATCHING' ? value.filter : {};
   const [params, setParams] = useSearchParams();
@@ -52,12 +52,13 @@ export function PlanEmployeePicker({ planId, revision, value = null, onChange, d
   useEffect(() => {
     // 仅在参数真正变化时取消旧请求，避免 StrictMode 的同参数重挂载取消共享查询。
     const prior = request.current;
-    if (prior && (prior.arg.page !== page || prior.arg.revision !== revision || !sameEmployeeFilter(prior.arg, filter))) prior.abort();
+    if (prior && (prior.arg.planId !== planId || prior.arg.page !== page || prior.arg.revision !== revision || !sameEmployeeFilter(prior.arg, filter))) prior.abort();
     request.current = loadStaff({ ...filter, planId, revision, page, pageSize });
   }, [filter, loadStaff, page, planId, revision]);
 
-  const current = staff.originalArgs?.planId === planId && staff.originalArgs.page === page &&
-    staff.originalArgs.revision === revision && sameEmployeeFilter(staff.originalArgs, filter);
+  const args = staff.originalArgs;
+  const current = args && args.planId === planId && args.page === page &&
+    args.revision === revision && sameEmployeeFilter(args, filter);
   const staffError = current ? staff.error : undefined;
   const rows = waiting || !current || staffError ? [] : staff.currentData?.items ?? [];
   const total = waiting || !current || staffError ? 0 : staff.currentData?.total ?? 0;

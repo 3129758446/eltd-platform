@@ -1,15 +1,14 @@
-import { Body, Controller, Get, Headers, Param, Patch, Post, Put, Query, UsePipes } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, Param, Patch, Post, Put, Query, UsePipes } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { success } from '../auth/auth.errors';
-import { hashPassword } from '../auth/password';
 import { canonicalId as id, eltdValidation } from '../common/request-validation';
 import { OrganizationAccess, OrganizationTransactions } from './organization-access';
 import { OrganizationService } from './organization.service';
 import { OrganizationSystemService } from './organization-system.service';
 import {
-  AuditListDto, BindAccountDto, CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, CreateRoleDto, CreateUserDto,
+  AuditListDto, CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, CreateRoleDto,
   EmployeeListDto, ListDto, RoleGrantsDto, UpdateDepartmentDto, UpdateEmployeeDto, UpdatePositionDto,
-  UpdateRoleDto, UpdateUserDto,
+  UpdateRoleDto,
 } from './organization.dto';
 
 @Controller('api/v1')
@@ -71,26 +70,9 @@ export class OrganizationController {
     return success(await this.work.run(auth, true, (access) => this.org.updateEmployee(access, employeeId, dto)));
   }
 
-  @Put('employees/:id/account')
-  async bind(@Headers('authorization') auth: string | undefined, @Param('id', id) employeeId: string, @Body() dto: BindAccountDto) {
-    return this.auditWrite(auth, (access, requestId) => this.org.bind(access, employeeId, dto.userId, requestId));
-  }
-
-  @Get('system/users')
-  async users(@Headers('authorization') auth: string | undefined, @Query() query: ListDto) {
-    return success(await this.work.run(auth, false, (access) => this.system.users(access, query)));
-  }
-
-  @Post('system/users')
-  async createUser(@Headers('authorization') auth: string | undefined, @Body() dto: CreateUserDto) {
-    await this.work.run(auth, false, (access) => access.requireAll('system:users'));
-    const passwordHash = await hashPassword(dto.initialPassword);
-    return this.auditWrite(auth, (access, requestId) => this.system.createUser(access, dto, passwordHash, requestId));
-  }
-
-  @Patch('system/users/:id')
-  async updateUser(@Headers('authorization') auth: string | undefined, @Param('id', id) userId: string, @Body() dto: UpdateUserDto) {
-    return this.auditWrite(auth, (access, requestId) => this.system.updateUser(access, userId, dto, requestId));
+  @Delete('employees/:id')
+  async deleteEmployee(@Headers('authorization') auth: string | undefined, @Param('id', id) employeeId: string) {
+    return this.auditWrite(auth, (access, requestId) => this.org.deleteEmployee(access, employeeId, requestId));
   }
 
   @Get('system/roles')

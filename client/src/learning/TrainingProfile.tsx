@@ -1,10 +1,10 @@
 import { Button, Drawer, List, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
 import { useTrainingProfileQuery, useTrainingProfileTasksQuery, useTrainingProfileSubmissionsQuery } from '../api/profile';
 import { QueryError } from '../organization/fields';
 import { statusLabel, timeLabel } from './learning-state';
-import { EvidenceDownload } from './learning-ui';
+import { EvidenceDownload, LearningBackButton } from './learning-ui';
 
 const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
 const dateLabel = (date: string | null) => date ? timeLabel(date) : '—';
@@ -62,7 +62,8 @@ function Profile({ employeeId }: { employeeId?: string }) {
   const selected = data?.items.find(({ plan }) => plan.id === planId);
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      <Link to={employeeId ? '/admin/organization?tab=employees' : '/learning'}>{employeeId ? '返回员工列表' : '返回我的培训'}</Link>
+      <LearningBackButton to={employeeId ? '/admin/organization?tab=employees' : '/learning'}
+        label={employeeId ? '返回员工列表' : '返回我的培训'} />
       <Button loading={query.isFetching} onClick={query.refetch}>刷新档案</Button>
     </Space>
     <Typography.Title level={3}>{employeeId ? data ? data.employeeName + ' · 培训档案' : '员工培训档案' : '我的培训档案'}</Typography.Title>

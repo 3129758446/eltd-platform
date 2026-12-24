@@ -4,7 +4,7 @@ import type { PlanDetail } from './plans';
 
 type Window = { serverNow: string; nextBoundaryAt: string | null };
 type FileInfo = { id: string; originalName: string };
-export type TaskSummary = { id: string; title: string; type: 'READ' | 'PRACTICE'; displayStatus: string; revision: number; allowedCommands: string[] };
+type TaskSummary = { id: string; title: string; type: 'READ' | 'PRACTICE'; displayStatus: string; revision: number; allowedCommands: string[] };
 export type LearnerPlan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: string; dueAt: string; reviewUntil: string;
   outcome: 'GRADUATED' | 'NOT_GRADUATED' | null; completedCount: number; totalCount: number };
 type LearnerPlanPage = Page<LearnerPlan> & Window & {

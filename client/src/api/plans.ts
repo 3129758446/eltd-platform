@@ -6,12 +6,12 @@ export type EmployeeSelectionFilter = { deptId?: string; positionId?: string; ke
 export type PlanSelection = { mode: 'EXPLICIT'; ids: string[] } |
   { mode: 'ALL_MATCHING'; filter: EmployeeSelectionFilter; excludedIds: string[] };
 type DraftBase = { revision: number; name: string; startAt: string | null; dueAt: string | null; selection: PlanSelection | null };
-export type QuickDraft = DraftBase & { courseVersionIds: string[] };
-export type PhasedDraft = DraftBase & {
+type QuickDraft = DraftBase & { courseVersionIds: string[] };
+type PhasedDraft = DraftBase & {
   templateVersionId: string | null; approverId: string | null; mentorId: string | null; reviewGraceDays: number | null;
 };
 export type Draft = QuickDraft | PhasedDraft;
-export type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'dueAt'> & {
+type PlanSummary = Pick<DraftBase, 'name' | 'revision' | 'startAt' | 'dueAt'> & {
   id: string; mode: PlanMode; status: string; ownerId: string; reviewUntil: string | null; allowedCommands: string[];
 };
 type Approval = { id: string; action: 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRAW'; reason: string | null; createdAt: string };
@@ -38,7 +38,7 @@ type JobItem = { id: string; itemKey: string; status: 'SUCCEEDED' | 'FAILED'; er
 type RetryItem = { jobId: string; expectedAttempt: number };
 type BatchRetryResult = { jobId: string; outcome: 'ACCEPTED' | 'REPLAYED'; attempt: number; status: string } |
   { jobId: string; outcome: 'REJECTED'; reason: string; message: string };
-export type SelectionPreview = { previewId: string; count: number; expiresAt: string; sample: Pick<Employee, 'id' | 'displayName' | 'deptId'>[] };
+type SelectionPreview = { previewId: string; count: number; expiresAt: string; sample: Pick<Employee, 'id' | 'displayName' | 'deptId'>[] };
 
 const path = '/api/v1/training-plans';
 const planApi = eltdApi.injectEndpoints({
@@ -62,7 +62,7 @@ const planApi = eltdApi.injectEndpoints({
       query: ({ id, draft }) => ({ url: path + '/' + id + '/draft', method: 'PUT', data: draft }),
       invalidatesTags: (_result, error) => error ? [] : ['Plans'],
     }),
-    planEmployeeOptions: builder.query<Page<Employee>, OptionQuery & EmployeeSelectionFilter & { planId: string; revision: number }>({
+    planEmployeeOptions: builder.query<Page<Employee>, OptionQuery & EmployeeSelectionFilter & { planId?: string; revision?: number }>({
       query: ({ planId, page, pageSize, deptId, positionId, keyword, status }) =>
         ({ url: path + '/employee-options', params: { planId, page, pageSize, deptId, positionId, keyword, status } }),
       providesTags: ['Employees', 'Users', 'Departments', 'Positions', 'RoleGrants'],
@@ -103,6 +103,10 @@ const planApi = eltdApi.injectEndpoints({
     planDefinitionOptions: builder.query<Page<Definition>, OptionQuery & { id: string }>({
       query: ({ id, ...params }) => ({ url: path + '/' + id + '/definition-options', params }),
       providesTags: ['Courses', 'CourseVersion', 'Templates'],
+    }),
+    quickCourseOptions: builder.query<Page<Definition>, OptionQuery>({
+      query: (params) => ({ url: path + '/quick-course-options', params }),
+      providesTags: ['Courses', 'CourseVersion'],
     }),
     planAssigneeOptions: builder.query<Page<{ id: string; displayName: string }>,
       OptionQuery & { id: string; kind: 'APPROVER' | 'MENTOR'; revision: number }>({
@@ -159,7 +163,7 @@ const planApi = eltdApi.injectEndpoints({
 
 export const {
   usePlansQuery, useLazyPlanQuery, usePlanMembersQuery, useCreatePlanMutation, useSavePlanDraftMutation, useLazyPlanEmployeeOptionsQuery,
-  usePlanDefinitionOptionsQuery, usePreviewSelectionMutation,
+  usePlanDefinitionOptionsQuery, usePreviewSelectionMutation, useQuickCourseOptionsQuery,
   useSubmitPlanMutation, usePlanApprovalsQuery, useDecidePlanMutation,
   usePublishTrainingPlanMutation, usePublishJobQuery, useRetryPublishJobMutation,
   usePublishJobsQuery, usePublishJobItemsQuery, useBatchRetryPublishJobsMutation,

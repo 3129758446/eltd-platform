@@ -129,7 +129,7 @@ export class PublishJobItemsDto extends PageDto {
   @Optional() @IsIn(['SUCCEEDED', 'FAILED']) status?: 'SUCCEEDED' | 'FAILED';
 }
 
-export class BatchRetryItemDto extends RetryPublishDto {
+class BatchRetryItemDto extends RetryPublishDto {
   @Uuid() jobId!: string;
 }
 

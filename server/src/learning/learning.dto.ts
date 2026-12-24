@@ -19,7 +19,7 @@ export class PracticeReviewDto extends TaskRevisionDto {
   @ValidateIf((dto, value) => dto.decision === 'RETURN' || value != null) @Text(500) reason?: string | null;
 }
 
-export const reviewGroups = ['PENDING', 'EXPIRED', 'APPROVED', 'RETURNED', 'HISTORY'] as const;
+const reviewGroups = ['PENDING', 'EXPIRED', 'APPROVED', 'RETURNED', 'HISTORY'] as const;
 
 export class ReviewListDto extends PageDto {
   @Optional() @IsIn(reviewGroups) group?: typeof reviewGroups[number];

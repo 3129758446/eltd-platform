@@ -221,6 +221,7 @@
       },
       "post": {
         "operationId": "createEmployee",
+        "description": "创建员工并自动开通工号登录，初始密码等于工号。",
         "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateEmployee"}}}},
         "responses": {
           "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
@@ -237,6 +238,23 @@
       }
     },
     "/api/v1/employees/{id}": {
+      "delete": {
+        "operationId": "deleteEmployee",
+        "description": "??????????????????????",
+        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"type":"object","properties":{"id":{"type":"string","format":"uuid"}},"required":["id"],"additionalProperties":false},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "400": {"$ref":"#/components/responses/Http400"},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
+          "404": {"$ref":"#/components/responses/Http404"},
+          "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"},
+          "429": {"$ref":"#/components/responses/Http429"},
+          "500": {"$ref":"#/components/responses/Http500"},
+          "503": {"$ref":"#/components/responses/Http503"}
+        }
+      },
       "patch": {
         "operationId": "updateEmployee",
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
@@ -259,78 +277,6 @@
         "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
         "responses": {
           "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
-          "400": {"$ref":"#/components/responses/Http400"},
-          "401": {"$ref":"#/components/responses/Http401"},
-          "403": {"$ref":"#/components/responses/Http403"},
-          "404": {"$ref":"#/components/responses/Http404"},
-          "409": {"$ref":"#/components/responses/Http409"},
-          "422": {"$ref":"#/components/responses/Http422"},
-          "429": {"$ref":"#/components/responses/Http429"},
-          "500": {"$ref":"#/components/responses/Http500"},
-          "503": {"$ref":"#/components/responses/Http503"}
-        }
-      }
-    },
-    "/api/v1/employees/{id}/account": {
-      "put": {
-        "operationId": "bindEmployeeAccount",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/BindAccount"}}}},
-        "responses": {
-          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/Employee"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
-          "400": {"$ref":"#/components/responses/Http400"},
-          "401": {"$ref":"#/components/responses/Http401"},
-          "403": {"$ref":"#/components/responses/Http403"},
-          "404": {"$ref":"#/components/responses/Http404"},
-          "409": {"$ref":"#/components/responses/Http409"},
-          "422": {"$ref":"#/components/responses/Http422"},
-          "429": {"$ref":"#/components/responses/Http429"},
-          "500": {"$ref":"#/components/responses/Http500"},
-          "503": {"$ref":"#/components/responses/Http503"}
-        }
-      }
-    },
-    "/api/v1/system/users": {
-      "get": {
-        "operationId": "listUser",
-        "parameters": [{"name":"page","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","required":false,"schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"status","in":"query","required":false,"schema":{"$ref":"#/components/schemas/ActiveStatus"}},{"name":"keyword","in":"query","required":false,"schema":{"type":"string","minLength":1,"maxLength":100}}],
-        "responses": {
-          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUserPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
-          "400": {"$ref":"#/components/responses/Http400"},
-          "401": {"$ref":"#/components/responses/Http401"},
-          "403": {"$ref":"#/components/responses/Http403"},
-          "404": {"$ref":"#/components/responses/Http404"},
-          "409": {"$ref":"#/components/responses/Http409"},
-          "422": {"$ref":"#/components/responses/Http422"},
-          "429": {"$ref":"#/components/responses/Http429"},
-          "500": {"$ref":"#/components/responses/Http500"},
-          "503": {"$ref":"#/components/responses/Http503"}
-        }
-      },
-      "post": {
-        "operationId": "createUser",
-        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/CreateSystemUser"}}}},
-        "responses": {
-          "201": {"description":"Created","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUser"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
-          "400": {"$ref":"#/components/responses/Http400"},
-          "401": {"$ref":"#/components/responses/Http401"},
-          "403": {"$ref":"#/components/responses/Http403"},
-          "404": {"$ref":"#/components/responses/Http404"},
-          "409": {"$ref":"#/components/responses/Http409"},
-          "422": {"$ref":"#/components/responses/Http422"},
-          "429": {"$ref":"#/components/responses/Http429"},
-          "500": {"$ref":"#/components/responses/Http500"},
-          "503": {"$ref":"#/components/responses/Http503"}
-        }
-      }
-    },
-    "/api/v1/system/users/{id}": {
-      "patch": {
-        "operationId": "updateUser",
-        "parameters": [{"name":"id","in":"path","required":true,"schema":{"type":"string","format":"uuid"}}],
-        "requestBody": {"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/UpdateSystemUser"}}}},
-        "responses": {
-          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/SystemUser"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
           "400": {"$ref":"#/components/responses/Http400"},
           "401": {"$ref":"#/components/responses/Http401"},
           "403": {"$ref":"#/components/responses/Http403"},
@@ -997,6 +943,19 @@
           "403": {"$ref":"#/components/responses/Http403"},
           "404": {"$ref":"#/components/responses/Http404"},
           "409": {"$ref":"#/components/responses/Http409"},
+          "422": {"$ref":"#/components/responses/Http422"}
+        }
+      }
+    },
+    "/api/v1/training-plans/quick-course-options": {
+      "get": {
+        "operationId": "listQuickCourseOptions",
+        "description": "在创建快速培训草稿前查询可引用的已发布课程。需要计划创建、快速下发和资源读取权限。",
+        "parameters": [{"name":"page","in":"query","schema":{"type":"integer","minimum":1,"maximum":4294967295,"default":1}},{"name":"pageSize","in":"query","schema":{"type":"integer","minimum":1,"maximum":100,"default":20}},{"name":"keyword","in":"query","schema":{"type":"string","minLength":1,"maxLength":100}}],
+        "responses": {
+          "200": {"description":"Success","content":{"application/json":{"schema":{"type":"object","properties":{"code":{"const":0},"msg":{"type":"string","maxLength":500},"data":{"$ref":"#/components/schemas/TemplateCourseOptionPage"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false}}}},
+          "401": {"$ref":"#/components/responses/Http401"},
+          "403": {"$ref":"#/components/responses/Http403"},
           "422": {"$ref":"#/components/responses/Http422"}
         }
       }
@@ -2008,15 +1967,16 @@
       "ErrorEnvelope": {"type":"object","properties":{"code":{"type":"integer","minimum":1},"msg":{"type":"string","minLength":1,"maxLength":500},"data":{"$ref":"#/components/schemas/ErrorDetails"},"requestId":{"type":"string","minLength":1,"maxLength":100}},"required":["code","msg","data","requestId"],"additionalProperties":false},
       "Revision": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295}},"required":["revision"],"additionalProperties":false},
       "RevisionReason": {"type":"object","properties":{"revision":{"type":"integer","minimum":1,"maximum":4294967295},"reason":{"type":"string","minLength":1,"maxLength":500}},"required":["revision","reason"],"additionalProperties":false},
-      "LoginRequest": {"type":"object","properties":{"username":{"type":"string","minLength":1,"maxLength":64},"password":{"type":"string","minLength":1,"maxLength":128}},"required":["username","password"],"additionalProperties":false},
+      "LoginRequest": {"type":"object","properties":{"username":{"type":"string","minLength":1,"maxLength":64,"description":"普通用户填写工号，系统管理员填写用户名。"},"password":{"type":"string","minLength":1,"maxLength":128}},"required":["username","password"],"additionalProperties":false},
       "ChangePassword": {"type":"object","properties":{"oldPassword":{"type":"string","minLength":1,"maxLength":128},"newPassword":{"type":"string","minLength":8,"maxLength":128}},"required":["oldPassword","newPassword"],"additionalProperties":false},
       "CurrentUser": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"username":{"type":"string","minLength":1,"maxLength":64},"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"roleCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}},"globalPermissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64},"description":"Permissions granted with ALL scope"},"authorizationVersion":{"type":"string","pattern":"^[a-f0-9]{64}$","description":"Opaque version of the current authorization and department scope"}},"required":["id","username","displayName","employeeId","roleCodes","permissionCodes","globalPermissionCodes","authorizationVersion"],"additionalProperties":false},
       "Session": {"type":"object","properties":{"accessToken":{"type":"string","minLength":1,"maxLength":8192},"expiresIn":{"type":"integer","minimum":1},"user":{"$ref":"#/components/schemas/CurrentUser"}},"required":["accessToken","expiresIn","user"],"additionalProperties":false},
       "Department": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","parentId","status"],"additionalProperties":false},
-      "DepartmentNode": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"},"children":{"type":"array","items":{"$ref":"#/components/schemas/DepartmentNode"}}},"required":["id","name","parentId","status","children"],"additionalProperties":false,"description":"Ancestor nodes used for navigation expose no employee records."},
+      "DepartmentNode": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"},"children":{"type":"array","items":{"$ref":"#/components/schemas/DepartmentNode"}},"activeEmployeeCount":{"type":["integer","null"],"minimum":0}},"required":["id","name","parentId","status","children","activeEmployeeCount"],"additionalProperties":false,"description":"Ancestor nodes used for navigation expose no employee records."},
       "CreateDepartment": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["name","parentId"],"additionalProperties":false},
       "UpdateDepartment": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"parentId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
       "Position": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","code","status"],"additionalProperties":false},
+      "PositionRow": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"},"activeEmployeeCount":{"type":["integer","null"],"minimum":0}},"required":["id","name","code","status","activeEmployeeCount"],"additionalProperties":false},
       "CreatePosition": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64}},"required":["name","code"],"additionalProperties":false},
       "UpdatePosition": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
       "Category": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","name","status"],"additionalProperties":false},
@@ -2026,15 +1986,12 @@
       "CreateCourse": {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"categoryId":{"type":"string","format":"uuid"}},"required":["title","categoryId"],"additionalProperties":false},
       "UpdateCourse": {"type":"object","properties":{"title":{"type":"string","minLength":1,"maxLength":120},"categoryId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
       "Employee": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"},"userId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["id","displayName","employeeNo","deptId","positionId","status","userId"],"additionalProperties":false},
+      "EmployeeRow": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"},"userId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]},"roles":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"name":{"type":"string"}},"required":["code","name"],"additionalProperties":false}}},"required":["id","displayName","employeeNo","deptId","positionId","status","userId","roles"],"additionalProperties":false},
       "CreateEmployee": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"employeeNo":{"type":"string","minLength":1,"maxLength":64},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"}},"required":["displayName","employeeNo","deptId","positionId"],"additionalProperties":false},
       "UpdateEmployee": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"deptId":{"type":"string","format":"uuid"},"positionId":{"type":"string","format":"uuid"},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
-      "SystemUser": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"displayName":{"type":"string","minLength":1,"maxLength":120},"username":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":["id","displayName","username","status"],"additionalProperties":false},
-      "CreateSystemUser": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"username":{"type":"string","minLength":1,"maxLength":64},"initialPassword":{"type":"string","minLength":8,"maxLength":128}},"required":["displayName","username","initialPassword"],"additionalProperties":false},
-      "UpdateSystemUser": {"type":"object","properties":{"displayName":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"}},"required":[],"additionalProperties":false,"minProperties":1},
       "Role": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"status":{"$ref":"#/components/schemas/ActiveStatus"},"system":{"type":"boolean","description":"系统预置角色，权限定义只读"},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":["id","name","code","status","system","permissionCodes"],"additionalProperties":false},
       "CreateRole": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"code":{"type":"string","minLength":1,"maxLength":64},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":["name","code","permissionCodes"],"additionalProperties":false},
       "UpdateRole": {"type":"object","properties":{"name":{"type":"string","minLength":1,"maxLength":120},"status":{"$ref":"#/components/schemas/ActiveStatus"},"permissionCodes":{"type":"array","items":{"type":"string","minLength":1,"maxLength":64}}},"required":[],"additionalProperties":false,"minProperties":1},
-      "BindAccount": {"type":"object","properties":{"userId":{"anyOf":[{"type":"string","format":"uuid"},{"type":"null"}]}},"required":["userId"],"additionalProperties":false},
       "Permission": {"type":"object","properties":{"code":{"type":"string","minLength":1,"maxLength":64},"name":{"type":"string","minLength":1,"maxLength":120}},"required":["code","name"],"additionalProperties":false},
       "Scope": {"oneOf":[{"type":"object","properties":{"scopeType":{"const":"ALL"},"departmentId":{"type":"null"}},"required":["scopeType","departmentId"],"additionalProperties":false},{"type":"object","properties":{"scopeType":{"type":"string","enum":["DEPARTMENT","DEPARTMENT_TREE"]},"departmentId":{"type":"string","format":"uuid"}},"required":["scopeType","departmentId"],"additionalProperties":false}]},
       "RoleGrant": {"type":"object","properties":{"roleId":{"type":"string","format":"uuid"},"scopes":{"type":"array","items":{"$ref":"#/components/schemas/Scope"},"maxItems":100,"minItems":1}},"required":["roleId","scopes"],"additionalProperties":false},
@@ -2122,9 +2079,8 @@
       "ResultExportDetail": {"type":"object","properties":{"id":{"type":"string","format":"uuid"},"type":{"const":"RESULT_EXPORT"},"status":{"type":"string","enum":["QUEUED","RETRY_PENDING","RUNNING","SUCCEEDED","FAILED"]},"attempt":{"type":"integer","minimum":1,"maximum":4294967295},"successCount":{"type":"integer","minimum":0},"createdAt":{"type":"string","format":"date-time"},"finishedAt":{"type":["string","null"],"format":"date-time"},"expiresAt":{"type":["string","null"],"format":"date-time"},"failureReason":{"type":["string","null"],"enum":["DISPATCH_EXHAUSTED","PROCESSING_FAILED","EXPORT_LIMIT_EXCEEDED","EXPORT_PERMISSION_CHANGED",null]},"retryable":{"type":"boolean"},"resultFileId":{"type":["string","null"],"format":"uuid"},"fileName":{"type":["string","null"]}},"required":["id","type","status","attempt","successCount","createdAt","finishedAt","expiresAt","failureReason","retryable","resultFileId","fileName"],"additionalProperties":false},
       "ResultExportPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/ResultExportJob"}},"total":{"type":"integer","minimum":0},"page":{"type":"integer","minimum":1},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "Health": {"type":"object","properties":{"status":{"type":"string","enum":["UP","DEGRADED","DOWN"]}},"required":["status"],"additionalProperties":false},
-      "PositionPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Position"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
-      "EmployeePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Employee"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
-      "SystemUserPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/SystemUser"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "PositionPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/PositionRow"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
+      "EmployeePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/EmployeeRow"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "RolePage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Role"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "AuditLogPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/AuditLog"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},
       "CategoryPage": {"type":"object","properties":{"items":{"type":"array","items":{"$ref":"#/components/schemas/Category"}},"total":{"type":"integer","minimum":0,"maximum":4294967295},"page":{"type":"integer","minimum":1,"maximum":4294967295},"pageSize":{"type":"integer","minimum":1,"maximum":100}},"required":["items","total","page","pageSize"],"additionalProperties":false},

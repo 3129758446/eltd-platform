@@ -7,7 +7,7 @@ import { useChangeLearningTaskMutation, useLearnerPlanQuery, useLearnerPlansQuer
 import type { LearnerPlan, Submission } from '../api/learning';
 import { QueryError } from '../organization/fields';
 import { WorkspaceDraftContext } from '../workspace-draft';
-import { EvidenceDownload } from './learning-ui';
+import { EvidenceDownload, LearningBackButton } from './learning-ui';
 import { statusLabel, timeLabel, useBoundary, useLearningKey } from './learning-state';
 
 function ProgressValue({ completedCount, totalCount }: Pick<LearnerPlan, 'completedCount' | 'totalCount'>) {
@@ -47,10 +47,13 @@ export function PlanDetails() {
   const result = useLearnerPlanQuery(id, { refetchOnMountOrArgChange: true });
   const plan = result.error ? undefined : result.currentData;
   useBoundary(plan, result.refetch);
-  if (result.error) return <QueryError error={result.error} />;
-  if (!plan || result.isFetching) return <Spin />;
+  const back = <LearningBackButton to="/learning" label="返回我的培训" />;
+  if (!plan || result.isFetching) return <Space orientation="vertical" align="start">
+    {back}
+    {result.error ? <QueryError error={result.error} /> : <Spin />}
+  </Space>;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to="/learning">我的培训</Link>
+    {back}
     <Typography.Title level={3}>{plan.name}</Typography.Title>
     <Descriptions items={[
       { key: 'start', label: '开放时间', children: timeLabel(plan.startAt) },
@@ -110,15 +113,23 @@ function TaskDetails({ id }: { id: string }) {
       void result.refetch();
     }
   };
+  const back = task
+    ? <LearningBackButton to={'/learning/plans/' + task.planId} label="返回培训计划" />
+    : <LearningBackButton to="/learning" label="返回我的培训" />;
   if (result.error) return <Space orientation="vertical">
+    {back}
     <QueryError error={result.error} />
     <Button onClick={() => { void result.refetch(); }} loading={result.isFetching}>重试加载任务</Button>
     {leavePrompt}
   </Space>;
-  if (!task || result.isFetching) return <><Spin />{leavePrompt}</>;
+  if (!task || result.isFetching) return <Space orientation="vertical" align="start">
+    {back}
+    <Spin />
+    {leavePrompt}
+  </Space>;
   const busy = changing.isLoading || submitting.isLoading || uploading.isLoading;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={'/learning/plans/' + task.planId}>返回培训计划</Link>
+    {back}
     <Typography.Title level={3}>{task.title} <Tag>{statusLabel[task.displayStatus]}</Tag></Typography.Title>
     <ProgressValue {...task} />
     {task.lockedReason && <Alert type="warning" showIcon title={task.lockedReason} />}

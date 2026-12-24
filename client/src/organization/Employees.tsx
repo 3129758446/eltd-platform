@@ -1,46 +1,25 @@
 import { useState } from 'react';
-import { Button, Form, Input, Select, Space, Table } from 'antd';
+import { Button, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { Link } from 'react-router-dom';
 import {
-  useBindEmployeeMutation, useDepartmentTreeQuery, useEmployeesQuery, usePositionOptionsQuery,
-  useSaveEmployeeMutation, useSystemUsersQuery,
+  useDeleteEmployeeMutation, useDepartmentTreeQuery, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation,
 } from '../api/organization';
-import type { Employee, EmployeeQuery } from '../api/organization';
+import type { Employee, EmployeeQuery, EmployeeRow } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
 import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
+import { GrantsEditor } from './System';
 
-function AccountBinding({ employee, close }: { employee: Employee; close: () => void }) {
-  const [save] = useBindEmployeeMutation();
-  const [keyword, setKeyword] = useState('');
-  const { currentData, isFetching, error } = useSystemUsersQuery({ keyword: keyword.trim() || undefined, status: 'ACTIVE' });
-  const options = (currentData?.items ?? []).map((user) => ({ value: user.id, label: `${user.displayName}（${user.username}）` }));
-  if (employee.userId && !options.some(({ value }) => value === employee.userId)) {
-    options.unshift({ value: employee.userId, label: '当前绑定账号' });
-  }
-  return <Editor<{ userId?: string }> title={`绑定账号 · ${employee.displayName}`}
-    initial={{ userId: employee.userId ?? undefined }} close={close}
-    confirm={({ userId }) => employee.userId && userId !== employee.userId ? {
-      title: userId ? '替换员工绑定账号？' : '解绑员工账号？',
-      description: `更新后，原账号将无法以「${employee.displayName}」的身份访问学习记录。`,
-      okText: userId ? '确认替换' : '确认解绑',
-    } : undefined}
-    save={({ userId }) => save({ id: employee.id, userId: userId ?? null }).unwrap()}>
-    <QueryError error={error} />
-    <Form.Item name="userId" label="账号">
-      <Select showSearch filterOption={false} onSearch={setKeyword} allowClear loading={isFetching}
-        placeholder="按名称或用户名搜索，清空后保存即可解绑" options={options} />
-    </Form.Item>
-  </Editor>;
-}
-
-export function Employees({ editable, canBind, canReadProfile }: { editable: boolean; canBind: boolean; canReadProfile: boolean }) {
+export function Employees({ editable, canDelete, canGrant, currentUserId, canReadProfile }: {
+  editable: boolean; canDelete: boolean; canGrant: boolean; currentUserId?: string; canReadProfile: boolean;
+}) {
   const [query, setQuery] = useState<EmployeeQuery>({ page: 1, pageSize: 20 });
   const { currentData, isFetching, error } = useEmployeesQuery(query);
   const { data: tree, error: treeError } = useDepartmentTreeQuery();
   const { data: positions, error: positionError } = usePositionOptionsQuery();
   const [save] = useSaveEmployeeMutation();
+  const [remove, removing] = useDeleteEmployeeMutation();
   const [editing, setEditing] = useState<Employee | 'create'>();
-  const [binding, setBinding] = useState<Employee>();
+  const [granting, setGranting] = useState<{ userId: string; displayName: string }>();
   const current = editing === 'create' ? undefined : editing;
   const departments = departmentOptions(tree ?? []);
   const positionOptions = (positions ?? []).map((position) => ({
@@ -59,26 +38,42 @@ export function Employees({ editable, canBind, canReadProfile }: { editable: boo
         options={[{ value: 'employeeNo', label: '工号' }, { value: 'displayName', label: '姓名' }, { value: 'createdAt', label: '创建时间' }]} />
       {editable && <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增员工</Button>}
     </div>
-    <QueryError error={error ?? treeError ?? positionError} />
-    <Table<Employee> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+    <QueryError error={error ?? treeError ?? positionError ?? removing.error} />
+    <Table<EmployeeRow> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
         onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
       columns={[
         { title: '工号', dataIndex: 'employeeNo' }, { title: '姓名', dataIndex: 'displayName' },
         { title: '部门', dataIndex: 'deptId', render: (id: string) => departments.find(({ value }) => value === id)?.label ?? '—' },
         { title: '岗位', dataIndex: 'positionId', render: (id: string) => positionOptions.find(({ value }) => value === id)?.label ?? '—' },
+        { title: '当前角色', render: (_, { roles }) => <Space wrap size={[4, 4]}>
+          {roles?.length ? roles.map(({ code, name }) => <Tag key={code}>{name}</Tag>) : <Tag>员工</Tag>}
+        </Space> },
         { title: '状态', dataIndex: 'status', render: statusLabel },
-        { title: '账号', dataIndex: 'userId', render: (id: string | null) => id ? '已绑定' : '未绑定' },
-        ...(editable || canBind || canReadProfile ? [{ title: '操作', render: (_: unknown, row: Employee) => <Space>
+        ...(editable || canDelete || canGrant || canReadProfile ? [{ title: '操作', render: (_: unknown, row: Employee) => <Space wrap>
           {editable && <Button type="link" onClick={() => setEditing(row)}>编辑</Button>}
-          {canBind && <Button type="link" onClick={() => setBinding(row)}>绑定账号</Button>}
+          {canGrant && row.userId && row.userId !== currentUserId &&
+            <Button type="link" onClick={() => setGranting({ userId: row.userId!, displayName: row.displayName })}>角色授权</Button>}
           {canReadProfile && <Link to={'/admin/organization/employees/' + row.id + '/training-profile'}>培训档案</Link>}
+          {canDelete && row.userId !== currentUserId && <Popconfirm
+            title={`删除员工「${row.displayName}」？`} description="删除后员工无法登录。有培训或导出记录的员工请停用。"
+            okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }}
+            onConfirm={async () => {
+              const result = await remove(row.id);
+              const page = query.page ?? 1;
+              if (result.data && currentData?.items.length === 1 && page > 1) {
+                setQuery((old) => old === query ? { ...old, page: page - 1 } : old);
+              }
+            }}>
+            <Button type="link" danger disabled={removing.isLoading}>删除</Button>
+          </Popconfirm>}
         </Space> }] : []),
       ]} />
     {editing && <Editor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
-      confirm={({ status }) => confirmDeactivation(current?.status, status, '员工', '该员工将从新培训的选人名单中排除，绑定的账号也将无法登录。')}
+      confirm={({ status }) => confirmDeactivation(current?.status, status, '员工', '该员工将从新培训的选人名单中排除，也无法再使用工号登录。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
-      <Form.Item name="employeeNo" label="工号" rules={[{ required: true, whitespace: true }]}>
+      <Form.Item name="employeeNo" label="工号" extra={current ? undefined : '初始密码与工号相同。'}
+        rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={64} disabled={Boolean(current)} />
       </Form.Item>
       <Form.Item name="displayName" label="姓名" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
@@ -90,6 +85,6 @@ export function Employees({ editable, canBind, canReadProfile }: { editable: boo
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
     </Editor>}
-    {binding && <AccountBinding employee={binding} close={() => setBinding(undefined)} />}
+    {granting && <GrantsEditor {...granting} close={() => setGranting(undefined)} />}
   </Space>;
 }

@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { Workbook } from 'exceljs';
 import { apiError } from '../auth/auth.errors';
+import { usableAccount } from '../auth/admin-identity';
 import { recordAudit } from '../common/audit';
 import { conflict, forbidden, jobReadPermission, notFound, OrganizationAccess, validate } from './organization-access';
 import { PageDto } from './organization.dto';
@@ -126,8 +127,7 @@ export class EmployeeImportService {
   }
 
   async workerAccess(access: OrganizationAccess, input: ImportInput) {
-    const [active] = await access.tx.query(`SELECT id FROM users u WHERE u.id=? AND u.status='ACTIVE'
-      AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')`, [access.actorId]);
+    const [active] = await access.tx.query(`SELECT u.id FROM users u WHERE u.id=? AND ${usableAccount}`, [access.actorId]);
     if (!active || !this.covers(await this.importScope(access), input)) forbidden();
   }
 

@@ -8,7 +8,7 @@ import { approvePermission, closePermission, PlanService } from '../training/pla
 import { LearningPlanListDto, PracticeReviewDto, PracticeSubmissionDto, ReviewListDto, ReviewPlanOptionsDto, TaskRevisionDto,
   WorkbenchFiltersDto, WorkbenchPageDto } from './learning.dto';
 
-export const reviewPermission = 'practice:review';
+const reviewPermission = 'practice:review';
 const planManagePermission = 'training:plan:create';
 type Scope = Set<string> | null | undefined;
 type Plan = { id: string; name: string; status: 'ACTIVE' | 'CLOSED'; startAt: Date; dueAt: Date; reviewUntil: Date;

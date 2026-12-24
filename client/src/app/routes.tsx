@@ -1,6 +1,6 @@
 import { Alert, Button, Space, Spin } from 'antd';
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterProvider } from 'react-router-dom';
+import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { useGetReadinessQuery } from '../api';
 import { Login } from './Login';
 import { Workspace } from './Workspace';
@@ -52,7 +52,15 @@ const router = createBrowserRouter(createRoutesFromElements(
       <Route index element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />
     </Route>
     <Route path="/admin/plans" element={<Workspace title="培训管理端" plans />}>
-      <Route path="*" element={<Suspense fallback={<Spin />}><Plans /></Suspense>} />
+      <Route element={<Suspense fallback={<Spin />}><Outlet /></Suspense>}>
+        <Route index element={<Plans />} />
+        <Route path="new" element={<Plans page="new" />} />
+        <Route path="new/quick" element={<Plans page="quick" />} />
+        <Route path="approvals" element={<Plans page="approvals" />} />
+        <Route path="transfers" element={<Plans page="transfers" />} />
+        <Route path=":id" element={<Plans page="detail" />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/admin/plans" replace />} />
     </Route>
     <Route path="/admin/analytics" element={<Workspace title="培训统计" analytics />}>
       <Route index element={<Suspense fallback={<Spin />}><TrainingAnalytics /></Suspense>} />

@@ -26,6 +26,8 @@ describe('ELTD M1.1 authentication with MySQL', () => {
   let db: DataSource;
   let owner: mysql.Connection | undefined;
   const userId = randomUUID();
+  const employeeId = randomUUID();
+  const otherId = randomUUID();
 
   beforeAll(async () => {
     owner = await mysql.createConnection(mysqlConfig);
@@ -41,7 +43,13 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
       [userId, 'fixture', await hashPassword(password), '测试人员']);
     await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
-      [randomUUID(), 'separate-account', await hashPassword(password), '其他账号']);
+      [otherId, 'separate-account', await hashPassword(password), '其他账号']);
+    const department = randomUUID(), position = randomUUID();
+    await db.query("INSERT INTO departments (id,name) VALUES (?,'认证测试部门')", [department]);
+    await db.query("INSERT INTO positions (id,code,name) VALUES (?,'AUTH','认证测试岗位')", [position]);
+    await db.query('INSERT INTO employees (id,employee_no,display_name,dept_id,position_id,user_id) VALUES ?',
+      [[[employeeId, 'AUTH-001', '测试人员', department, position, userId],
+        [randomUUID(), 'AUTH-002', '其他人员', department, position, otherId]]]);
     await db.query('INSERT INTO roles (id, code, name) VALUES (?,?,?)', [roleId, 'auth-fixture', '认证测试角色']);
     await db.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?,?,?)', [randomUUID(), userId, roleId]);
     await db.query("INSERT INTO role_permissions (role_id, permission_id) SELECT ?,id FROM permissions WHERE code='workspace:admin'", [roleId]);
@@ -63,13 +71,14 @@ describe('ELTD M1.1 authentication with MySQL', () => {
 
   const http = () => request(app!.getHttpServer());
   const login = (currentPassword = password) => http().post(`${authPath}/login`).set('Origin', origin)
-    .send({ username: 'fixture', password: currentPassword }).expect(200);
+    .send({ username: 'AUTH-001', password: currentPassword }).expect(200);
   const firstCookie = (response: request.Response) => (response.headers['set-cookie'] as unknown as string[])[0];
   const cookie = (response: request.Response) => firstCookie(response).split(';')[0];
   const bearer = (response: request.Response) => `Bearer ${response.body.data.accessToken}`;
 
   it('rejects unknown credentials, unexpected fields and a different origin', async () => {
     await http().post(`${authPath}/login`).set('Origin', origin).send({ username: 'unknown', password }).expect(401);
+    await http().post(`${authPath}/login`).set('Origin', origin).send({ username: 'fixture', password }).expect(401);
     await http().post(`${authPath}/login`).set('Origin', origin).send({ username: 'fixture', password, role: 'admin' }).expect(422);
     await http().post(`${authPath}/login`).set('Origin', 'https://invalid.example').send({ username: 'fixture', password }).expect(403);
   });
@@ -80,7 +89,8 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     expect(firstCookie(session)).toContain('SameSite=Lax');
     expect(firstCookie(session)).toContain('Path=/api/v1/auth');
     expect(session.body.data).not.toHaveProperty('refreshToken');
-    expect(session.body.data.user).toMatchObject({ employeeId: null, roleCodes: ['auth-fixture'], permissionCodes: ['workspace:admin'] });
+    expect(session.body.data.user).toMatchObject({ username: 'AUTH-001', employeeId,
+      roleCodes: ['auth-fixture'], permissionCodes: ['workspace:admin'] });
     await http().get(`${authPath}/me`).expect(401);
     await http().get(`${authPath}/me`).set('Authorization', bearer(session)).expect(200);
   });
@@ -97,7 +107,7 @@ describe('ELTD M1.1 authentication with MySQL', () => {
 
   it('rejects refresh and logout for a cookie belonging to a different expected account', async () => {
     const other = await http().post(authPath + '/login').set('Origin', origin)
-      .send({ username: 'separate-account', password }).expect(200);
+      .send({ username: 'AUTH-002', password }).expect(200);
     for (const operation of ['refresh', 'logout']) {
       await http().post(`${authPath}/${operation}`).set('Origin', origin).set('Cookie', cookie(other))
         .set('X-ELTD-Account', userId).expect(401)
@@ -143,7 +153,7 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     await http().patch(`${authPath}/password`).set('Authorization', bearer(first))
       .send({ oldPassword: password, newPassword }).expect(200);
     await http().get(`${authPath}/me`).set('Authorization', bearer(second)).expect(401);
-    await http().post(`${authPath}/login`).set('Origin', origin).send({ username: 'fixture', password }).expect(401);
+    await http().post(`${authPath}/login`).set('Origin', origin).send({ username: 'AUTH-001', password }).expect(401);
     await login(newPassword);
   });
 });

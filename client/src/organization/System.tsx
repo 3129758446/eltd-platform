@@ -2,9 +2,9 @@ import { useState } from 'react';
 import { Alert, Button, Card, Form, Input, Select, Space, Spin, Table } from 'antd';
 import {
   useDepartmentTreeQuery, usePermissionsQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery,
-  useSaveRoleMutation, useSaveSystemUserMutation, useSystemUsersQuery,
+  useSaveRoleMutation,
 } from '../api/organization';
-import type { ListQuery, Role, RoleGrants, SystemUser } from '../api/organization';
+import type { ListQuery, Role, RoleGrants } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
 import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 
@@ -15,7 +15,7 @@ const scopeOptions = [
 ];
 const systemRoleCodes = new Set(['admin', 'eltd:training-hr', 'eltd:department-lead', 'eltd:mentor', 'eltd:employee']);
 const isSystemRole = (role: Role) => role.system || systemRoleCodes.has(role.code.toLowerCase());
-const adminPermissions = new Set(['employee:bind', 'analytics:export:manage']);
+const adminPermissions = new Set(['analytics:export:manage']);
 const permissionDependencies: Record<string, string[]> = {
   'resource:category:manage': ['resource:read'],
   'resource:course:manage': ['resource:read'],
@@ -29,8 +29,8 @@ const permissionDependencies: Record<string, string[]> = {
   'employee:import': ['employee:manage', 'job:read'],
 };
 
-function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) {
-  const { currentData, isFetching, error } = useRoleGrantsQuery(user.id, { refetchOnMountOrArgChange: true });
+export function GrantsEditor({ userId, displayName, close }: { userId: string; displayName: string; close: () => void }) {
+  const { currentData, isFetching, error } = useRoleGrantsQuery(userId, { refetchOnMountOrArgChange: true });
   const { data: tree, error: treeError } = useDepartmentTreeQuery();
   const [keyword, setKeyword] = useState('');
   const { currentData: roles, isFetching: rolesLoading, error: rolesError } = useRolesQuery({ keyword: keyword.trim() || undefined, pageSize: 100 });
@@ -40,11 +40,11 @@ function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) 
     value: role.id, label: role.name, disabled: role.code === 'admin' || role.status === 'INACTIVE',
   }));
   const ready = currentData && !isFetching && !error;
-  return <Editor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${user.displayName}`}
+  return <Editor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${displayName}`}
     initial={ready ? currentData : { grants: [] }} close={close} disabled={!ready}
     confirm={() => ({ title: '更新角色授权？', description: '保存将替换该账号的现有角色和数据范围。', okText: '确认更新' })}
     save={({ revision, grants }) => replace({
-      id: user.id,
+      id: userId,
       revision,
       grants: grants.map(({ roleId, scopes }) => ({
         roleId, scopes: scopes.map((scope) => ({ ...scope, departmentId: scope.scopeType === 'ALL' ? null : scope.departmentId })),
@@ -85,49 +85,6 @@ function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) 
       </Space>}
     </Form.List>}
   </Editor>;
-}
-
-export function Users({ canGrant, currentUserId }: { canGrant: boolean; currentUserId: string }) {
-  const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
-  const { currentData, isFetching, error } = useSystemUsersQuery(query);
-  const [save] = useSaveSystemUserMutation();
-  const [editing, setEditing] = useState<SystemUser | 'create'>();
-  const [granting, setGranting] = useState<SystemUser>();
-  const current = editing === 'create' ? undefined : editing;
-
-  return <Space orientation="vertical" style={{ width: '100%' }}>
-    <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
-      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
-      <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增账号</Button>
-    </div>
-    <QueryError error={error} />
-    <Table<SystemUser> rowKey="id" dataSource={currentData?.items} loading={isFetching}
-      pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
-        onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
-      columns={[
-        { title: '用户名', dataIndex: 'username' }, { title: '显示名称', dataIndex: 'displayName' },
-        { title: '状态', dataIndex: 'status', render: statusLabel },
-        { title: '操作', render: (_, row) => <Space>
-          <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
-          {canGrant && row.id !== currentUserId && <Button type="link" onClick={() => setGranting(row)}>角色授权</Button>}
-        </Space> },
-      ]} />
-    {editing && <Editor<SystemUser & { initialPassword?: string }> title={current ? '编辑账号' : '新增账号'}
-      initial={current ?? {}} close={() => setEditing(undefined)}
-      confirm={({ status }) => confirmDeactivation(current?.status, status, '账号', '停用后，账号将无法登录，现有会话将被撤销。')}
-      save={(value) => save({ ...value, id: current?.id }).unwrap()}>
-      <Form.Item name="username" label="用户名" rules={[{ required: true, whitespace: true }]}>
-        <Input maxLength={64} disabled={Boolean(current)} />
-      </Form.Item>
-      <Form.Item name="displayName" label="显示名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
-      {current
-        ? <Form.Item name="status" label="状态"><Select options={statusOptions} disabled={current.id === currentUserId} /></Form.Item>
-        : <Form.Item name="initialPassword" label="初始密码" rules={[{ required: true, min: 8 }]}>
-          <Input.Password autoComplete="new-password" maxLength={128} />
-        </Form.Item>}
-    </Editor>}
-    {granting && <GrantsEditor user={granting} close={() => setGranting(undefined)} />}
-  </Space>;
 }
 
 export function Roles() {

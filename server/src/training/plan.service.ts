@@ -1,6 +1,7 @@
 import { HttpException, Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
+import { loginName, usableAccount } from '../auth/admin-identity';
 import { recordAudit } from '../common/audit';
 import { conflict, Department, departmentSql, descendants, forbidden, jobReadPermission, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { EmployeeSelectionFilterDto, MentorAssignmentListDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto,
@@ -23,8 +24,6 @@ const terminalPlan = (status: Plan['status']) => status === 'CLOSED' || status =
 const cancellable = ['DRAFT', 'PENDING', 'APPROVED', 'PUBLISH_FAILED'] as const;
 const draftScopeSql = "(status = 'DRAFT' OR COALESCE(cancelled_from_status = 'DRAFT', FALSE))";
 const usesDraftScope = (plan: Plan) => plan.status === 'DRAFT' || plan.cancelledFromStatus === 'DRAFT';
-// 与登录资格一致，停用员工绑定的账号即使仍保留授权，也不能成为负责人或导师。
-const usableAccount = "u.status='ACTIVE' AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')";
 const planFields = `id,name,mode,status,revision,owner_id AS ownerId,created_by AS createdBy,start_at AS startAt,
   due_at AS dueAt,review_until AS reviewUntil,template_version_id AS templateVersionId,approver_id AS approverId,
   mentor_id AS mentorId,activated_at AS activatedAt,closed_at AS closedAt,draft_config AS config,
@@ -286,14 +285,9 @@ export class PlanService {
 
   async definitions(access: OrganizationAccess, id: string, query: PlanEmployeeOptionsDto) {
     const plan = await this.ownedPlan(access, id, await access.departments(manage));
-    await access.scopes(plan.mode === 'QUICK' ? 'resource:read' : 'training:template:read');
-    const filter = new ListFilter(query, [plan.mode === 'QUICK' ? 'cv.title' : 'v.name_snapshot']);
-    if (plan.mode === 'QUICK') {
-      filter.add(availableCourseVersion);
-      return filter.page<{ id: string; title: string; versionNo: number }>(access.tx,
-        'cv.id AS id, cv.title, cv.version_no AS versionNo', 'course_versions cv JOIN courses c ON c.id = cv.course_id',
-        'cv.title, cv.version_no DESC, cv.id', query);
-    }
+    if (plan.mode === 'QUICK') return this.courseOptions(access, query);
+    await access.scopes('training:template:read');
+    const filter = new ListFilter(query, ['v.name_snapshot']);
     filter.add(`v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE' AND t.status = 'ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM template_stages s JOIN template_tasks k ON k.stage_id = s.id
         JOIN course_versions cv ON cv.id = k.course_version_id JOIN courses c ON c.id = cv.course_id
@@ -301,6 +295,21 @@ export class PlanService {
     return filter.page<{ id: string; title: string; versionNo: number }>(access.tx,
       'v.id AS id, v.name_snapshot AS title, v.version_no AS versionNo', 'template_versions v JOIN templates t ON t.id = v.template_id',
       'v.name_snapshot, v.version_no DESC, v.id', query);
+  }
+
+  async quickCourseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
+    await access.scopes(manage);
+    await access.scopes(directPublishPermission);
+    return this.courseOptions(access, query);
+  }
+
+  private async courseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
+    await access.scopes('resource:read');
+    const filter = new ListFilter(query, ['cv.title']);
+    filter.add(availableCourseVersion);
+    return filter.page<{ id: string; title: string; versionNo: number }>(access.tx,
+      'cv.id AS id, cv.title, cv.version_no AS versionNo', 'course_versions cv JOIN courses c ON c.id = cv.course_id',
+      'cv.title, cv.version_no DESC, cv.id', query);
   }
 
   async assignees(access: OrganizationAccess, id: string, { kind, keyword, page = 1, pageSize = 20 }: PlanAssigneeOptionsDto) {
@@ -313,7 +322,7 @@ export class PlanService {
       JOIN role_permissions rp ON rp.role_id = r.id JOIN permissions p ON p.id = rp.permission_id
       JOIN role_scopes s ON s.user_role_id = ur.id
       WHERE ${usableAccount} AND p.code = ? ${kind === 'APPROVER' ? 'AND u.id <> ?' : ''}
-        ${keyword ? 'AND (LOCATE(?,u.display_name) > 0 OR LOCATE(?,u.username) > 0)' : ''}
+        ${keyword ? `AND (LOCATE(?,u.display_name) > 0 OR LOCATE(?,${loginName}) > 0)` : ''}
       ORDER BY u.display_name,u.id`, [kind === 'APPROVER' ? approve : mentorPermission,
       ...(kind === 'APPROVER' ? [access.actorId] : []), ...(keyword ? [keyword, keyword] : [])]);
     const targets = await this.draftDepartments(access, plan);
@@ -450,7 +459,7 @@ export class PlanService {
         FROM users u JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.status='ACTIVE'
         JOIN role_permissions rp ON rp.role_id=r.id JOIN permissions p ON p.id=rp.permission_id
         WHERE ${usableAccount} AND u.id NOT IN (?) AND p.code IN (?,?)
-          ${keyword ? 'AND (LOCATE(?, u.display_name)>0 OR LOCATE(?, u.username)>0)' : ''}
+          ${keyword ? `AND (LOCATE(?, u.display_name)>0 OR LOCATE(?, ${loginName})>0)` : ''}
           ${after ? 'AND (u.display_name > ? OR (u.display_name = ? AND u.id > ?))' : ''}
         GROUP BY u.id,u.display_name HAVING COUNT(DISTINCT p.code)=2 ORDER BY u.display_name,u.id LIMIT ?`,
       [[...excluded], manage, operation, ...(keyword ? [keyword, keyword] : []),
@@ -526,7 +535,7 @@ export class PlanService {
         JOIN user_roles ur ON ur.user_id=u.id JOIN roles r ON r.id=ur.role_id AND r.status='ACTIVE'
         JOIN role_permissions rp ON rp.role_id=r.id JOIN permissions p ON p.id=rp.permission_id
         WHERE ${usableAccount} AND p.code=? AND NOT (u.id <=> ?) AND NOT (u.id <=> ?)
-          ${keyword ? 'AND (LOCATE(?,u.display_name)>0 OR LOCATE(?,u.username)>0)' : ''}
+          ${keyword ? `AND (LOCATE(?,u.display_name)>0 OR LOCATE(?,${loginName})>0)` : ''}
           ${after ? 'AND (u.display_name > ? OR (u.display_name = ? AND u.id > ?))' : ''}
         ORDER BY u.display_name,u.id LIMIT ?`,
       [mentorPermission, member.userId, member.mentorUserId, ...(keyword ? [keyword, keyword] : []),

@@ -1,12 +1,12 @@
 import { useState } from 'react';
 import { Button, Form, Input, Select, Space, Table } from 'antd';
 import { useDepartmentTreeQuery, usePositionsQuery, useSaveDepartmentMutation, useSavePositionMutation } from '../api/organization';
-import type { Department, DepartmentNode, ListQuery, Position } from '../api/organization';
+import type { Department, DepartmentNode, ListQuery, Position, PositionRow } from '../api/organization';
 import { Editor, ListFilters, QueryError } from './fields';
 import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 
 export function Departments({ editable }: { editable: boolean }) {
-  const { data, isFetching, error } = useDepartmentTreeQuery();
+  const { data, isFetching, error } = useDepartmentTreeQuery(undefined, { refetchOnMountOrArgChange: true });
   const [save] = useSaveDepartmentMutation();
   const [editing, setEditing] = useState<Department | 'create'>();
   const current = editing === 'create' ? undefined : editing;
@@ -17,6 +17,7 @@ export function Departments({ editable }: { editable: boolean }) {
     <Table<DepartmentNode> rowKey="id" dataSource={data} loading={isFetching} pagination={false}
       columns={[
         { title: '部门', dataIndex: 'name' },
+        { title: '在职人数（含下级）', dataIndex: 'activeEmployeeCount', render: (count: number | null) => count ?? '—' },
         { title: '状态', dataIndex: 'status', render: statusLabel },
         ...(editable ? [{ title: '操作', render: (_: unknown, row: DepartmentNode) => (
           <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
@@ -37,7 +38,7 @@ export function Departments({ editable }: { editable: boolean }) {
 
 export function Positions({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
-  const { currentData, isFetching, error } = usePositionsQuery(query);
+  const { currentData, isFetching, error } = usePositionsQuery(query, { refetchOnMountOrArgChange: true });
   const [save] = useSavePositionMutation();
   const [editing, setEditing] = useState<Position | 'create'>();
   const current = editing === 'create' ? undefined : editing;
@@ -48,11 +49,12 @@ export function Positions({ editable }: { editable: boolean }) {
       {editable && <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增岗位</Button>}
     </div>
     <QueryError error={error} />
-    <Table<Position> rowKey="id" dataSource={currentData?.items} loading={isFetching}
+    <Table<PositionRow> rowKey="id" dataSource={currentData?.items} loading={isFetching}
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
         onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
       columns={[
         { title: '编码', dataIndex: 'code' }, { title: '岗位', dataIndex: 'name' },
+        { title: '在职人数', dataIndex: 'activeEmployeeCount', render: (count: number | null) => count ?? '—' },
         { title: '状态', dataIndex: 'status', render: statusLabel },
         ...(editable ? [{ title: '操作', render: (_: unknown, row: Position) => (
           <Button type="link" onClick={() => setEditing(row)}>编辑</Button>

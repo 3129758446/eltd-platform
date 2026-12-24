@@ -38,14 +38,13 @@
 
 | 方法与路径 | 请求与响应要点 | 授权或业务限制 |
 | --- | --- | --- |
-| POST `/auth/login` | `username,password` → `accessToken,user` + Refresh Cookie | 限流，停用账户无法取得有效会话 |
+| POST `/auth/login` | `username,password` → `accessToken,user` + Refresh Cookie。员工填写工号，初始密码为工号 | 系统管理员继续填管理员用户名；已停用员工无法登录 |
 | POST `/auth/refresh` | Cookie → 新 `accessToken,user` 和轮换 Cookie | 同源策略和当前会话校验 |
 | GET `/auth/me` · POST `/auth/logout` · PATCH `/auth/password` | 读取当前用户、撤销会话、更改密码 | 当前有效会话，注销时清 Cookie |
 | GET `/departments/tree` · POST `/departments` · PATCH `/departments/:id` | 树、创建、更新 `name,parentId,status` | 部门管理权限，禁止构环，受限制时拒绝停用 |
 | GET / POST `/positions` · PATCH `/positions/:id` | 分页、创建、修改岗位字典 | 组织权限，编码唯一 |
-| GET / POST `/employees` · GET / PATCH `/employees/:id` | `deptId,positionId,status,keyword`、员工信息维护及停用 | 当前数据范围，工号唯一 |
-| PUT `/employees/:id/account` | `userId` 或显式 `null` 解除绑定 | 当前员工管理与绑定权限，一账号最多绑定一员工 |
-| GET / POST `/system/users` · PATCH `/system/users/:id` | 读取、建账号或管理账号状态 | 系统权限，限制岗位权限委派 |
+| GET / POST `/employees` · GET / PATCH `/employees/:id` | 员工维护及停用。创建员工时自动开通工号登录 | 当前数据范围，工号唯一。手工新增、Excel 导入和演示数据使用同一开户规则 |
+| DELETE `/employees/:id` | 成功返回 `{id}`，停用对应登录并撤销会话 | 仅系统管理员可用。已经被培训成员或导出范围引用时返回 409，应停用该员工 |
 | GET / POST `/system/roles` · PATCH `/system/roles/:id` · GET `/system/permissions` | 角色及权限字典；角色更新指定 `permissionCodes` | 受授权操作，变更后重新计算有效权限 |
 | GET / PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 读取或替换 `{revision,grants}`，每项授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围。旧版本返回 `40901 / VERSION_CONFLICT` |
 | GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类分页、名称搜索、状态筛选、创建、修改与启停 | 查询需 `resource:read`，维护需全组织 `resource:category:manage` |
@@ -59,11 +58,15 @@ M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一�
 
 M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `employee:manage`。跨部门调动同时校验原部门和目标部门，列表中的范围外筛选返回空页，读取或修改范围外的已存在员工返回 403。按当前操作的权限码查询角色范围，树型范围随部门结构实时计算，祖先节点只用于导航。停用员工时同事务撤销已绑定账号的会话。
 
+员工列表返回已分配且在用的角色名称与编码。部门树和岗位列表返回 `activeEmployeeCount`，只统计当前读取范围内的在职员工。部门人数包含有权限查看的下级部门，仅用于导航的祖先返回 `null`。无员工读取权限时人数也返回 `null`。
+
 `/auth/me` 返回不透明的 `authorizationVersion`。角色、授权范围、相关部门树或员工绑定变化后，客户端重新读取该版本并清理旧查询结果。
 
-部门、岗位写入使用全组织 `org:manage`。岗位可由具备 `org:read` 的用户读取，作为公共字典用于员工筛选。账号绑定需全组织 `employee:bind` 和 `employee:manage`。账号与角色维护分别需要全组织 `system:users` 和 `system:roles`。角色委派者必须拥有角色现有及拟授予权限的全组织范围，内置管理员角色由初始化命令管理。部门循环、停用冲突及重复唯一值返回 `40902 / STATE_CONFLICT`。
+部门、岗位写入使用全组织 `org:manage`。岗位可由具备 `org:read` 的用户读取，作为公共字典用于员工筛选。有权限在当前部门新增员工即可自动开户。删除需系统管理员身份和全组织 `employee:manage`，已获角色授权的员工仍受账号控制与委派范围校验。角色维护需要全组织 `system:roles`。内置管理员角色由初始化命令管理。部门循环、删除冲突及重复唯一值返回 `40902 / STATE_CONFLICT`。
 
-员工启停或更换绑定会影响账号身份。目标账号持有角色权限时，操作者还须具备全组织 `system:users` 以及目标账号各权限码的全组织范围。普通员工账号按员工权限及部门范围校验。当前账号和内置管理员账号受账号控制保护。
+员工端根据当前在职身份开放本人学习，`/auth/me` 中员工的 `username` 返回工号。员工在个人中心修改密码后，使用修改后的密码登录。
+
+员工启停或删除会影响登录。目标账号持有角色权限时，操作者还须具备全组织 `system:users` 以及目标账号各权限码的全组织范围。当前账号和内置管理员账号受账号控制保护。
 
 分类是全组织共享字典。名称在去掉首尾空白后保存，唯一性按数据库排序规则校验，重复名称返回 `40902 / STATE_CONFLICT`。新建分类默认在用。停用保留原 ID，可通过状态查询并重新启用。名称查询按字面子串匹配，默认按名称分页。
 
@@ -75,7 +78,7 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 
 课程附件仅支持单个不超过 5 MiB 的 PDF、PNG、JPEG。上传要求资源查看及全组织课程维护权限。未绑定文件仅上传者可取，绑定后按关联课程版本鉴权，停用、过期或被阻断的附件拒绝下载。草稿可引用自己上传的文件并保留原有引用，复制继承来源版本附件。草稿引用的更新与修订同事务提交，发布时复验附件，发布后的附件关系随正文冻结。普通下架保留授权历史下载。
 
-审计查询需要全组织 `system:audit:read`。可按动作、操作者、资源、时间分页筛选。账号、角色、授权、员工账号绑定和课程发布下架的审计请求 ID 与成功响应对应，查询仅返回摘要字段。
+审计查询需要全组织 `system:audit:read`。可按动作、操作者、资源、时间分页筛选。角色、授权、员工删除、批量重置登录和课程发布下架均记录审计，查询仅返回摘要字段。
 
 发布要求版本处于草稿状态、课程和分类均在用，且保存的正文去掉首尾空白后非空。发布和下架均锁定版本并递增修订，旧修订返回 `40901 / VERSION_CONFLICT`。普通下架保留发布时间、正文及授权查看，补记下架时间。下架后需要新内容时可复制为新草稿，旧版本保留原状态。状态变更和审计同事务提交，审计记录的请求 ID 与成功响应一致。
 
@@ -107,7 +110,8 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | GET / POST `/training-plans` | 列表按模式、状态与负责范围筛选；创建传 `name,mode` | 列表受范围约束；创建返回 `PlanDetail` |
 | GET `/training-plans/employee-options` | `planId,deptId,positionId,status,keyword,page,pageSize` 均可选，按部门或岗位筛选，员工名与工号搜索 | 返回当前计划创建权限范围内的在职员工，且须绑定启用账号。传入本人草稿的 `planId` 且沿用已保存的全选筛选时，分页与预览使用同一部门授权上限。默认每页 20 人 |
 | GET `/training-plans/:id/definition-options` | 版本标题搜索与分页 | 按本人草稿模式返回可引用的课程或模板版本，每项含版本 ID、标题与版本号 |
-| GET `/training-plans/:id/assignee-options` | `kind=APPROVER\|MENTOR`，可按姓名或账号搜索、分页 | 返回本人阶段培养草稿可选的启用账号 ID 和显示名。有已保存名单时按全部目标部门筛选，无名单时按计划创建者当前范围提供候选。候选账号可以未绑定员工 |
+| GET `/training-plans/quick-course-options` | 可选 `keyword,page,pageSize` | 无需已有草稿，仅返回可引用的已发布课程版本，每项含版本 ID、标题与版本号。需要计划创建、快速下发和资源读取权限 |
+| GET `/training-plans/:id/assignee-options` | `kind=APPROVER\|MENTOR`，可按姓名或登录标识搜索、分页 | 返回本人阶段培养草稿可选的有效登录身份。有已保存名单时按全部目标部门筛选，无名单时按计划创建者当前范围提供候选 |
 | GET `/training-plans/employee-filters` | 无查询参数 | 返回当前计划管理权限内的部门树节点和可选员工的岗位 |
 | PUT `/training-plans/:id/draft` | `revision,name,startAt,dueAt,selection`，再按落库 mode 使用 `QuickPlanDraft` 或 `PhasedPlanDraft` | 仅 DRAFT 可完整替换。未填写的字段用 `null`，空课程列表用 `[]`。冻结后禁止编辑 |
 | GET `/training-plans/:id` · GET `/training-plans/:id/members` | 查询计划、审批时间线、成员和进度 | 返回 `ownerId,status,revision,allowedCommands`，成员分页和摘要均受当前授权约束 |

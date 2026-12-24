@@ -34,6 +34,11 @@ export class PlanController {
     return success(await this.work.run(auth, false, (access) => this.plans.employeeFilters(access)));
   }
 
+  @Get('training-plans/quick-course-options')
+  async quickCourseOptions(@Headers('authorization') auth: string | undefined, @Query() query: PlanEmployeeOptionsDto) {
+    return success(await this.work.run(auth, false, (access) => this.plans.quickCourseOptions(access, query)));
+  }
+
   @Get('training-plans/transfer-candidates')
   async transferCandidates(@Headers('authorization') auth: string | undefined, @Query() query: PlanEmployeeOptionsDto) {
     return success(await this.work.run(auth, false, (access) => this.plans.transferCandidates(access, query)));

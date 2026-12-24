@@ -8,7 +8,7 @@ type Request = Pick<AxiosRequestConfig, 'url' | 'method' | 'params' | 'data'> & 
   responseType?: 'blob';
 };
 
-export type EltdApiError = {
+type EltdApiError = {
   status: number | 'FETCH_ERROR' | 'INVALID_RESPONSE' | 'CANCELLED';
   message: string;
   reason?: string;

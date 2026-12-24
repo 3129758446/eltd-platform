@@ -84,21 +84,6 @@ export class UpdateEmployeeDto {
   @Optional() @IsIn(statuses) status?: Status;
 }
 
-export class BindAccountDto {
-  @NullableId() userId!: string | null;
-}
-
-export class CreateUserDto {
-  @Text(120) displayName!: string;
-  @Text(64) username!: string;
-  @IsString() @Length(8, 128) initialPassword!: string;
-}
-
-export class UpdateUserDto {
-  @Optional() @Text(120) displayName?: string;
-  @Optional() @IsIn(statuses) status?: Status;
-}
-
 const PermissionCodes = () => applyDecorators(IsArray(), ArrayUnique(), IsString({ each: true }), Length(1, 64, { each: true }));
 
 export class CreateRoleDto extends CreatePositionDto {
@@ -114,7 +99,7 @@ export class ScopeDto {
   @NullableId() departmentId!: string | null;
 }
 
-export class RoleGrantDto {
+class RoleGrantDto {
   @Uuid() roleId!: string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @IsObject({ each: true })
   @ValidateNested({ each: true }) @Type(() => ScopeDto)

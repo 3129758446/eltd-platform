@@ -3,14 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
-import { ListFilter, OrganizationAccess, conflict, forbidden, isBootstrapAdmin, notFound, revokeAccountSessions, unique, validate } from './organization-access';
-import { AuditListDto, CreateRoleDto, CreateUserDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto, UpdateUserDto } from './organization.dto';
+import { ListFilter, OrganizationAccess, conflict, forbidden, isBootstrapAdmin, notFound, unique, validate } from './organization-access';
+import { AuditListDto, CreateRoleDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto } from './organization.dto';
 import { isSystemRole } from './system-roles';
 
-type SystemUser = { id: string; username: string; displayName: string; status: Status };
 type Role = { id: string; code: string; name: string; status: Status };
 type Permission = { id: string; code: string; name: string };
-const userFields = 'id, username, display_name AS displayName, status';
 const roleFields = 'id, code, name, status';
 const sharedWrites = ['resource:category:manage', 'resource:course:manage', 'resource:course:publish',
   'training:template:manage', 'training:template:publish'];
@@ -40,36 +38,6 @@ export class OrganizationSystemService {
     return filter.page(access.tx,
       'id, actor_id AS actorId, action, resource_type AS resourceType, resource_id AS resourceId, request_id AS requestId, created_at AS createdAt',
       'audit_logs', 'created_at DESC', query);
-  }
-
-  async users(access: OrganizationAccess, query: ListDto) {
-    await access.requireAll('system:users');
-    return new ListFilter(query, ['username', 'display_name']).page<SystemUser>(access.tx, userFields, 'users', 'username', query);
-  }
-
-  async createUser(access: OrganizationAccess, dto: CreateUserDto, passwordHash: string, requestId: string) {
-    await access.requireAll('system:users');
-    const id = randomUUID();
-    await unique(() => access.tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
-      [id, dto.username, passwordHash, dto.displayName]), '账号已存在');
-    await recordAudit(access, requestId, 'CREATE_USER', 'USER', id, { status: 'ACTIVE' });
-    return { id, username: dto.username, displayName: dto.displayName, status: 'ACTIVE' as const };
-  }
-
-  async updateUser(access: OrganizationAccess, id: string, dto: UpdateUserDto, requestId: string) {
-    await access.requireAll('system:users');
-    validate(dto.displayName !== undefined || dto.status !== undefined, '至少提供一个修改字段');
-    const user = await this.findUser(access.tx, id);
-    const updated = { ...user, displayName: dto.displayName ?? user.displayName, status: dto.status ?? user.status };
-    if (updated.status !== user.status) {
-      await access.requireAccountControl(id);
-      await revokeAccountSessions(access.tx, id);
-    } else {
-      await access.requireDelegable(await access.userPermissions(id));
-    }
-    await access.tx.query('UPDATE users SET display_name = ?, status = ? WHERE id = ?', [updated.displayName, updated.status, id]);
-    await recordAudit(access, requestId, 'UPDATE_USER', 'USER', id, { fromStatus: user.status, toStatus: updated.status });
-    return updated;
   }
 
   async roles(access: OrganizationAccess, query: ListDto) {
@@ -141,7 +109,8 @@ export class OrganizationSystemService {
   async replaceGrants(access: OrganizationAccess, id: string, dto: RoleGrantsDto, requestId: string) {
     await access.requireAll('system:roles');
     if (id === access.actorId || await isBootstrapAdmin(access.tx, id)) forbidden();
-    await this.findUser(access.tx, id);
+    const [user] = await access.tx.query('SELECT id FROM users WHERE id = ?', [id]);
+    if (!user) notFound();
     await access.requireDelegable(await access.userPermissions(id));
     const roleIds = dto.grants.map(({ roleId }) => roleId);
     validate(new Set(roleIds).size === roleIds.length, '同一角色只能提交一次');
@@ -183,12 +152,6 @@ export class OrganizationSystemService {
     return { revision: dto.revision + 1, grants: dto.grants };
   }
 
-  private async findUser(tx: EntityManager, id: string) {
-    const [user]: SystemUser[] = await tx.query(`SELECT ${userFields} FROM users WHERE id = ?`, [id]);
-    if (!user) notFound();
-    return user;
-  }
-
   private async findRole(tx: EntityManager, id: string) {
     const [role]: Role[] = await tx.query(`SELECT ${roleFields} FROM roles WHERE id = ?`, [id]);
     if (!role) notFound();
@@ -196,7 +159,7 @@ export class OrganizationSystemService {
   }
 
   private async resolvePermissions(access: OrganizationAccess, codes: string[]) {
-    if (codes.some((code) => ['employee:bind', 'analytics:export:manage'].includes(code))) forbidden();
+    if (codes.includes('analytics:export:manage')) forbidden();
     validateSharedRole(codes);
     await access.requireDelegable(codes);
     if (!codes.length) return [];

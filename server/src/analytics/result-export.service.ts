@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
+import { usableAccount } from '../auth/admin-identity';
 import { recordAudit } from '../common/audit';
 import { conflict, forbidden, jobReadPermission, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
@@ -9,7 +10,7 @@ import { AnalyticsService } from './analytics.service';
 
 type Scope = Set<string> | null;
 export type ExportInput = { filter: ResultExportFilterDto; readDepartments: string[] | null };
-export type ExportJob = { id: string; requesterId: string; status: string; attempt: number; input: ExportInput;
+type ExportJob = { id: string; requesterId: string; status: string; attempt: number; input: ExportInput;
   successCount: number; failureReason: string | null; resultFileId: string | null; createdAt: Date; finishedAt: Date | null;
   expiresAt: Date | null; fileName: string | null; fileStatus: string | null };
 const jobFields = `j.id,j.requester_id AS requesterId,j.status,j.attempt,j.input_json AS input,j.success_count AS successCount,
@@ -102,8 +103,7 @@ export class ResultExportService {
   }
 
   async workerScope(access: OrganizationAccess) {
-    const [user] = await access.tx.query(`SELECT 1 FROM users u WHERE u.id=? AND u.status='ACTIVE'
-      AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')`, [access.actorId]);
+    const [user] = await access.tx.query(`SELECT 1 FROM users u WHERE u.id=? AND ${usableAccount}`, [access.actorId]);
     if (!user) forbidden();
     return (await this.exportScope(access)).allowed;
   }

@@ -293,7 +293,7 @@ P07 仅在隔离服务事务中把计划行排他锁替换为共享锁。两个�
 - 复审补测浏览器返回另一条提交的场景。更换提交会关闭上一条审核弹窗，重新打开时退回原因为空。待审列表刷新要求 HTTP 200 和业务成功，并核对页面没有错误提示。模拟返回 500 时，用例会失败。Chromium 专项四个场景通过。
 - 后端常规回归 13 套、95 项通过，3 个独立容量与性能用例本轮未运行。前端与接口契约 26 项通过，前端 ESLint 与 ELTD 构建通过。
 
-服务端复现时使用独立测试 Redis 设置 `ELTD_REDIS_TEST_URL`，在 `server` 目录运行 `npm test -- --runTestsByPath test/eltd/course-categories.e2e-spec.ts -t "staged learning|dispatches a quick plan|freezes the checked list"`。浏览器复现时先在 `client` 运行 `npm run build:eltd`，再从仓库根目录运行 `node tests/eltd-t23-browser.cjs`。脚本使用支持可控时钟的 Playwright 和 Chromium，也可通过 `ELTD_PLAYWRIGHT_MODULE` 及 `ELTD_CHROMIUM_PATH` 指定本机工具。
+服务端复现时使用独立测试 Redis 设置 `ELTD_REDIS_TEST_URL`，在 `server` 目录运行 `npm test -- --runTestsByPath test/eltd/course-categories.e2e-spec.ts -t "staged learning|dispatches a quick plan|freezes the checked list"`。浏览器复现时先在 `client` 运行 `npm run build`，再从仓库根目录运行 `node tests/eltd-t23-browser.cjs`。脚本使用支持可控时钟的 Playwright 和 Chromium，也可通过 `ELTD_PLAYWRIGHT_MODULE` 及 `ELTD_CHROMIUM_PATH` 指定本机工具。
 
 ### M4 开始前本地复核
 

@@ -9,21 +9,30 @@ import {
   CreateDepartmentDto, CreateEmployeeDto, CreatePositionDto, EmployeeListDto, ListDto, Status,
   UpdateDepartmentDto, UpdateEmployeeDto, UpdatePositionDto,
 } from './organization.dto';
+import { createEmployeeLogin, requireAvailableEmployeeNo } from './employee-account';
 
-type DepartmentNode = Department & { children: DepartmentNode[] };
+type DepartmentNode = Department & { activeEmployeeCount: number | null; children: DepartmentNode[] };
 type Position = { id: string; code: string; name: string; status: Status };
 type Employee = {
-  id: string; employeeNo: string; displayName: string; deptId: string; positionId: string; userId: string | null; status: Status;
+  id: string; employeeNo: string; displayName: string; deptId: string; positionId: string;
+  userId: string | null; status: Status;
 };
+type EmployeeRole = { code: string; name: string };
 
-const employeeFields = 'id, employee_no AS employeeNo, display_name AS displayName, dept_id AS deptId, position_id AS positionId, user_id AS userId, status';
+const employeeFields = `id, employee_no AS employeeNo, display_name AS displayName, dept_id AS deptId,
+  position_id AS positionId, user_id AS userId, status`;
 const sortColumns = { employeeNo: 'employee_no', displayName: 'display_name', createdAt: 'created_at' } as const;
 
 @Injectable()
 export class OrganizationService {
   async tree(access: OrganizationAccess) {
     const departments: Department[] = await access.tx.query(departmentSql + ' ORDER BY name, id');
-    const visible = await access.departments('org:read', departments);
+    const scope = await access.departments('org:read', departments);
+    const employeeScope = await access.departmentScope('employee:read', departments);
+    const countScope = scope && employeeScope !== undefined
+      ? new Set([...scope].filter((id) => !employeeScope || employeeScope.has(id))) : employeeScope;
+    const counts = await this.activeEmployeeCounts(access.tx, 'dept_id', countScope);
+    const visible = scope && new Set(scope);
     const byId = new Map(departments.map((d) => [d.id, d]));
     if (visible) {
       for (const id of [...visible]) {
@@ -36,13 +45,22 @@ export class OrganizationService {
     }
     const nodes = new Map<string, DepartmentNode>();
     for (const department of departments) {
-      if (!visible || visible.has(department.id)) nodes.set(department.id, { ...department, children: [] });
+      if (!visible || visible.has(department.id)) {
+        nodes.set(department.id, { ...department, activeEmployeeCount: null, children: [] });
+      }
     }
     const roots: DepartmentNode[] = [];
     for (const node of nodes.values()) {
       const parent = node.parentId ? nodes.get(node.parentId) : undefined;
       (parent?.children ?? roots).push(node);
     }
+    function sumHeadcount(node: DepartmentNode): number {
+      // 沿树向上汇总已授权的在职人数。仅用于导航的祖先不单独展示人数。
+      const total = node.children.reduce((sum, child) => sum + sumHeadcount(child), counts.get(node.id) ?? 0);
+      if (employeeScope !== undefined && (!scope || scope.has(node.id))) node.activeEmployeeCount = total;
+      return total;
+    }
+    for (const root of roots) sumHeadcount(root);
     return roots;
   }
 
@@ -99,7 +117,24 @@ export class OrganizationService {
 
   async positions(access: OrganizationAccess, query: ListDto) {
     await access.scopes('org:read');
-    return new ListFilter(query, ['code', 'name']).page<Position>(access.tx, 'id, code, name, status', 'positions', 'code', query);
+    const page = await new ListFilter(query, ['code', 'name']).page<Position>(access.tx, 'id, code, name, status', 'positions', 'code', query);
+    const scope = await access.departmentScope('employee:read');
+    const counts = await this.activeEmployeeCounts(access.tx, 'position_id', scope, page.items.map(({ id }) => id));
+    return { ...page, items: page.items.map((position) => ({
+      ...position, activeEmployeeCount: scope === undefined ? null : counts.get(position.id) ?? 0,
+    })) };
+  }
+
+  private async activeEmployeeCounts(
+    tx: EntityManager, groupBy: 'dept_id' | 'position_id', scope: Set<string> | null | undefined, ids?: string[],
+  ) {
+    if (scope === undefined || scope?.size === 0 || ids?.length === 0) return new Map<string, number>();
+    const rows: { id: string; total: string | number }[] = await tx.query(
+      `SELECT ${groupBy} AS id,COUNT(*) AS total FROM employees WHERE status='ACTIVE'
+       ${scope ? 'AND dept_id IN (?)' : ''} ${ids ? `AND ${groupBy} IN (?)` : ''} GROUP BY ${groupBy}`,
+      [...(scope ? [[...scope]] : []), ...(ids ? [ids] : [])],
+    );
+    return new Map(rows.map(({ id, total }) => [id, Number(total)]));
   }
 
   async createPosition(access: OrganizationAccess, dto: CreatePositionDto) {
@@ -132,7 +167,23 @@ export class OrganizationService {
     }
     if (query.deptId) filter.add('dept_id = ?', query.deptId);
     if (query.positionId) filter.add('position_id = ?', query.positionId);
-    return filter.page<Employee>(access.tx, employeeFields, 'employees', sortColumns[query.sort ?? 'employeeNo'], query);
+    const page = await filter.page<Employee>(access.tx, employeeFields, 'employees', sortColumns[query.sort ?? 'employeeNo'], query);
+    const ids = page.items.flatMap(({ userId }) => userId ? [userId] : []);
+    const roles: (EmployeeRole & { userId: string })[] = ids.length ? await access.tx.query(
+      `SELECT g.user_id AS userId, r.code, r.name FROM user_roles g JOIN roles r ON r.id=g.role_id
+       WHERE g.user_id IN (?) AND r.status='ACTIVE'
+         AND EXISTS (SELECT 1 FROM role_scopes s WHERE s.user_role_id=g.id)
+       ORDER BY r.name, r.code`, [ids],
+    ) : [];
+    const byUser = new Map<string, EmployeeRole[]>();
+    for (const { userId, ...role } of roles) {
+      const assigned = byUser.get(userId) ?? [];
+      assigned.push(role);
+      byUser.set(userId, assigned);
+    }
+    return { ...page, items: page.items.map((employee) => ({
+      ...employee, roles: employee.userId ? byUser.get(employee.userId) ?? [] : [],
+    })) };
   }
 
   async employee(access: OrganizationAccess, id: string) {
@@ -146,12 +197,14 @@ export class OrganizationService {
     const scope = await access.departments('employee:manage');
     if (scope && !scope.has(dto.deptId)) forbidden();
     await this.assertActiveAssignment(access.tx, dto.deptId, dto.positionId);
+    await requireAvailableEmployeeNo(access.tx, dto.employeeNo, duplicateReason);
     const id = randomUUID();
     await unique(() => access.tx.query(
       'INSERT INTO employees (id, employee_no, display_name, dept_id, position_id) VALUES (?, ?, ?, ?, ?)',
       [id, dto.employeeNo, dto.displayName, dto.deptId, dto.positionId],
     ), '员工工号已存在', duplicateReason);
-    return { ...dto, id, status: 'ACTIVE' as const, userId: null };
+    const userId = await createEmployeeLogin(access.tx, { id, displayName: dto.displayName });
+    return { ...dto, id, status: 'ACTIVE' as const, userId };
   }
 
   async updateEmployee(access: OrganizationAccess, id: string, dto: UpdateEmployeeDto) {
@@ -172,26 +225,32 @@ export class OrganizationService {
     }
     await access.tx.query('UPDATE employees SET display_name = ?, dept_id = ?, position_id = ?, status = ? WHERE id = ?',
       [employee.displayName, employee.deptId, employee.positionId, employee.status, id]);
+    if (employee.userId && employee.displayName !== current.displayName) {
+      await access.tx.query('UPDATE users SET display_name = ? WHERE id = ?', [employee.displayName, employee.userId]);
+    }
     return employee;
   }
 
-  async bind(access: OrganizationAccess, id: string, userId: string | null, requestId: string) {
+  async deleteEmployee(access: OrganizationAccess, id: string, requestId: string) {
     if (!await access.hasSystemAdmin()) forbidden();
-    await access.requireAll('employee:bind');
     await access.requireAll('employee:manage');
     const employee = await this.findEmployee(access.tx, id);
-    if (employee.userId === userId) return employee;
     if (employee.userId) await access.requireAccountControl(employee.userId);
-    if (userId) {
-      if (employee.status !== 'ACTIVE') conflict('停用员工不能绑定新账号');
-      const [account]: { status: Status }[] = await access.tx.query('SELECT status FROM users WHERE id = ? FOR UPDATE', [userId]);
-      if (!account) notFound();
-      if (account.status !== 'ACTIVE') conflict('只能绑定在用账号');
-      await access.requireAccountControl(userId);
+    try {
+      await access.tx.query('DELETE FROM employees WHERE id = ?', [id]);
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ER_ROW_IS_REFERENCED_2') {
+        conflict('该员工已有培训或导出记录，请改用停用');
+      }
+      throw error;
     }
-    await unique(() => access.tx.query('UPDATE employees SET user_id = ? WHERE id = ?', [userId, id]), '账号已绑定其他员工');
-    await recordAudit(access, requestId, 'BIND_EMPLOYEE_ACCOUNT', 'EMPLOYEE', id, { fromUserId: employee.userId, toUserId: userId });
-    return { ...employee, userId };
+    if (employee.userId) {
+      await revokeAccountSessions(access.tx, employee.userId);
+      // 账号主键仍可能被审批、审计等历史记录引用。
+      await access.tx.query("UPDATE users SET status = 'INACTIVE' WHERE id = ?", [employee.userId]);
+    }
+    await recordAudit(access, requestId, 'DELETE_EMPLOYEE', 'EMPLOYEE', id, { userId: employee.userId });
+    return { id };
   }
 
   private async findEmployee(tx: EntityManager, id: string) {

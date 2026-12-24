@@ -5,9 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite --configLoader native",
-    "dev:eltd": "npm run dev --",
     "build": "tsc -b && vite build --configLoader native",
-    "build:eltd": "npm run build",
     "lint": "eslint .",
     "preview": "vite preview --configLoader native"
   },

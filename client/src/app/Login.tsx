@@ -41,8 +41,8 @@ export function Login() {
           <Typography.Title id="eltd-login-title" level={2}>登录工作台</Typography.Title>
           {arrival?.passwordChanged && <Alert type="success" showIcon title="密码已修改，请使用新密码登录" style={{ marginBottom: 16 }} />}
           <Form layout="vertical" onFinish={submit} size="large" requiredMark={false}>
-            <Form.Item label="用户名" name="username" rules={[{ required: true }]}>
-              <Input prefix={<UserOutlined />} autoComplete="username" maxLength={64} placeholder="输入用户名" />
+            <Form.Item label="工号 / 管理员用户名" name="username" rules={[{ required: true }]}>
+              <Input prefix={<UserOutlined />} autoComplete="username" maxLength={64} placeholder="输入工号或管理员用户名" />
             </Form.Item>
             <Form.Item label="密码" name="password" rules={[{ required: true }, { max: 128, message: '密码最多 128 个字符' }]}>
               <Input.Password prefix={<LockOutlined />} autoComplete="current-password" placeholder="输入密码" />

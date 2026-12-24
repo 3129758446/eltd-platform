@@ -6,10 +6,10 @@
   "scripts": {
     "start": "node dist/main.js",
     "dev": "nest start --watch",
-    "dev:eltd": "npm run dev --",
-    "start:eltd": "npm start",
     "start:eltd:worker": "node dist/eltd-publish-worker.js",
     "db:eltd:migrate": "typeorm migration:run -d dist/database/data-source.js && node dist/auth/bootstrap-admin.js --auto-local-admin",
+    "db:eltd:seed-demo": "node dist/database/seed-demo.js",
+    "auth:eltd:reset-employees": "node dist/database/reset-employee-logins.js",
     "auth:eltd:bootstrap": "node dist/auth/bootstrap-admin.js",
     "build": "nest build",
     "test": "jest --runInBand"

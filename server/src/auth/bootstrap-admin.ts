@@ -25,6 +25,8 @@ async function bootstrapAdmin() {
     if (await source.showMigrations()) throw new Error('请先执行 ELTD 数据库迁移');
     const passwordHash = await hashPassword(password);
     const created = await source.transaction(async (tx) => {
+      // 与员工建档使用同一把写锁，避免管理员用户名和工号同时被占用。
+      await tx.query('SELECT id FROM organization_write_lock WHERE id = 1 FOR UPDATE');
       // 先锁定管理员角色行，让首次初始化检查与并发引导在同一事务中完成。
       await tx.query("INSERT INTO roles (id, code, name) VALUES (?, 'admin', '系统管理员') ON DUPLICATE KEY UPDATE id = id", [randomUUID()]);
       const [role]: { id: string; status: string }[] = await tx.query("SELECT id, status FROM roles WHERE code = 'admin'");
@@ -33,6 +35,8 @@ async function bootstrapAdmin() {
         if (existing) return false;
       }
       if (role.status !== 'ACTIVE') throw new Error('管理员角色已停用');
+      const [employee] = await tx.query('SELECT id FROM employees WHERE employee_no = ?', [username]);
+      if (employee) throw new Error('管理员用户名与现有工号冲突');
       const userId = randomUUID();
       await tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
         [userId, username, passwordHash, username]);
@@ -46,7 +50,7 @@ async function bootstrapAdmin() {
         [role.id, permission.id]);
       await tx.query(`INSERT INTO role_permissions (role_id, permission_id)
         SELECT ?, p.id FROM permissions p WHERE p.code IN (
-          'org:read','org:manage','employee:read','employee:manage','employee:bind','system:users','system:roles',
+          'org:read','org:manage','employee:read','employee:manage','system:users','system:roles',
           'resource:read','resource:category:manage','resource:course:manage','resource:course:publish','system:audit:read',
           'training:template:read','training:template:manage','training:template:publish','training:plan:create','training:plan:approve','practice:review',
           'training:plan:publish','training:plan:direct-publish','training:plan:close','training:plan:transfer-owner'

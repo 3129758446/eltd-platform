@@ -7,7 +7,7 @@ export class AnalyticsFilterDto {
   @Optional() @Uuid() deptId?: string;
 }
 
-export const analyticsMetrics = ['ALL', 'GRADUATED', 'OVERDUE', 'OVERDUE_REVIEW_OPEN', 'OVERDUE_AWAITING_ARCHIVE', 'NOT_GRADUATED'] as const;
+const analyticsMetrics = ['ALL', 'GRADUATED', 'OVERDUE', 'OVERDUE_REVIEW_OPEN', 'OVERDUE_AWAITING_ARCHIVE', 'NOT_GRADUATED'] as const;
 export class ResultExportFilterDto extends AnalyticsFilterDto {
   @Optional() @IsIn(analyticsMetrics) metric?: typeof analyticsMetrics[number];
 }
