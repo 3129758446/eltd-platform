@@ -1,7 +1,7 @@
 import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BookOutlined, CalendarOutlined, DashboardOutlined,
-  FileDoneOutlined, FolderOpenOutlined, IdcardOutlined, LogoutOutlined, ReadOutlined, SolutionOutlined, TeamOutlined,
+  FileDoneOutlined, FolderOpenOutlined, IdcardOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, ReadOutlined, SolutionOutlined, TeamOutlined,
   UnorderedListOutlined, UserOutlined } from '@ant-design/icons';
-import { Alert, Avatar, Button, Layout, Modal, Space, Spin, Typography } from 'antd';
+import { Alert, Avatar, Button, Drawer, Grid, Layout, Modal, Space, Spin, Typography } from 'antd';
 import { useMemo, useRef, useState } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -29,6 +29,9 @@ export function Workspace({ title, learning = false, review = false, workbench =
     setDirty: (value: boolean) => { draftChanged.current = value; },
   }), []);
   const [confirmLogout, setConfirmLogout] = useState<{ unsavedDraft: boolean } | null>(null);
+  const [collapsed, setCollapsed] = useState(() => sessionStorage.getItem('eltd:sidebar-collapsed') === 'true');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const desktop = Grid.useBreakpoint().lg;
 
   if (isFetching && !user) return <Spin />;
   if (error && 'status' in error && error.status === 401) return <Navigate to="/login" replace />;
@@ -92,30 +95,49 @@ export function Workspace({ title, learning = false, review = false, workbench =
     returnToLogin();
   };
 
+  const renderNavigation = (id: string, close?: () => void) => (
+    <nav id={id} aria-label="业务导航" className="eltd-nav">
+      {groups.filter(({ items }) => items.length).map(({ label, items }) => (
+        <section className="eltd-nav-group" key={label} aria-label={label}>
+          <h2>{label}</h2>
+          {items.map(({ text, href, icon: Icon }) => (
+            <Link key={href} to={href} aria-label={text} title={text}
+              aria-current={selected?.href === href ? 'page' : undefined} onClick={close}>
+              <Icon aria-hidden="true" /> <span>{text}</span>
+            </Link>
+          ))}
+        </section>
+      ))}
+    </nav>
+  );
+
   return (
-    <Layout className="eltd-workspace">
+    <Layout className={collapsed ? 'eltd-workspace eltd-workspace-collapsed' : 'eltd-workspace'}>
       <aside className="eltd-sidebar">
         <div className="eltd-brand">
           <span className="eltd-brand-icon"><AppstoreOutlined aria-hidden="true" /></span>
           <div>ELTD <small>企业培训平台</small></div>
         </div>
-        <nav aria-label="业务导航" className="eltd-nav">
-          {groups.filter(({ items }) => items.length).map(({ label, items }) => (
-            <section className="eltd-nav-group" key={label} aria-label={label}>
-              <h2>{label}</h2>
-              {items.map(({ text, href, icon: Icon }) => (
-                <Link key={href} to={href} aria-current={selected?.href === href ? 'page' : undefined}>
-                  <Icon aria-hidden="true" /> <span>{text}</span>
-                </Link>
-              ))}
-            </section>
-          ))}
-        </nav>
+        {renderNavigation('eltd-desktop-nav')}
       </aside>
       <Layout className="eltd-workspace-body">
         <Layout.Header className="eltd-topbar">
-          <span>{selected?.group ?? '企业培训平台'}</span>
-          <Space>
+          <div className="eltd-topbar-context">
+            <Button type="text" className="eltd-nav-toggle"
+              icon={desktop ? collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined /> : <MenuOutlined />}
+              aria-label={desktop ? collapsed ? '展开侧栏' : '收起侧栏' : '打开业务导航'}
+              aria-controls={desktop ? 'eltd-desktop-nav' : 'eltd-mobile-nav'}
+              aria-expanded={desktop ? !collapsed : mobileNavOpen} onClick={() => {
+                if (!desktop) {
+                  setMobileNavOpen(true);
+                  return;
+                }
+                sessionStorage.setItem('eltd:sidebar-collapsed', String(!collapsed));
+                setCollapsed(!collapsed);
+              }} />
+            <span>{selected?.group ?? '企业培训平台'}</span>
+          </div>
+          <Space className="eltd-topbar-actions" size={4}>
             <Avatar aria-hidden="true" size="small" icon={<UserOutlined />} className="eltd-user-avatar" />
             <Typography.Text className="eltd-account">{user.displayName}</Typography.Text>
             <PersonalAccount user={user} hasUnsavedDraft={draftState.isDirty} disabled={logoutState.isLoading}
@@ -152,6 +174,10 @@ export function Workspace({ title, learning = false, review = false, workbench =
           </Modal>
         </Layout.Content>
       </Layout>
+      <Drawer title="业务导航" className="eltd-nav-drawer" placement="left" size="min(16rem, 92vw)" open={desktop === false && mobileNavOpen}
+        onClose={() => setMobileNavOpen(false)} styles={{ body: { background: 'var(--eltd-nav)', padding: '12px 14px' } }}>
+        {renderNavigation('eltd-mobile-nav', () => setMobileNavOpen(false))}
+      </Drawer>
     </Layout>
   );
 }

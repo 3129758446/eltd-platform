@@ -478,6 +478,49 @@ async function verifyExportReceiptWithoutJobAccess(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyResponsiveWorkspace(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 2400, height: 900 } });
+  page.setDefaultTimeout(12000);
+  const role = { id: 'wide-role', code: 'training-content-publisher-wide-code', name: '培训资源发布员', status: 'ACTIVE',
+    system: false, permissionCodes: ['resource:course:publish'] };
+  const admin = { ...user, displayName: '一个较长的账号显示名称', permissionCodes: ['workspace:admin', 'system:roles'],
+    globalPermissionCodes: ['system:roles'] };
+  const content = page.locator('.eltd-content');
+  const sidebar = page.locator('.eltd-sidebar');
+  try {
+    await mockApi(page, (path, _request, send) => {
+      if (path === '/api/v1/system/roles') return send(pageData([role]));
+      if (path === '/api/v1/system/permissions') return send([{ code: 'resource:course:publish', name: '发布与下架课程版本' }]);
+    }, undefined, admin);
+    await page.goto(origin + '/admin/organization');
+    await page.getByText(role.name, { exact: true }).waitFor();
+    const wide = await content.boundingBox();
+    assert(wide.width > 2000, '大屏内容应使用侧栏以外的可用宽度');
+    await page.setViewportSize({ width: 1280, height: 800 });
+    const normal = await content.boundingBox();
+    assert(normal.width < wide.width && normal.width >= 1000);
+    await page.getByRole('button', { name: '收起侧栏' }).click();
+    assert((await sidebar.boundingBox()).width < 90);
+    assert((await content.boundingBox()).width > normal.width);
+    await page.getByRole('button', { name: '展开侧栏' }).click();
+    assert((await sidebar.boundingBox()).width >= 180);
+
+    for (const width of [768, 375, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await sidebar.waitFor({ state: 'hidden' });
+      assert.equal(Math.round((await content.boundingBox()).width), width);
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth));
+    }
+    const table = page.locator('.eltd-content .ant-table-content');
+    assert(await table.evaluate((element) => element.scrollWidth > element.clientWidth));
+    await page.getByRole('button', { name: '打开业务导航' }).click();
+    const drawer = page.getByRole('dialog', { name: '业务导航' });
+    await drawer.getByRole('link', { name: '组织人员' }).click();
+    await drawer.waitFor({ state: 'hidden' });
+    await page.getByRole('button', { name: '个人中心' }).waitFor();
+  } finally { await page.close(); }
+}
+
 async function run() {
   await new Promise((done, reject) => server.once('error', reject).listen(0, '127.0.0.1', done));
   const origin = 'http://127.0.0.1:' + server.address().port;
@@ -535,7 +578,8 @@ async function run() {
     await verifySystemRoleTypes(browser, origin);
     await verifyPermissionCacheRevalidation(browser, origin);
     await verifyExportReceiptWithoutJobAccess(browser, origin);
-    console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations, downlisted draft warning, import progress recovery and personal password change.');
+    await verifyResponsiveWorkspace(browser, origin);
+    console.log('Chromium passed: acceptance flows, permissions and responsive workspace.');
   } finally { await browser.close(); }
 }
 
