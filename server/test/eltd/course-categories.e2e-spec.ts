@@ -53,6 +53,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   let draftManager: string;
   let publisherOnly: string;
   let templateManager: string;
+  let templatePublisher: string;
   let scopedPlanner: string;
   let approverOnly: string;
   let scopedApprover: string;
@@ -129,7 +130,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     };
     const read = ['resource:read'];
     const manage = [...read, 'resource:category:manage', 'resource:course:manage', 'resource:course:publish', 'system:audit:read',
-      'training:template:read', 'training:template:manage', 'training:template:publish', 'training:plan:create',
+      'training:template:read', 'training:template:manage', 'training:template:publish', 'training:plan:create', 'employee:read', 'job:read',
       'training:plan:publish', 'training:plan:direct-publish', 'training:plan:close', 'training:plan:cancel'];
     editor = await createSession('category-editor', manage);
     reader = await createSession('category-reader', read);
@@ -138,11 +139,12 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     writeOnly = await createSession('draft-write-only', ['resource:course:manage']);
     draftManager = await createSession('draft-manager', [...read, 'resource:course:manage']);
     publisherOnly = await createSession('publisher-only', [...read, 'resource:course:publish']);
-    templateManager = await createSession('template-manager', ['training:template:read', 'training:template:manage']);
-    scopedPlanner = await createSession('scoped-planner', ['training:plan:create'], true);
+    templateManager = await createSession('template-manager', [...read, 'training:template:read', 'training:template:manage']);
+    templatePublisher = await createSession('template-publisher', [...read, 'training:template:read', 'training:template:publish']);
+    scopedPlanner = await createSession('scoped-planner', [...read, 'training:plan:create', 'training:template:read', 'employee:read'], true);
     approverOnly = await createSession('plan-approver', ['training:plan:approve']);
     scopedApprover = await createSession('scoped-plan-approver', ['training:plan:approve'], true);
-    transferOperator = await createSession('plan-takeover', ['training:plan:transfer-owner', 'training:plan:create',
+    transferOperator = await createSession('plan-takeover', [...read, 'training:plan:transfer-owner', 'training:plan:create', 'training:template:read', 'employee:read', 'job:read',
       'training:plan:publish', 'training:plan:direct-publish']);
     scopedTransferOperator = await createSession('scoped-plan-takeover', ['training:plan:transfer-owner'], true);
     learnerA = await createSession('learning-a', []);
@@ -153,12 +155,17 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     profileReader = await createSession('profile-reader', ['employee:read', 'training:profile:read'], true);
     statisticsReader = await createSession('statistics-reader', ['analytics:read']);
     scopedStatisticsReader = await createSession('statistics-scoped-reader', ['analytics:read'], true);
-    resultExporter = await createSession('result-exporter', ['analytics:read', 'analytics:export']);
-    scopedResultExporter = await createSession('result-scoped-exporter', ['analytics:read', 'analytics:export'], true);
-    exportManager = await createSession('result-export-manager', ['analytics:read', 'analytics:export', 'analytics:export:manage']);
-    employeeImporter = await createSession('employee-importer', ['employee:manage']);
-    scopedImporter = await createSession('employee-scoped-importer', ['employee:manage'], true);
-    otherImporter = await createSession('employee-other-importer', ['employee:manage'], true);
+    resultExporter = await createSession('result-exporter', ['job:read', 'analytics:read', 'analytics:export']);
+    scopedResultExporter = await createSession('result-scoped-exporter', ['job:read', 'analytics:read', 'analytics:export'], true);
+    exportManager = await createSession('result-export-manager', []);
+    const exportAdminGrant = randomUUID();
+    await db.query(`INSERT INTO user_roles (id,user_id,role_id) SELECT ?,u.id,r.id FROM users u CROSS JOIN roles r
+      WHERE u.username='result-export-manager' AND r.code='admin'`, [exportAdminGrant]);
+    await db.query("INSERT INTO role_scopes (id,user_role_id,scope_type) VALUES (?,?, 'ALL')", [randomUUID(), exportAdminGrant]);
+    const importGrants = ['employee:manage', 'employee:import', 'job:read'];
+    employeeImporter = await createSession('employee-importer', importGrants);
+    scopedImporter = await createSession('employee-scoped-importer', importGrants, true);
+    otherImporter = await createSession('employee-other-importer', importGrants, true);
     rosterReader = await createSession('profile-roster-only', ['employee:read']);
   }, 60_000);
 
@@ -369,7 +376,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
   const newVersion = async (courseId: string, sourceVersionId?: string) =>
     (await authPost(`${courses}/${courseId}/versions`).send({ sourceVersionId }).expect(201)).body.data;
 
-  const phasedAcceptanceDraft = async (name: string) => {
+  const phasedAcceptanceDraft = async (name: string, planOwner = editor) => {
     const position = randomUUID(), employeeId = randomUUID(), userId = randomUUID();
     const username = 'uat-' + userId;
     const [seed] = await db!.query("SELECT password_hash FROM users WHERE username='category-reader'");
@@ -396,13 +403,13 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       }] }).expect(200);
     await authPost(templateUrl + '/publish').send({ revision: 2 }).expect(200);
     const root = '/api/v1/training-plans';
-    const { id } = (await authPost(root).send({ name, mode: 'PHASED' }).expect(201)).body.data;
+    const { id } = (await authPost(root, planOwner).send({ name, mode: 'PHASED' }).expect(201)).body.data;
     const url = root + '/' + id;
     const selection = { mode: 'EXPLICIT', ids: [employeeId] };
-    await http().put(url + '/draft').set('Authorization', editor)
+    await http().put(url + '/draft').set('Authorization', planOwner)
       .send({ name, revision: 1, startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(),
         selection, templateVersionId, mentorId: null, approverId: approver.id, reviewGraceDays: 0 }).expect(200);
-    const preview = async (revision: number, token = editor) =>
+    const preview = async (revision: number, token = planOwner) =>
       (await authPost('/api/v1/employees/selection-preview', token).send({ planId: id, revision, selection }).expect(200)).body.data.previewId;
     return { id, url, versionId, employeeId, preview, learnerToken: 'Bearer ' + accessToken, content };
   };
@@ -466,6 +473,63 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     expect(await finish(jobId, 'SUCCEEDED', token)).toMatchObject({ expectedCount: 1, successCount: 1 });
     return jobId;
   };
+
+  it('RBAC-04 allows shared content publishers to publish saved drafts without editing them', async () => {
+    const { course } = await courseFixture('RBAC 作者与发布人分离');
+    const version = await newVersion(course.id);
+    const body = { revision: 1, title: '作者保存的草稿', content: '审核正文', summary: '', estimatedMinutes: 0, fileIds: [] };
+    await http().put(versionPath(version.id) + '/draft').set('Authorization', editor).send(body).expect(200);
+    await authGet(versionPath(version.id), publisherOnly).expect(200);
+    await http().put(versionPath(version.id) + '/draft').set('Authorization', publisherOnly).send({ ...body, revision: 2 }).expect(403);
+    await publish(version.id, draftManager).send({ revision: 2 }).expect(403);
+    await publish(version.id, publisherOnly).send({ revision: 2 }).expect(200);
+
+    const fields = { name: 'RBAC 模板编辑与发布分离', positionId: null, description: '' };
+    const { versionId } = (await authPost('/api/v1/templates', templateManager).send(fields).expect(201)).body.data;
+    const url = '/api/v1/template-versions/' + versionId;
+    const draft = { ...fields, revision: 1, stages: [{
+      id: randomUUID(), title: '阅读阶段', sortOrder: 1, suggestedDays: null,
+      tasks: [{ id: randomUUID(), type: 'READ', courseVersionId: version.id, title: '阅读任务', sortOrder: 1 }],
+    }] };
+    await http().put(url + '/draft').set('Authorization', templateManager).send(draft).expect(200);
+    await http().put(url + '/draft').set('Authorization', templatePublisher).send({ ...draft, revision: 2 }).expect(403);
+    await authPost(url + '/publish', templateManager).send({ revision: 2 }).expect(403);
+    await authPost(url + '/publish', templatePublisher).send({ revision: 2 }).expect(200);
+    await unpublish(version.id, publisherOnly).send({ revision: 3, reason: '发布人下架' }).expect(200);
+  });
+
+  (redisTestUrl ? it : it.skip)('RBAC-02 executes phased training with seeded HR and limits approver job access', async () => {
+    const [seed] = await db!.query("SELECT password_hash FROM users WHERE username='category-reader'");
+    const userId = randomUUID(), grant = randomUUID(), username = 'rbac-seeded-hr';
+    await db!.query('INSERT INTO users (id,username,display_name,password_hash) VALUES (?,?,?,?)',
+      [userId, username, '预置培训管理员', seed.password_hash]);
+    await db!.query("INSERT INTO user_roles (id,user_id,role_id) SELECT ?,?,id FROM roles WHERE code='eltd:training-hr'", [grant, userId]);
+    await db!.query("INSERT INTO role_scopes (id,user_role_id,scope_type,department_id) VALUES (?,?,'DEPARTMENT',?)",
+      [randomUUID(), grant, plannerDepartment]);
+    const { accessToken } = await app!.get(EltdAuthService).login(username, password);
+    const hr = 'Bearer ' + accessToken;
+    const draft = await phasedAcceptanceDraft('RBAC 预置 HR 阶段培养', hr);
+    await authGet('/api/v1/templates', hr).expect(200);
+    await authPost('/api/v1/templates', hr).send({ name: '默认 HR 不编辑公共模板', positionId: null, description: '' }).expect(403);
+    await unpublish(draft.versionId, hr).send({ revision: 3, reason: '普通 HR 不得下架' }).expect(403);
+    await authPost(draft.url + '/submit', hr).send({ revision: 2, previewId: await draft.preview(2) }).expect(200);
+    const [rosterGrant] = await db!.query(`SELECT rp.role_id,rp.permission_id FROM role_permissions rp
+      JOIN roles r ON r.id=rp.role_id JOIN permissions p ON p.id=rp.permission_id
+      WHERE r.code='eltd:training-hr' AND p.code='employee:read'`);
+    await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [rosterGrant.role_id, rosterGrant.permission_id]);
+    let jobId: string;
+    try {
+      // 冻结名单后的阶段发布按计划与下发范围校验，无需重新取得选人权。
+      jobId = await approveAndPublish(draft.url, 3, hr);
+    } finally {
+      await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [rosterGrant.role_id, rosterGrant.permission_id]);
+    }
+    await authGet(draft.url, approverOnly).expect(200).expect(({ body }) => expect(body.data).toMatchObject({
+      jobId: null, publishProgress: { status: 'SUCCEEDED', successCount: 1 },
+      frozenTasks: [{ title: '阅读', type: 'READ', courseTitle: 'RBAC 预置 HR 阶段培养' }],
+    }));
+    await authGet('/api/v1/jobs/' + jobId, approverOnly).expect(404);
+  }, 35_000);
 
   (redisTestUrl ? it : it.skip)('T19 serializes downlisting and freezing in both orders and publishes frozen content', async () => {
     if (!app!.getHttpServer().listening) await app!.listen(0, '127.0.0.1');
@@ -1102,7 +1166,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const path = '/api/v1/templates/position-options';
     await http().get(path).expect(401);
     await authGet(path, reader).expect(403);
-    await authGet(path, scopedEditor).expect(403);
+    await authGet(path, scopedEditor).expect(200);
     await authGet('/api/v1/positions', templateManager).expect(403);
     await authGet(path, templateManager).query({ page: 1, pageSize: 100 }).expect(200).expect(({ body }) => {
       expect(body.data.items).toContainEqual({ id: positionId, name: '培养岗位', status: 'ACTIVE' });
@@ -1288,7 +1352,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         .expect(({ body }) => expect(body.data.items).toMatchObject([{ id: planId, allowedCommands: ['TRANSFER_OWNER'] }]));
       await authGet(url, scopedTransferOperator).expect(200)
         .expect(({ body }) => expect(body.data.allowedCommands).toContain('TRANSFER_OWNER'));
-      await authGet(url + '/owner-options', scopedTransferOperator).expect(200)
+      await authGet(url + '/owner-options', scopedTransferOperator).query({ keyword: 'category-scoped' }).expect(200)
         .expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([closer.id]));
       const transfer = (newOwnerId: string) => authPost(url + '/transfer-owner', scopedTransferOperator)
         .send({ revision: 5, newOwnerId, reason: '原负责人失去归档权限' });
@@ -1475,8 +1539,9 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [changedDept, learner.id]);
       try {
         await authGet(download, scopedResultExporter).expect(403);
-        await authGet(exportPath + '/' + exportId, scopedResultExporter).expect(200)
-          .expect(({ body }) => expect(body.data.resultFileId).toBeNull());
+        await authGet(exportPath + '/' + exportId, scopedResultExporter).expect(404);
+        await authGet(exportPath, scopedResultExporter).expect(200)
+          .expect(({ body }) => expect(body.data.items.some(({ id }: { id: string }) => id === exportId)).toBe(false));
       } finally {
         await db!.query('UPDATE employees SET dept_id=? WHERE id=?', [savedLearner.dept_id, learner.id]);
       }
@@ -1652,9 +1717,19 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       const batch = () => authPost('/api/v1/jobs/batch-retry').set('Idempotency-Key', retryKey);
       const ready = { jobId: retryJob, expectedAttempt: 1 };
       await batch().send({ items: [ready, { ...ready, jobId: retryJob.toUpperCase() }] }).expect(422);
+      const [jobRead] = await db!.query("SELECT id FROM permissions WHERE code='job:read'");
+      await db!.query('DELETE FROM role_permissions WHERE role_id=? AND permission_id=?', [editorRole.id, jobRead.id]);
+      try {
+        await authGet('/api/v1/jobs/' + retryJob).expect(403);
+        await authPost('/api/v1/jobs/' + retryJob + '/retry').set('Idempotency-Key', retryKey)
+          .send({ expectedAttempt: 1 }).expect(202).expect(({ body }) =>
+            expect(body.data).toEqual({ id: retryJob, status: 'RETRY_PENDING', attempt: 2 }));
+      } finally {
+        await db!.query('INSERT INTO role_permissions (role_id,permission_id) VALUES (?,?)', [editorRole.id, jobRead.id]);
+      }
       const items = [ready, { jobId, expectedAttempt: 1 }, { jobId: queued.jobId, expectedAttempt: 1 }];
       await batch().send({ items }).expect(200).expect(({ body }) => expect(body.data.items).toMatchObject([
-        { jobId: retryJob, outcome: 'ACCEPTED', attempt: 2 }, { jobId, outcome: 'REJECTED', reason: 'PUBLISH_DEADLINE_EXCEEDED' },
+        { jobId: retryJob, outcome: 'REPLAYED', attempt: 2 }, { jobId, outcome: 'REJECTED', reason: 'PUBLISH_DEADLINE_EXCEEDED' },
         { jobId: queued.jobId, outcome: 'REJECTED', reason: 'NOT_FOUND' },
       ]));
       await batch().send({ items }).expect(200)
@@ -2203,7 +2278,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const { course, category } = await courseFixture('发布校验');
     const added = await newVersion(course.id);
     await publish(added.id, draftManager).send({ revision: 1 }).expect(403);
-    await publish(added.id, publisherOnly).send({ revision: 1 }).expect(403);
+    await publish(added.id, publisherOnly).send({ revision: 1 }).expect(422);
     await publish(added.id, scopedEditor).send({ revision: 1 }).expect(403);
     await publish(added.id).send({ revision: 1 }).expect(422);
     await save(added.id).send(draft).expect(200);
@@ -2404,7 +2479,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
           worker.onModuleInit();
           setTimeout(() => process.exit(78), 15000);
         `, jobId]);
-        expect(stopped.code).toBe(77);
+        expect({ code: stopped.code, stderr: stopped.stderr }).toMatchObject({ code: 77 });
         expect(await ops('inspect', '--job-id', jobId)).toMatchObject({
           code: 0, result: { attempt: 1, status: 'RUNNING', successCount: 10, dispatchState: 'active' },
         });

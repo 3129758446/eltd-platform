@@ -2,7 +2,7 @@ import { HttpException, Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
-import { conflict, Department, departmentSql, descendants, forbidden, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
+import { conflict, Department, departmentSql, descendants, forbidden, jobReadPermission, ListFilter, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { EmployeeSelectionFilterDto, MentorAssignmentListDto, PlanApprovalListDto, PlanAssigneeOptionsDto, PlanCreateDto, PlanDraftDto, PlanEmployeeOptionsDto, PlanListDto,
   PlanMembersDto, PlanMode, PlanReasonDto, PlanRosterOptionsDto, PlanSelection, PlanSelectionDto, PlanSubmitDto, planStatuses, SelectionPreviewDto,
   PublishJobItemsDto, PublishJobsDto, ReassignMentorDto, TransferPlanOwnerDto } from './plan.dto';
@@ -186,14 +186,15 @@ export class PlanService {
     const dueAt = this.date(dto.dueAt);
     validate(!startAt || !dueAt || startAt < dueAt, '开始时间必须早于培训截止时间');
     const selection = dto.selection ? canonicalSelection(dto.selection) : null;
-    if (selection?.mode === 'EXPLICIT') await this.requireSelectionScope(access, selection.ids, scope);
+    const rosterScope = selection ? await access.sharedDepartments(manage, 'employee:read') : scope;
+    if (selection?.mode === 'EXPLICIT') await this.requireSelectionScope(access, selection.ids, rosterScope);
     const config: DraftConfig = { selection };
     if (selection?.mode === 'ALL_MATCHING') {
       const sameFilter = plan.config.selection?.mode === 'ALL_MATCHING' &&
         this.digest(selection.filter).equals(this.digest(canonicalFilter(plan.config.selection.filter)));
       // 固定首次保存时的部门授权上限，跟随员工变动重算名单。换负责人或只改排除项不会扩大查询范围。
-      config.selectionDeptIds = sameFilter ? plan.config.selectionDeptIds : scope && [...scope].sort();
-      if (selection.filter.deptId && scope && !scope.has(selection.filter.deptId)) forbidden();
+      config.selectionDeptIds = sameFilter ? plan.config.selectionDeptIds : rosterScope && [...rosterScope].sort();
+      if (selection.filter.deptId && rosterScope && !rosterScope.has(selection.filter.deptId)) forbidden();
     }
     const { courseVersionIds, templateVersionId, approverId, mentorId, reviewGraceDays } = dto;
     if (plan.mode === 'QUICK') {
@@ -201,6 +202,7 @@ export class PlanService {
         '快速培训草稿须填写课程版本列表');
       config.courseVersionIds = courseVersionIds;
       if (courseVersionIds.length) {
+        await access.scopes('resource:read');
         const [row] = await access.tx.query('SELECT COUNT(*) AS total FROM course_versions WHERE id IN (?) AND status <> ?', [courseVersionIds, 'DRAFT']);
         validate(Number(row.total) === courseVersionIds.length, '部分课程版本不存在或尚未发布');
       }
@@ -209,6 +211,7 @@ export class PlanService {
         && mentorId !== undefined && reviewGraceDays !== undefined, '阶段培养草稿须填写模板、审批人、导师和审核宽限期');
       config.reviewGraceDays = reviewGraceDays;
       if (templateVersionId) {
+        await access.scopes('training:template:read');
         const [version] = await access.tx.query(`SELECT v.id FROM template_versions v JOIN templates t ON t.id = v.template_id
           WHERE v.id = ? AND v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE'`, [templateVersionId]);
         validate(version, '模板版本不存在或尚未发布');
@@ -245,7 +248,7 @@ export class PlanService {
   }
 
   async employees(access: OrganizationAccess, query: PlanRosterOptionsDto) {
-    let scope = await access.departments(manage);
+    let scope = await access.sharedDepartments(manage, 'employee:read');
     if (query.planId) {
       const plan = await this.ownedPlan(access, query.planId, scope);
       const { selection, selectionDeptIds } = plan.config;
@@ -270,7 +273,7 @@ export class PlanService {
   }
 
   async employeeFilters(access: OrganizationAccess) {
-    const scope = await access.departments(manage);
+    const scope = await access.sharedDepartments(manage, 'employee:read');
     if (scope?.size === 0) return { departments: [], positions: [] };
     const { where, values } = rosterFilter({}, scope);
     const [departments, positions] = await Promise.all([
@@ -283,6 +286,7 @@ export class PlanService {
 
   async definitions(access: OrganizationAccess, id: string, query: PlanEmployeeOptionsDto) {
     const plan = await this.ownedPlan(access, id, await access.departments(manage));
+    await access.scopes(plan.mode === 'QUICK' ? 'resource:read' : 'training:template:read');
     const filter = new ListFilter(query, [plan.mode === 'QUICK' ? 'cv.title' : 'v.name_snapshot']);
     if (plan.mode === 'QUICK') {
       filter.add(availableCourseVersion);
@@ -346,6 +350,7 @@ export class PlanService {
     validate(plan.mode === 'PHASED', '仅阶段培养可提交审批');
     validate(plan.startAt && plan.dueAt && plan.approverId && plan.templateVersionId && plan.config.selection, '请完成计划时间、名单、模板和审批人配置');
     if (plan.approverId === access.actorId) forbidden();
+    await access.scopes('training:template:read');
     const members = await this.verifyPreview(access, plan, dto.previewId, plan.config.selection);
     const [definition] = await access.tx.query(`SELECT v.id, t.status FROM template_versions v JOIN templates t ON t.id = v.template_id
       WHERE v.id = ? AND v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE' FOR UPDATE`, [plan.templateVersionId]);
@@ -578,8 +583,10 @@ export class PlanService {
     return scope === null || scope?.has(deptId) === true;
   }
 
-  private planPublishJobs(access: OrganizationAccess, id: string, lock = false): Promise<{ id: string; status: string }[]> {
-    return access.tx.query(`SELECT id,status FROM async_jobs WHERE type='PLAN_PUBLISH' AND plan_id=?${lock ? ' FOR UPDATE' : ''}`, [id]);
+  private planPublishJobs(access: OrganizationAccess, id: string, lock = false) {
+    return access.tx.query<Pick<JobRecord, 'id' | 'status' | 'expectedCount' | 'successCount' | 'failedCount'>[]>(
+      `SELECT id,status,expected_count AS expectedCount,success_count AS successCount,failed_count AS failedCount
+      FROM async_jobs WHERE type='PLAN_PUBLISH' AND plan_id=?${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
 
   private mayCancel(plan: Plan, jobs: { status: string }[]) {
@@ -825,6 +832,7 @@ export class PlanService {
     let count: number;
     if (direct) {
       validate(plan.config.selection && plan.config.courseVersionIds?.length, '请配置课程版本与参与员工');
+      await access.scopes('resource:read');
       const members = await this.verifyPreview(access, plan, previewId, plan.config.selection);
       templateVersionId = await this.privateDefinition(access, plan, plan.config.courseVersionIds);
       await access.tx.query(`INSERT INTO plan_members
@@ -835,7 +843,8 @@ export class PlanService {
       const frozen: { id: string; mentorId: string | null }[] = await access.tx.query(
         'SELECT employee_id AS id,mentor_user_id AS mentorId FROM plan_members WHERE plan_id = ? ORDER BY employee_id', [id]);
       validate(frozen.length, '冻结成员名单缺失');
-      const members = await this.currentMembers(access, plan, { mode: 'EXPLICIT', ids: frozen.map(({ id: employeeId }) => employeeId) });
+      // 已审批计划使用冻结事实，发布权限与接管资格只核对计划管理和阶段下发范围。
+      const members = await this.loadCurrentMembers(access, plan, { mode: 'EXPLICIT', ids: frozen.map(({ id: employeeId }) => employeeId) });
       if (members.length !== frozen.length) throw apiError(409, 'SELECTION_CHANGED', '部分员工已停用或未绑定可用账号，请重新选择', 40903);
       for (const mentorId of new Set(frozen.flatMap((member) => member.mentorId ? [member.mentorId] : []))) {
         const assigned = new Set(frozen.filter((member) => member.mentorId === mentorId).map(({ id: employeeId }) => employeeId));
@@ -861,7 +870,7 @@ export class PlanService {
   }
 
   requireJobAccess(access: OrganizationAccess) {
-    return access.departments(manage);
+    return access.sharedDepartments(manage, jobReadPermission);
   }
 
   async jobs(access: OrganizationAccess, { page = 1, pageSize = 20, planId, status }: PublishJobsDto) {
@@ -963,7 +972,7 @@ export class PlanService {
     const job = await this.findJob(access, id, true);
     const payload = this.digest({ expectedAttempt });
     const existing = await this.idempotency(access, 'RETRY_PUBLISH', id, key, payload);
-    if (existing) return { replay: true, result: await this.job(access, id) };
+    if (existing) return { replay: true, result: { id, attempt: job.attempt, status: job.status } };
     if (plan.status === 'CANCELLED') conflict('已取消的计划无法重试下发');
     this.requirePublishDeadline(plan, await this.now(access), id);
     if (job.attempt !== expectedAttempt || !this.isRecoverable(job) || plan.status !== 'PUBLISH_FAILED') conflict('作业不可重试或执行批次已变更');
@@ -977,7 +986,7 @@ export class PlanService {
       started_at = NULL,finished_at = NULL,next_dispatch_at = UTC_TIMESTAMP(3) WHERE id = ?`, [id]);
     await this.recordIdempotency(access, 'RETRY_PUBLISH', id, key, payload, id);
     await recordAudit(access, requestId, 'RETRY_PUBLISH', 'JOB', id, { planId: plan.id, attempt: job.attempt + 1 });
-    return { replay: false, result: await this.job(access, id) };
+    return { replay: false, result: { id, attempt: job.attempt + 1, status: 'RETRY_PENDING' } };
   }
 
   private date(value: string | null) {
@@ -1049,12 +1058,19 @@ export class PlanService {
   }
 
   private async currentMembers(access: OrganizationAccess, plan: Plan, selection: PlanSelection) {
+    const scope = await access.sharedDepartments(manage, 'employee:read');
+    const members = await this.loadCurrentMembers(access, plan, selection);
+    // 冻结前复验当前选人权限，不静默从已确认名单删掉越出范围的员工。
+    if (scope && members.some(({ deptId }) => !scope.has(deptId))) forbidden();
+    return members;
+  }
+
+  private loadCurrentMembers(access: OrganizationAccess, plan: Plan, selection: PlanSelection) {
     const { where, values } = selection.mode === 'EXPLICIT'
       ? { where: "WHERE e.id IN (?) AND e.status = 'ACTIVE'", values: [selection.ids] }
       : this.matchingRoster(plan, selection);
-    const members: FrozenMember[] = await access.tx.query(`SELECT ${rosterFields}, d.name AS deptName,pos.name AS positionName FROM ${roster}
+    return access.tx.query<FrozenMember[]>(`SELECT ${rosterFields}, d.name AS deptName,pos.name AS positionName FROM ${roster}
       JOIN departments d ON d.id=e.dept_id JOIN positions pos ON pos.id=e.position_id ${where} ORDER BY e.id LIMIT 1001`, values);
-    return members;
   }
 
   // 预览绑定草稿修订号。提交时按当前部门范围重算名单，检查摘要是否仍一致。
@@ -1256,6 +1272,14 @@ export class PlanService {
       }
     }
     const jobs = await this.planPublishJobs(access, plan.id);
+    const job = jobs[0];
+    const progress = job ? { status: job.status, expectedCount: job.expectedCount, successCount: job.successCount, failedCount: job.failedCount } : null;
+    // 审批人与负责人可在授权计划内查看快照和下发摘要，任务中心仍独立鉴权。
+    const frozenTasks: { stageTitle: string; title: string; type: string; courseTitle: string | null; courseVersionNo: number | null }[] =
+      (owner || approver) && plan.status !== 'DRAFT' && memberCount && templateVersionId
+        ? await access.tx.query(`SELECT s.title AS stageTitle,k.title,k.type,cv.title AS courseTitle,cv.version_no AS courseVersionNo
+          FROM template_stages s JOIN template_tasks k ON k.stage_id=s.id LEFT JOIN course_versions cv ON cv.id=k.course_version_id
+          WHERE s.template_version_id=? ORDER BY s.sort_order,k.sort_order`, [templateVersionId]) : [];
     if (owner && this.mayCancel(plan, jobs)) {
       try {
         await this.requirePlanScope(access, plan, await access.departments(cancelPermission));
@@ -1274,6 +1298,7 @@ export class PlanService {
     return { ...this.summary(plan, allowed), createdBy, templateVersionId: plan.status === 'DRAFT' && !owner ? null : templateVersionId,
       approverId: plan.status === 'DRAFT' && !owner ? null : approverId, mentorId: plan.status === 'DRAFT' && !owner ? null : mentorId,
       activatedAt, closedAt, draft: plan.status === 'DRAFT' && owner ? draft : null, memberCount, expectedTaskCount, approvals,
-      jobId: owner || approver ? jobs[0]?.id ?? null : null, cancellationReason: plan.cancellationReason };
+      jobId: owner ? job?.id ?? null : null, publishProgress: owner || approver ? progress : null,
+      frozenTasks, cancellationReason: plan.cancellationReason };
   }
 }

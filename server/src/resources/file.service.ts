@@ -8,7 +8,7 @@ import { profileReadScope } from '../learning/profile-access';
 import { EmployeeImportService, importPermission } from '../organization/employee-import.service';
 import { readEmployeeWorkbook, workbookMime } from '../organization/employee-import-workbook';
 import { OrganizationAccess, OrganizationTransactions, forbidden, notFound, validate } from '../organization/organization-access';
-import { COURSE_MANAGE_PERMISSION } from './course-files';
+import { COURSE_MANAGE_PERMISSION, COURSE_PUBLISH_PERMISSION } from './course-files';
 import { eltdFileDirectory } from './file-directory';
 
 export const maxUploadBytes = 5 * 1024 * 1024;
@@ -39,10 +39,13 @@ export class EltdFileService {
     private readonly exports: ResultExportService, private readonly imports: EmployeeImportService) {}
 
   async authorizeUpload(access: OrganizationAccess, purpose?: FileUploadPurpose) {
-    if (purpose === 'EMPLOYEE_IMPORT') { await access.departments(importPermission); return; }
+    if (purpose === 'EMPLOYEE_IMPORT') { await this.imports.importScope(access); return; }
     if (purpose !== 'PRACTICE_ATTACHMENT' && await access.hasAll(COURSE_MANAGE_PERMISSION) && await this.hasResourceRead(access)) return;
     if (purpose !== 'COURSE_RESOURCE' && await this.isEmployee(access)) return;
-    if (purpose === undefined && await access.departmentScope(importPermission) !== undefined) return;
+    if (purpose === undefined && await access.departmentScope(importPermission) !== undefined) {
+      await this.imports.importScope(access);
+      return;
+    }
     forbidden();
   }
 
@@ -180,10 +183,11 @@ export class EltdFileService {
 
   private async courseManagerCanRead(access: OrganizationAccess, file: DownloadRow, id: string) {
     const manager = await access.hasAll(COURSE_MANAGE_PERMISSION);
+    const canReadDraft = manager || await access.hasAll(COURSE_PUBLISH_PERMISSION);
     const [reference]: { linked: number; visible: number | null }[] = await access.tx.query(
       `SELECT COUNT(*) AS linked,
         MAX(v.content_blocked_at IS NULL AND (v.status <> 'DRAFT' OR ?)) AS visible
-        FROM course_version_files f JOIN course_versions v ON v.id = f.course_version_id WHERE f.file_id = ?`, [manager, id],
+        FROM course_version_files f JOIN course_versions v ON v.id = f.course_version_id WHERE f.file_id = ?`, [canReadDraft, id],
     );
     return Number(reference.linked) ? Boolean(Number(reference.visible)) : manager && access.actorId === file.ownerId;
   }

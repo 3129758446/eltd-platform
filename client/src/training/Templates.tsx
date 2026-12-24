@@ -114,9 +114,10 @@ function Version({ ownerId, edit, publish }: { ownerId: string; edit: boolean; p
 
 export default function Templates() {
   const { data: user } = useGetCurrentUserQuery();
-  if (!user?.globalPermissionCodes.includes('training:template:read')) return <Alert type="warning" title="没有查看模板的权限" />;
-  const edit = user.globalPermissionCodes.includes('training:template:manage');
-  const publish = user.globalPermissionCodes.includes('training:template:publish');
+  if (!user?.permissionCodes.includes('training:template:read')) return <Alert type="warning" title="没有查看模板的权限" />;
+  const readResources = user.permissionCodes.includes('resource:read');
+  const edit = readResources && user.globalPermissionCodes.includes('training:template:manage');
+  const publish = readResources && user.globalPermissionCodes.includes('training:template:publish');
   return <Routes>
     <Route index element={<TemplateList edit={edit} />} />
     <Route path=":id" element={<History />} />

@@ -1,6 +1,7 @@
 import { OrganizationAccess, validate } from '../organization/organization-access';
 
 export const COURSE_MANAGE_PERMISSION = 'resource:course:manage';
+export const COURSE_PUBLISH_PERMISSION = 'resource:course:publish';
 
 export async function courseVersionFileIds(access: OrganizationAccess, versionId: string) {
   const rows: { fileId: string }[] = await access.tx.query(

@@ -18,6 +18,8 @@ type Approval = { id: string; action: 'SUBMIT' | 'APPROVE' | 'REJECT' | 'WITHDRA
 export type PlanDetail = PlanSummary & {
   draft: Draft | null; approvals: Approval[]; memberCount: number; expectedTaskCount: number | null;
   templateVersionId: string | null; jobId: string | null;
+  publishProgress?: { status: string; expectedCount: number; successCount: number; failedCount: number } | null;
+  frozenTasks?: { stageTitle: string; title: string; type: string; courseTitle: string | null; courseVersionNo: number | null }[];
   approverId: string | null; cancellationReason: string | null;
 };
 type OptionQuery = { keyword?: string; page: number; pageSize: number };
@@ -147,7 +149,7 @@ const planApi = eltdApi.injectEndpoints({
       // 若响应中断，已提交的条目仍可能成功，刷新作业事实并允许用原键核对。
       invalidatesTags: (_result, _error, { items }) => ['Plans', ...items.map(({ jobId }) => ({ type: 'PublishJob' as const, id: jobId }))],
     }),
-    retryPublishJob: builder.mutation<PublishJob, { id: string; expectedAttempt: number; key: string }>({
+    retryPublishJob: builder.mutation<Pick<PublishJob, 'id' | 'attempt' | 'status'>, { id: string; expectedAttempt: number; key: string }>({
       query: ({ id, key, expectedAttempt }) => ({ url: '/api/v1/jobs/' + id + '/retry', method: 'POST',
         headers: { 'Idempotency-Key': key }, data: { expectedAttempt } }),
       invalidatesTags: (_result, error, { id }) => error ? [] : ['Plans', { type: 'PublishJob', id }],

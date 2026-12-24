@@ -13,7 +13,7 @@ export function Login() {
     if ('data' in result && result.data) {
       const user = result.data.user;
       navigate(canUseWorkbench(user) ? '/workbench' : canManage(user) ? '/admin' : user.permissionCodes.includes('analytics:read') ? '/admin/analytics' : user.employeeId ? '/learning' :
-        canUsePlans(user) ? '/admin/plans' : user.permissionCodes.includes('employee:manage') ? '/admin/jobs/imports' :
+        canUsePlans(user) ? '/admin/plans' : ['employee:manage', 'employee:import', 'job:read'].every((code) => user.permissionCodes.includes(code)) ? '/admin/jobs/imports' :
           canReplaceMentors(user) ? '/admin/mentor-assignments' : '/learning', { replace: true });
     }
   };

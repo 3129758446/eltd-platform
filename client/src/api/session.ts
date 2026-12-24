@@ -5,6 +5,7 @@ export interface CurrentUser {
   username: string;
   displayName: string;
   employeeId: string | null;
+  authorizationVersion?: string;
   roleCodes: string[];
   permissionCodes: string[];
   globalPermissionCodes: string[];

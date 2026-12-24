@@ -11,7 +11,7 @@ export type Employee = {
   id: string; employeeNo: string; displayName: string; deptId: string; positionId: string; status: Status; userId: string | null;
 };
 export type SystemUser = { id: string; username: string; displayName: string; status: Status };
-export type Role = Position & { permissionCodes: string[] };
+export type Role = Position & { system: boolean; permissionCodes: string[] };
 export type Permission = { code: string; name: string };
 export type Scope = { scopeType: 'ALL' | 'DEPARTMENT' | 'DEPARTMENT_TREE'; departmentId: string | null };
 export type RoleGrant = { roleId: string; scopes: Scope[] };

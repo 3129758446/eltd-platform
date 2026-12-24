@@ -3,11 +3,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { Workbook } from 'exceljs';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
-import { conflict, forbidden, notFound, OrganizationAccess, validate } from './organization-access';
+import { conflict, forbidden, jobReadPermission, notFound, OrganizationAccess, validate } from './organization-access';
 import { PageDto } from './organization.dto';
 import { importHeader, importSheet } from './employee-import-workbook';
 
-export const importPermission = 'employee:manage';
+export const importPermission = 'employee:import';
 export const importQueueName = 'employee-import';
 type Scope = Set<string> | null;
 export type ImportInput = { departments: string[] | null };
@@ -25,8 +25,19 @@ const jobs = `async_jobs j JOIN users u ON u.id=j.requester_id JOIN files f ON f
 
 @Injectable()
 export class EmployeeImportService {
+  async importScope(access: OrganizationAccess) {
+    const scope = await access.sharedDepartments('employee:manage', importPermission);
+    if (scope?.size === 0) forbidden();
+    return scope;
+  }
+
+  private async jobScope(access: OrganizationAccess) {
+    const [imports, jobs] = await Promise.all([this.importScope(access), access.departments(jobReadPermission)]);
+    return imports === null ? jobs : jobs === null ? imports : new Set([...imports].filter((id) => jobs.has(id)));
+  }
+
   async template(access: OrganizationAccess) {
-    const scope = await access.departments(importPermission);
+    const scope = await this.importScope(access);
     const [departments, positions]: [{ id: string; name: string }[], { id: string; code: string; name: string }[]] = await Promise.all([
       scope?.size === 0 ? [] : access.tx.query(`SELECT id,name FROM departments WHERE status='ACTIVE'
         ${scope ? 'AND id IN (?)' : ''} ORDER BY name,id`, scope ? [[...scope]] : []),
@@ -45,7 +56,7 @@ export class EmployeeImportService {
   }
 
   async submit(access: OrganizationAccess, fileId: string, key: string | undefined, requestId: string) {
-    const scope = await access.departments(importPermission);
+    const scope = await this.importScope(access);
     validate(typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
     const digest = createHash('sha256').update(fileId).digest();
     const [receipt]: { digest: Buffer; jobId: string }[] = await access.tx.query(`SELECT payload_hash AS digest,response_ref AS jobId
@@ -74,9 +85,12 @@ export class EmployeeImportService {
   }
 
   async list(access: OrganizationAccess, { page = 1, pageSize = 20 }: PageDto) {
-    const scope = await access.departments(importPermission);
-    const where = "j.type='EMPLOYEE_IMPORT'" + (scope === null ? '' : ' AND j.requester_id=?');
-    const args = scope === null ? [] : [access.actorId];
+    const scope = await this.jobScope(access);
+    if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
+    const where = "j.type='EMPLOYEE_IMPORT'" + (scope === null ? '' :
+      " AND j.requester_id=? AND JSON_TYPE(JSON_EXTRACT(j.input_json,'$.departments'))='ARRAY'" +
+      " AND NOT EXISTS (SELECT 1 FROM JSON_TABLE(j.input_json,'$.departments[*]' COLUMNS (dept CHAR(36) PATH '$')) AS s WHERE s.dept NOT IN (?))");
+    const args = scope === null ? [] : [access.actorId, [...scope]];
     const [[{ total }], rows] = await Promise.all([
       access.tx.query(`SELECT COUNT(*) AS total FROM ${jobs} WHERE ${where}`, args),
       access.tx.query(`SELECT ${jobFields} FROM ${jobs} WHERE ${where} ORDER BY j.created_at DESC,j.id LIMIT ? OFFSET ?`,
@@ -86,13 +100,13 @@ export class EmployeeImportService {
   }
 
   async detail(access: OrganizationAccess, id: string) {
-    const scope = await access.departments(importPermission);
+    const scope = await this.jobScope(access);
     const job = await this.get(access, id, scope);
     return { ...this.view(access, job, scope), errorFileId: job.reportAvailable && this.covers(scope, job.input) ? job.errorFileId : null };
   }
 
   async retry(access: OrganizationAccess, id: string, expected: number, requestId: string) {
-    const scope = await access.departments(importPermission);
+    const scope = await this.importScope(access);
     const job = await this.get(access, id, scope, true);
     if (job.requesterId !== access.actorId) notFound();
     if (!this.retryable(access, job, scope) || job.attempt !== expected) conflict('作业不可重试或执行轮次已变更');
@@ -104,7 +118,7 @@ export class EmployeeImportService {
   }
 
   async authorizeReport(access: OrganizationAccess, id: string) {
-    const scope = await access.departments(importPermission);
+    const scope = await this.jobScope(access);
     const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs}
       WHERE j.type='EMPLOYEE_IMPORT' AND j.error_file_id=?`, [id]);
     if (!job || (scope !== null && job.requesterId !== access.actorId)) notFound();
@@ -114,7 +128,7 @@ export class EmployeeImportService {
   async workerAccess(access: OrganizationAccess, input: ImportInput) {
     const [active] = await access.tx.query(`SELECT id FROM users u WHERE u.id=? AND u.status='ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')`, [access.actorId]);
-    if (!active || !this.covers(await access.departments(importPermission), input)) forbidden();
+    if (!active || !this.covers(await this.importScope(access), input)) forbidden();
   }
 
   private covers(scope: Scope, input: ImportInput) {
@@ -125,6 +139,7 @@ export class EmployeeImportService {
     const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs} WHERE j.id=? AND j.type='EMPLOYEE_IMPORT'
       ${lock ? 'FOR UPDATE' : ''}`, [id]);
     if (!job || (scope !== null && job.requesterId !== access.actorId)) notFound();
+    if (!this.covers(scope, job.input)) forbidden();
     return job;
   }
 

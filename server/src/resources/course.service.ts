@@ -4,7 +4,7 @@ import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
 import { ListFilter, OrganizationAccess, conflict, forbidden, notFound, validate } from '../organization/organization-access';
 import { PageDto, Status } from '../organization/organization.dto';
-import { COURSE_MANAGE_PERMISSION, courseVersionFileIds, replaceCourseFiles, validateCourseFiles } from './course-files';
+import { COURSE_MANAGE_PERMISSION, COURSE_PUBLISH_PERMISSION, courseVersionFileIds, replaceCourseFiles, validateCourseFiles } from './course-files';
 import {
   CourseListDto, CreateCourseDto, CreateCourseVersionDto, SaveCourseDraftDto, UnpublishCourseVersionDto, UpdateCourseDto,
 } from './course.dto';
@@ -19,7 +19,7 @@ type Version = VersionSummary & {
 };
 
 const managePermission = COURSE_MANAGE_PERMISSION;
-const publicationPermission = 'resource:course:publish';
+const publicationPermission = COURSE_PUBLISH_PERMISSION;
 const courseFields = 'id, title, category_id AS categoryId, status';
 const versionFields = `id, course_id AS courseId, version_no AS versionNo, revision, title, status,
   published_at AS publishedAt, unpublished_at AS unpublishedAt`;
@@ -67,14 +67,17 @@ export class EltdCourseService {
     await this.findCourse(access, courseId);
     const filter = new ListFilter(query, []);
     filter.add('course_id = ?', courseId);
-    if (!await access.hasAll(managePermission)) filter.add("status <> 'DRAFT' AND content_blocked_at IS NULL");
+    if (!await access.hasAll(managePermission)) {
+      filter.add(await access.hasAll(publicationPermission) ? 'content_blocked_at IS NULL' : "status <> 'DRAFT' AND content_blocked_at IS NULL");
+    }
     return filter.page<VersionSummary>(access.tx, versionFields, 'course_versions', 'version_no DESC', query);
   }
 
   async version(access: OrganizationAccess, id: string) {
     await access.scopes('resource:read');
     const version = await this.findVersion(access, id);
-    if ((version.status === 'DRAFT' || version.contentBlockedAt) && !await access.hasAll(managePermission)) forbidden();
+    if ((version.status === 'DRAFT' || version.contentBlockedAt) && !await access.hasAll(managePermission) &&
+      (version.contentBlockedAt || !await access.hasAll(publicationPermission))) forbidden();
     return version;
   }
 
@@ -119,7 +122,7 @@ export class EltdCourseService {
 
   // 版本发布前锁定当前草稿并核对 revision，避免保存与发布并发时发布了过期内容。
   async publish(access: OrganizationAccess, id: string, revision: number, requestId: string) {
-    await this.requireDraftAccess(access);
+    await access.scopes('resource:read');
     await access.requireAll(publicationPermission);
     const current = await this.findVersion(access, id, { lock: true });
     this.requireRevision(current, revision);
@@ -133,7 +136,7 @@ export class EltdCourseService {
   }
 
   async unpublish(access: OrganizationAccess, id: string, dto: UnpublishCourseVersionDto, requestId: string) {
-    await this.requireDraftAccess(access);
+    await access.scopes('resource:read');
     await access.requireAll(publicationPermission);
     const current = await this.findVersion(access, id, { lock: true });
     this.requireRevision(current, dto.revision);

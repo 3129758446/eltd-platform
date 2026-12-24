@@ -45,7 +45,7 @@ export default function Organization() {
   if (has('employee:read')) {
     items.push({ key: 'employees', label: '员工', children: <Employees editable={has('employee:manage')}
       canReadProfile={has('training:profile:read')}
-      canBind={global('system:users') && global('employee:bind') && global('employee:manage')} /> });
+      canBind={Boolean(user?.roleCodes.includes('admin')) && global('system:users') && global('employee:bind') && global('employee:manage')} /> });
   }
   if (user && global('system:users')) {
     items.push({ key: 'users', label: '账号', children: <Users canGrant={global('system:roles')} currentUserId={user.id} /> });

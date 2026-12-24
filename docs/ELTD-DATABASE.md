@@ -19,6 +19,8 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 
 ## 2. M1 组织、授权与资源
 
+权限 V2 使用现有授权表保存系统角色、独立作业读取及员工导入能力。升级按已知预置权限差集更新关联，并记录审计和授权版本，同时保留账号、角色 ID、既有授权范围与自定义角色。授权口径见 [角色权限分配与鉴权实施规范](ELTD角色权限分配与鉴权实施规范.md)。
+
 | 表 | 字段与关联 | 约束与查询 |
 | --- | --- | --- |
 | `departments` | `id,parent_id?,name,status`，父节点自关联 | IDX `(parent_id,status,id)`，移动写操作串行校验防环 |

@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
-import { conflict, forbidden, notFound, OrganizationAccess, validate } from '../organization/organization-access';
+import { conflict, forbidden, jobReadPermission, notFound, OrganizationAccess, validate } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
 import { ResultExportFilterDto } from './analytics.dto';
 import { AnalyticsService } from './analytics.service';
@@ -52,7 +52,7 @@ export class ResultExportService {
   }
 
   async list(access: OrganizationAccess, { page = 1, pageSize = 20 }: PageDto) {
-    const { allowed } = await this.exportScope(access);
+    const allowed = await this.jobScope(access);
     const visibility = await this.visibility(access, allowed);
     const from = `FROM ${jobs} WHERE j.type='RESULT_EXPORT' AND ${visibility.sql}`;
     const [[{ total }], rows] = await Promise.all([
@@ -64,7 +64,7 @@ export class ResultExportService {
   }
 
   async detail(access: OrganizationAccess, id: string) {
-    const { allowed } = await this.exportScope(access);
+    const allowed = await this.jobScope(access);
     const job = await this.get(access, id);
     await this.requireVisible(access, job, allowed);
     const [clock]: { now: Date }[] = await access.tx.query('SELECT UTC_TIMESTAMP(3) AS now');
@@ -87,11 +87,11 @@ export class ResultExportService {
   }
 
   async requireDownload(access: OrganizationAccess, fileId: string) {
-    const { allowed } = await this.exportScope(access);
+    const allowed = await this.jobScope(access);
     const [job]: ExportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs}
       WHERE j.type='RESULT_EXPORT' AND j.status='SUCCEEDED' AND j.result_file_id=?`, [fileId]);
     if (!job) notFound();
-    await this.requireVisible(access, job, allowed);
+    if (job.requesterId !== access.actorId) await this.requireVisible(access, job, allowed);
     // 文件不能按行重新裁剪，任一导出员工超出当前授权都拒绝下载。
     if (!await this.manifestCovered(access, job.id, allowed)) forbidden();
   }
@@ -106,6 +106,11 @@ export class ResultExportService {
       AND NOT EXISTS (SELECT 1 FROM employees e WHERE e.user_id=u.id AND e.status='INACTIVE')`, [access.actorId]);
     if (!user) forbidden();
     return (await this.exportScope(access)).allowed;
+  }
+
+  private async jobScope(access: OrganizationAccess) {
+    const [{ allowed }, jobs] = await Promise.all([this.exportScope(access), access.departments(jobReadPermission)]);
+    return intersect(allowed, jobs);
   }
 
   readDepartmentCap(input: ExportInput): Scope {
@@ -135,19 +140,26 @@ export class ResultExportService {
   }
 
   private async visibility(access: OrganizationAccess, allowed: Scope) {
-    const managed = await access.departmentScope('analytics:export:manage');
-    if (managed === undefined) return { sql: 'j.requester_id=?', args: [access.actorId] };
-    const scope = intersect(allowed, managed);
-    if (scope === null) return { sql: '1=1', args: [] };
-    if (!scope.size) return { sql: 'j.requester_id=?', args: [access.actorId] };
-    return { sql: `(j.requester_id=? OR (j.status='SUCCEEDED'
-      AND EXISTS (SELECT 1 FROM result_export_employees re WHERE re.job_id=j.id)
+    const ownFilter = { sql: 'j.requester_id=? AND ' + this.completedInScope(allowed), args: [access.actorId, ...(allowed?.size ? [[...allowed]] : [])] };
+    if (allowed?.size === 0) return { sql: 'FALSE', args: [] };
+    const managed = await access.hasSystemAdmin() ? await access.departmentScope('analytics:export:manage') : undefined;
+    if (managed === undefined) return ownFilter;
+    const others = intersect(allowed, managed);
+    if (others === null) return { sql: '1=1', args: [] };
+    if (!others.size) return ownFilter;
+    return { sql: `((${ownFilter.sql}) OR (j.status='SUCCEEDED' AND ${this.completedInScope(others)}))`,
+      args: [...ownFilter.args, [...others]] };
+  }
+
+  private completedInScope(scope: Scope) {
+    if (scope === null) return 'TRUE';
+    return `(j.status<>'SUCCEEDED' OR (
+      (j.success_count=0 OR EXISTS (SELECT 1 FROM result_export_employees re WHERE re.job_id=j.id))
       AND NOT EXISTS (SELECT 1 FROM result_export_employees re JOIN employees e ON e.id=re.employee_id
-        WHERE re.job_id=j.id AND e.dept_id NOT IN (?))))`, args: [access.actorId, [...scope]] };
+        WHERE re.job_id=j.id AND e.dept_id NOT IN (?))))`;
   }
 
   private async requireVisible(access: OrganizationAccess, job: ExportJob, allowed: Scope) {
-    if (job.requesterId === access.actorId) return;
     const visibility = await this.visibility(access, allowed);
     const [found] = await access.tx.query(`SELECT j.id FROM async_jobs j WHERE j.id=? AND ${visibility.sql}`, [job.id, ...visibility.args]);
     if (!found) notFound();
@@ -155,8 +167,9 @@ export class ResultExportService {
 
   private async manifestCovered(access: OrganizationAccess, jobId: string, scope: Scope) {
     if (scope === null) return true;
-    const [outside] = await access.tx.query(`SELECT 1 FROM result_export_employees re JOIN employees e ON e.id=re.employee_id
-      WHERE re.job_id=?${scope.size ? ' AND e.dept_id NOT IN (?)' : ''} LIMIT 1`, scope.size ? [jobId, [...scope]] : [jobId]);
-    return !outside;
+    if (!scope.size) return false;
+    const [visible] = await access.tx.query(`SELECT j.id FROM async_jobs j
+      WHERE j.id=? AND j.status='SUCCEEDED' AND ${this.completedInScope(scope)}`, [jobId, [...scope]]);
+    return Boolean(visible);
   }
 }

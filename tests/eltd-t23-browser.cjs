@@ -130,25 +130,26 @@ async function verifyReviewNavigation(browser, origin) {
 
 async function verifyScopedWorkspaces(browser, origin) {
   const workspaces = [
-    { permission: 'training:plan:create', route: '/admin/jobs', endpoint: '/api/v1/jobs',
+    { permissions: ['training:plan:create', 'job:read'], route: '/admin/jobs', endpoint: '/api/v1/jobs',
       link: '作业任务中心', button: '刷新作业' },
-    { permission: 'training:plan:reassign-mentor', route: '/admin/mentor-assignments',
+    { permissions: ['training:plan:reassign-mentor'], route: '/admin/mentor-assignments',
       endpoint: '/api/v1/training-plans/mentor-assignments', link: '导师替换', button: '刷新名单' },
   ];
-  for (const { permission, route, endpoint, link, button } of workspaces) {
+  for (const { permissions, route, endpoint, link, button } of workspaces) {
     const allowed = await browser.newPage();
     const forbidden = await browser.newPage();
     try {
       await mockApi(allowed, (path, request, send) =>
         path === endpoint && request.method() === 'GET' ? send(pageData([])) : undefined,
-      undefined, { ...user, permissionCodes: [permission] });
+      undefined, { ...user, permissionCodes: permissions });
       const response = allowed.waitForResponse((result) => new URL(result.url()).pathname === endpoint && result.ok());
       await allowed.goto(origin + route);
       await response;
       await allowed.getByRole('link', { name: link, exact: true }).waitFor();
       await allowed.getByRole('button', { name: button }).waitFor();
 
-      await mockApi(forbidden, () => undefined, undefined, { ...user, permissionCodes: ['workspace:admin'] });
+      await mockApi(forbidden, () => undefined, undefined, { ...user, permissionCodes: route === '/admin/jobs'
+        ? ['workspace:admin', 'training:plan:create'] : ['workspace:admin'] });
       await forbidden.goto(origin + route);
       await forbidden.getByText('没有此工作台的访问权限').waitFor();
       assert.equal(await forbidden.getByRole('link', { name: link, exact: true }).count(), 0);
@@ -270,7 +271,7 @@ async function verifyImportProgressAfterReload(browser, origin) {
         status: finished ? 'PARTIAL_SUCCESS' : 'RUNNING', expectedCount: 50, successCount, failedCount: finished ? 1 : 0,
         failureReason: null, createdAt: iso(now), finishedAt: finished ? iso(cutoff) : null,
         retryable: false, errorFileId: finished ? 'm41-report' : null });
-    }, () => { writes++; }, { ...user, permissionCodes: ['employee:manage'] });
+    }, () => { writes++; }, { ...user, permissionCodes: ['employee:manage', 'employee:import', 'job:read'] });
     await page.goto(origin + '/admin/jobs/imports/' + id);
     await page.getByText('导入中', { exact: true }).waitFor();
     await page.getByText('25', { exact: true }).waitFor();
@@ -291,6 +292,7 @@ async function verifyPersonalPasswordChange(browser, origin) {
   let password = initial;
   let token = 'before-password-change';
   let changes = 0;
+  let logouts = 0;
   try {
     await page.route('**/health/ready', (route) =>
       route.fulfill({ json: { code: 0, msg: 'success', data: { status: 'UP' }, requestId: 'account' } }));
@@ -303,6 +305,11 @@ async function verifyPersonalPasswordChange(browser, origin) {
       const session = () => ({ accessToken: token, expiresIn: 3600, user: admin });
       if (action === 'refresh') return token ? ok(session()) : unauthenticated();
       if (action === 'me') return token && request.headers().authorization === 'Bearer ' + token ? ok(admin) : unauthenticated();
+      if (action === 'logout' && request.method() === 'POST') {
+        logouts++;
+        token = null;
+        return ok(null);
+      }
       if (action === 'login' && request.method() === 'POST') {
         if (request.postDataJSON()?.password !== password) return fail(401, '用户名或密码错误', 'UNAUTHENTICATED');
         token = 'after-password-change';
@@ -321,6 +328,14 @@ async function verifyPersonalPasswordChange(browser, origin) {
       return route.fulfill({ status: 404 });
     });
     await page.goto(origin + '/admin');
+    const logout = page.getByRole('button', { name: '退出登录' });
+    const logoutDialog = page.getByRole('dialog', { name: '确认退出登录？' });
+    await logout.click();
+    await logoutDialog.getByText('退出后需要重新登录才能继续使用工作台。').waitFor();
+    assert.equal(logouts, 0);
+    await logoutDialog.getByRole('button', { name: /^取\s*消$/ }).click();
+    await logoutDialog.waitFor({ state: 'hidden' });
+    assert.equal(logouts, 0);
     await page.getByRole('button', { name: '个人中心' }).click();
     const dialog = page.getByRole('dialog', { name: '个人中心' });
     const change = dialog.getByRole('button', { name: '修改密码' });
@@ -335,9 +350,21 @@ async function verifyPersonalPasswordChange(browser, origin) {
     assert.equal(changes, 0);
     await confirm.fill(replacement);
     await change.click();
+    const passwordConfirmation = page.getByRole('dialog', { name: '确认修改密码？' });
+    await passwordConfirmation.getByText('修改密码后，所有设备上的会话都会退出，请使用新密码重新登录。').waitFor();
+    assert.equal(changes, 0);
+    await passwordConfirmation.getByRole('button', { name: '返回编辑' }).click();
+    await old.waitFor();
+    assert.equal(await old.inputValue(), 'incorrect-password');
+    assert.equal(await confirm.inputValue(), replacement);
+    assert.equal(changes, 0);
+    await change.click();
+    await passwordConfirmation.getByRole('button', { name: '确认修改密码' }).click();
     await dialog.getByRole('alert').filter({ hasText: '原密码不正确' }).waitFor();
     await old.fill(initial);
     await change.click();
+    assert.equal(changes, 1);
+    await passwordConfirmation.getByRole('button', { name: '确认修改密码' }).click();
     await page.waitForURL('**/login');
     await page.getByText('密码已修改，请使用新密码登录').waitFor();
     assert.equal(changes, 2);
@@ -351,6 +378,103 @@ async function verifyPersonalPasswordChange(browser, origin) {
     await login.click();
     await page.waitForURL('**/admin');
     await page.getByRole('button', { name: '个人中心' }).waitFor();
+    await logout.click();
+    await logoutDialog.getByRole('button', { name: '确认退出' }).click();
+    await page.waitForURL('**/login');
+    assert.equal(logouts, 1);
+  } finally { await page.close(); }
+}
+
+async function verifySystemRoleTypes(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const role = (id, name, permissionCodes = []) => ({ id, code: id, name, status: 'ACTIVE', permissionCodes });
+  const roles = [role('admin', '系统管理员'), role('eltd:employee', '员工'), role('eltd:mentor', '导师', ['practice:review']),
+    role('eltd:training-hr', '培训管理员（HR）'), role('eltd:department-lead', '部门负责人'), role('custom-role', '自定义岗位')];
+  const currentUser = { ...user, permissionCodes: ['workspace:admin', 'system:roles'], globalPermissionCodes: ['system:roles'] };
+  try {
+    // 旧版服务未返回 system 字段，前端仍能识别保留的系统角色编码。
+    await mockApi(page, (path, request, send) => {
+      if (path === '/api/v1/system/roles') return send(pageData(roles));
+      if (path === '/api/v1/system/permissions') return send([{ code: 'practice:review', name: '审核员工实践成果' }]);
+    }, undefined, currentUser);
+    await page.goto(origin + '/admin/organization');
+    for (const item of roles.slice(0, 5)) {
+      const row = page.getByRole('row').filter({ has: page.getByRole('cell', { name: item.code, exact: true }) });
+      await row.getByRole('cell', { name: '系统角色', exact: true }).waitFor();
+      assert.equal(await row.getByRole('button', { name: '编辑' }).count(), 0);
+    }
+    await page.getByText('绑定员工后可查看本人培训、完成学习、提交实践和查看本人档案').waitFor();
+    const custom = page.getByRole('row').filter({ has: page.getByRole('cell', { name: 'custom-role', exact: true }) });
+    await custom.getByRole('cell', { name: '自定义角色', exact: true }).waitFor();
+    await custom.getByRole('button', { name: /^编\s*辑$/ }).waitFor();
+  } finally { await page.close(); }
+}
+
+async function verifyPermissionCacheRevalidation(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let identityReads = 0;
+  let phase = 'initial';
+  const job = { id: 'revoked-job', planName: '旧范围可见的计划', status: 'SUCCEEDED', attempt: 1,
+    expectedCount: 1, successCount: 1, failedCount: 0, createdAt: iso(now), allowedCommands: [] };
+  const mockedUser = { ...user, permissionCodes: ['training:plan:create', 'job:read'] };
+  try {
+    await page.route('**/api/v1/**', async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      const ok = (data) => route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 'cache' } });
+      if (path === '/api/v1/auth/me') {
+        identityReads++;
+        return ok({ ...mockedUser, authorizationVersion: phase === 'reduced' ? 'new-scope' : 'old-scope' });
+      }
+      if (path === '/api/v1/jobs' && phase === 'denied') {
+        return route.fulfill({ status: 403, json: { code: 403, msg: '没有该操作或数据范围的权限', data: { reason: 'FORBIDDEN' }, requestId: 'cache' } });
+      }
+      if (path === '/api/v1/jobs') return ok(pageData(phase === 'reduced' ? [] : [job]));
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto(origin + '/admin/jobs');
+    const previous = page.getByText(job.planName);
+    await previous.waitFor();
+    const before403 = identityReads;
+    phase = 'denied';
+    const refreshed = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/auth/me' && response.ok());
+    await page.getByRole('button', { name: '刷新作业' }).click();
+    await refreshed;
+    await page.getByText('没有该操作或数据范围的权限').waitFor();
+    await previous.waitFor({ state: 'hidden' });
+    assert(identityReads > before403, '403 should refresh the current account');
+    phase = 'initial';
+    await page.getByRole('button', { name: '刷新作业' }).click();
+    await previous.waitFor();
+    const beforeFocus = identityReads;
+    phase = 'reduced';
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await previous.waitFor({ state: 'hidden' });
+    assert(identityReads > beforeFocus, 'window focus should revalidate authorization');
+  } finally { await page.close(); }
+}
+
+async function verifyExportReceiptWithoutJobAccess(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let submitted = false;
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path.endsWith('/analytics/training/plan-options') || path.endsWith('/analytics/training/members')) return send(pageData([]));
+      if (path.endsWith('/analytics/training')) return send({ asOf: iso(now), rows: [], overall: {
+        memberCount: 0, completionRate: null, graduatedCount: 0, overdueCount: 0, notGraduatedCount: 0,
+      } });
+      if (path.endsWith('/jobs/result-export') && request.method() === 'POST') {
+        submitted = true;
+        return send({ jobId: 'no-job-read', status: 'QUEUED', attempt: 1 });
+      }
+    }, undefined, { ...user, permissionCodes: ['analytics:read', 'analytics:export'] });
+    await page.goto(origin + '/admin/analytics');
+    await page.getByRole('button', { name: '导出当前明细' }).click();
+    await page.getByText('导出已受理', { exact: true }).waitFor();
+    assert(submitted);
+    assert.equal(new URL(page.url()).pathname, '/admin/analytics');
   } finally { await page.close(); }
 }
 
@@ -408,6 +532,9 @@ async function run() {
     await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);
     await verifyPersonalPasswordChange(browser, origin);
+    await verifySystemRoleTypes(browser, origin);
+    await verifyPermissionCacheRevalidation(browser, origin);
+    await verifyExportReceiptWithoutJobAccess(browser, origin);
     console.log('Chromium passed: learning deadlines, frozen task estimate, workspace access, course confirmations, downlisted draft warning, import progress recovery and personal password change.');
   } finally { await browser.close(); }
 }

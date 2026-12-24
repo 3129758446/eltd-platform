@@ -447,6 +447,15 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         {plan.cancellationReason && <Typography.Text>取消原因 {plan.cancellationReason}</Typography.Text>}
       </Space>
     </Card>
+    {!!plan.frozenTasks?.length && <Card title="冻结任务">
+      <List dataSource={plan.frozenTasks} renderItem={(task) => <List.Item>
+        {task.stageTitle} · {task.title}{task.courseTitle && ` · ${task.courseTitle} v${task.courseVersionNo}`}
+      </List.Item>} />
+    </Card>}
+    {plan.publishProgress && <Card title="下发进度">
+      已处理 {plan.publishProgress.successCount + plan.publishProgress.failedCount} / {plan.publishProgress.expectedCount} 人，
+      成功 {plan.publishProgress.successCount} 人，失败 {plan.publishProgress.failedCount} 人
+    </Card>}
     {plan.memberCount > 0 && canReadMembers && <Card title="冻结名单">
       <PlanError error={members.error} />
       <Table rowKey="id" pagination={false} loading={members.isFetching} dataSource={members.error ? [] : members.currentData?.items}
@@ -468,7 +477,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
     </Card>
     <PlanError error={publishing.error} />
     <PlanError error={closing.error} />
-    {owner && plan.jobId && <PublishProgress key={plan.jobId} id={plan.jobId} onStatus={syncJobStatus} />}
+    {owner && plan.jobId && actor?.permissionCodes.includes('job:read') && <PublishProgress key={plan.jobId} id={plan.jobId} onStatus={syncJobStatus} />}
     {plan.allowedCommands.includes('PUBLISH') && <Popconfirm title="确认下发已经批准的培训计划？" onConfirm={async () => {
       const result = await publish({ id: plan.id, revision: plan.revision, key: keyFor(String(plan.revision)) });
       if (result.data) {

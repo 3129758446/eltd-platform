@@ -13,6 +13,7 @@ interface Account {
   display_name: string;
   password_hash: string;
   status: 'ACTIVE' | 'INACTIVE';
+  authz_revision: number;
 }
 
 interface RefreshRow {
@@ -206,27 +207,31 @@ export class EltdAuthService {
   }
 
   private async publicUser(tx: EntityManager, account: Account) {
-    const grants: { roleCode: string; permissionCode: string | null; hasAllScope: number }[] = await tx.query(
-      `SELECT r.code AS roleCode, p.code AS permissionCode, (s.id IS NOT NULL) AS hasAllScope
+    const grants: { roleCode: string; permissionCode: string | null; scopeKey: string | null; scopeType: string | null }[] = await tx.query(
+      `SELECT r.code AS roleCode,p.code AS permissionCode,s.scope_key AS scopeKey,s.scope_type AS scopeType
        FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
        LEFT JOIN role_permissions rp ON rp.role_id = r.id
        LEFT JOIN permissions p ON p.id = rp.permission_id
-       LEFT JOIN role_scopes s ON s.user_role_id = ur.id AND s.scope_key = 'ALL:'
-       WHERE ur.user_id = ? ORDER BY r.code, p.code`,
+       LEFT JOIN role_scopes s ON s.user_role_id = ur.id
+       WHERE ur.user_id = ? ORDER BY r.code,p.code,s.scope_key`,
       [account.id],
     );
-    const [employee]: { id: string }[] = await tx.query(
-      "SELECT id FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [account.id],
+    const [employee]: { id: string; departmentId: string }[] = await tx.query(
+      "SELECT id,dept_id AS departmentId FROM employees WHERE user_id = ? AND status = 'ACTIVE'", [account.id],
     );
+    // 部门树调整可能改变同一授权范围的有效成员，即使权限码没有变化。
+    const departmentTree = grants.some(({ scopeType }) => scopeType === 'DEPARTMENT_TREE')
+      ? await tx.query('SELECT id,parent_id AS parentId FROM departments ORDER BY id') : [];
     return {
       id: account.id,
       username: account.username,
       displayName: account.display_name,
       employeeId: employee?.id ?? null,
+      authorizationVersion: digest(JSON.stringify([account.id, account.authz_revision, employee, grants, departmentTree])),
       roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
       permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
-      globalPermissionCodes: [...new Set(grants.flatMap(({ permissionCode, hasAllScope }) =>
-        permissionCode && hasAllScope ? [permissionCode] : []))],
+      globalPermissionCodes: [...new Set(grants.flatMap(({ permissionCode, scopeType }) =>
+        permissionCode && scopeType === 'ALL' ? [permissionCode] : []))],
     };
   }
 }

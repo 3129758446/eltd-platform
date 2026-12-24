@@ -21,9 +21,12 @@ const publish = 'training:template:publish';
 @Injectable()
 export class TemplateService {
   async list(access: OrganizationAccess, query: TemplateListDto) {
-    await access.requireAll(read);
+    await access.scopes(read);
     const filter = new ListFilter(query, ['name']);
     filter.add("visibility = 'REUSABLE'");
+    if (!await this.canReadDraft(access)) {
+      filter.add("EXISTS (SELECT 1 FROM template_versions v WHERE v.template_id=templates.id AND v.status='PUBLISHED')");
+    }
     if (query.positionId) filter.add('position_id = ?', query.positionId);
     const page = await filter.page<Template>(access.tx, 'id, name, position_id AS positionId, status', 'templates', 'name', query);
     if (!page.items.length) return page;
@@ -65,21 +68,24 @@ export class TemplateService {
   }
 
   async history(access: OrganizationAccess, templateId: string, query: PageDto) {
-    await access.requireAll(read);
+    await access.scopes(read);
     await this.getTemplate(access.tx, templateId);
     const filter = new ListFilter({}, []);
     filter.add('template_id = ?', templateId);
+    if (!await this.canReadDraft(access)) filter.add("status='PUBLISHED'");
     return filter.page<Version>(access.tx, versions, 'template_versions', 'version_no DESC', query);
   }
 
   async version(access: OrganizationAccess, id: string) {
-    await access.requireAll(read);
+    await access.scopes(read);
     const version = await this.getVersion(access.tx, id);
+    if (version.status !== 'PUBLISHED' && !await this.canReadDraft(access)) notFound();
     return { ...version, stages: await this.structure(access.tx, id) };
   }
 
   async choices(access: OrganizationAccess, query: TemplateCourseOptionsDto) {
-    await access.requireAll(read);
+    await access.scopes(read);
+    await access.scopes('resource:read');
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
     const where = `WHERE ${availableCourseVersion}${query.keyword ? ' AND LOCATE(?, cv.title) > 0' : ''}`;
@@ -94,7 +100,7 @@ export class TemplateService {
   }
 
   async positions(access: OrganizationAccess, query: PageDto) {
-    await access.requireAll(read);
+    await access.scopes(read);
     return new ListFilter({}, []).page<{
       id: string; name: string; status: 'ACTIVE' | 'INACTIVE';
     }>(access.tx, 'id, name, status', 'positions', 'name', query);
@@ -162,8 +168,13 @@ export class TemplateService {
   }
 
   private async requireMutation(access: OrganizationAccess, permission: string) {
-    await access.requireAll(read);
+    await access.scopes(read);
+    await access.scopes('resource:read');
     await access.requireAll(permission);
+  }
+
+  private async canReadDraft(access: OrganizationAccess) {
+    return await access.hasAll(manage) || await access.hasAll(publish);
   }
 
   private async getTemplate(tx: EntityManager, id: string) {

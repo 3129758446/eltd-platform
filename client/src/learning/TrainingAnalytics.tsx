@@ -1,4 +1,4 @@
-import { Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
@@ -20,7 +20,9 @@ const percent = (value: number | null) => value === null ? '暂无数据' : new 
 
 export default function TrainingAnalytics() {
   const navigate = useNavigate();
-  const canExport = Boolean(useGetCurrentUserQuery().data?.permissionCodes.includes('analytics:export'));
+  const permissions = useGetCurrentUserQuery().data?.permissionCodes ?? [];
+  const canExport = permissions.includes('analytics:export');
+  const canReadJobs = permissions.includes('job:read');
   const [createExport, exporting] = useCreateResultExportMutation();
   const exportRequest = useRef<{ filter: string; key: string }>(undefined);
   const [plan, setPlan] = useState<{ value: string; label: string }>();
@@ -50,7 +52,7 @@ export default function TrainingAnalytics() {
     // 请求超时后按原筛选和幂等键核对，避免提交两份相同作业。
     if (exportRequest.current?.filter !== signature) exportRequest.current = { filter: signature, key: crypto.randomUUID() };
     const result = await createExport({ filter, key: exportRequest.current.key });
-    if (result.data) navigate('/admin/jobs/exports/' + result.data.jobId);
+    if (result.data && canReadJobs) navigate('/admin/jobs/exports/' + result.data.jobId);
   };
   const cards = data ? [
     { label: '结业率', value: percent(data.overall.completionRate) },
@@ -80,6 +82,8 @@ export default function TrainingAnalytics() {
     </Space>
     <QueryError error={planOptions.error ?? summary.error} />
     <QueryError error={exporting.error} />
+    {exporting.data && !canReadJobs && <Alert type="success" showIcon title="导出已受理"
+      description="当前账号缺少作业查询权限。如需查看进度或下载文件，请联系管理员补充授权。" />}
     <Space wrap>{cards.map((card) => <Card size="small" key={card.label}>
       <Statistic title={'metric' in card ? <Button type="link" onClick={() => filterMembers(card.metric)}>{card.label}</Button> : card.label}
         value={card.value} />

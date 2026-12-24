@@ -365,6 +365,8 @@ QUICK 直接发布时，在同一事务内锁定计划及资源版本、复算�
 
 ### 6.4 授权体系
 
+默认角色、能力分组和实际权限码见 [角色权限分配与鉴权实施规范](ELTD角色权限分配与鉴权实施规范.md)。共享内容写权限使用独立的全组织授权。多项必要权限对同一数据目标取范围交集。异步作业读取使用 `job:read` 并校验原业务范围，批量导入同时要求 `employee:manage` 与 `employee:import`。本人学习仍通过在职员工绑定、任务关系及业务状态鉴权。
+
 权限码示例 `training:plan:create`、`training:plan:approve`、`training:plan:publish`、`training:plan:direct-publish`、`training:plan:cancel`、`training:plan:transfer-owner`、`training:plan:reassign-mentor`、`learning:self:complete`、`practice:review`、`analytics:export`。授权顺序：JWT/会话校验 → 权限码 → 数据范围 → 资源关系 → 状态及时间。对于多个角色，以授予该操作的角色所拥有的数据范围求并集，不能把某个角色的操作权限与另一个无该权限角色的全量数据范围随意拼接。
 
 部门树首版使用邻接表；组织规模较小，可递归 CTE 或基于已加载树求后代集合（部门层级上限、循环检查）。组织修改串行化，避免两个并发移动造成环；组织范围变更主动失效。统一 `DataScopeService` 构造 QueryBuilder 条件；列表、详情、更新、审核和导出都使用相同策略。员工接口由已绑定 userId 推导 employeeId，不接受请求中任意 employeeId 作为身份。历史部门快照用于报表分组，不替代当前访问权限。计划审核/发布以当前有权覆盖冻结人员的范围为准；若人员调动导致权限不再覆盖，拒绝操作并引导撤回重审。导出 Worker 执行与下载时再次校验授权；权限变化时拒绝旧文件访问。

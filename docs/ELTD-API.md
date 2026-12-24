@@ -50,14 +50,16 @@
 | GET / PUT `/system/users/:id/role-grants` · GET `/system/audit-logs` | 读取或替换 `{revision,grants}`，每项授予包含 `roleId,scopes`；按授权查询审计 | 授予者有权委派相应权限和数据范围。旧版本返回 `40901 / VERSION_CONFLICT` |
 | GET / POST `/course-categories` · PATCH `/course-categories/:id` | 分类分页、名称搜索、状态筛选、创建、修改与启停 | 查询需 `resource:read`，维护需全组织 `resource:category:manage` |
 | GET / POST `/courses` · GET / PATCH `/courses/:id` | 课程列表、卡片元数据、分类 | 查询需 `resource:read`，维护需全组织 `resource:course:manage` |
-| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 草稿查看、新建和复制均需 `resource:read` 和全组织 `resource:course:manage` |
+| GET / POST `/courses/:id/versions` · GET `/course-versions/:id` | 版本列表、新草稿/复制和版本详情 | 需 `resource:read`，新建及复制需全组织 `resource:course:manage`，待发布草稿也可由全组织发布人员只读查看 |
 | PUT `/course-versions/:id/draft` | `revision,title,summary,content,estimatedMinutes,fileIds` → 新 revision | 仅草稿可编辑，需 `resource:read` 和全组织 `resource:course:manage` |
-| POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 两项命令均需 `revision`，下架还须提供 `reason` | 需 `resource:read`，以及全组织 `resource:course:manage` 和 `resource:course:publish`。已发布正文不可变 |
+| POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 两项命令均需 `revision`，下架还须提供 `reason` | 需 `resource:read` 及全组织 `resource:course:publish`。发布人员可只读待发布草稿和关联附件。已发布正文不可变 |
 | POST `/files` · GET `/files/:id` · GET `/files/:id/download` | 上传 multipart，返回 `File`；查看元数据和下载 | M1 仅接受 `COURSE_RESOURCE`。文件大小、类型、用途和版本访问权在服务端校验 |
 
 M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。每次刷新轮换 7 天有效的刷新凭据，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
 
 M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `employee:manage`。跨部门调动同时校验原部门和目标部门，列表中的范围外筛选返回空页，读取或修改范围外的已存在员工返回 403。按当前操作的权限码查询角色范围，树型范围随部门结构实时计算，祖先节点只用于导航。停用员工时同事务撤销已绑定账号的会话。
+
+`/auth/me` 返回不透明的 `authorizationVersion`。角色、授权范围、相关部门树或员工绑定变化后，客户端重新读取该版本并清理旧查询结果。
 
 部门、岗位写入使用全组织 `org:manage`。岗位可由具备 `org:read` 的用户读取，作为公共字典用于员工筛选。账号绑定需全组织 `employee:bind` 和 `employee:manage`。账号与角色维护分别需要全组织 `system:users` 和 `system:roles`。角色委派者必须拥有角色现有及拟授予权限的全组织范围，内置管理员角色由初始化命令管理。部门循环、停用冲突及重复唯一值返回 `40902 / STATE_CONFLICT`。
 
@@ -151,7 +153,7 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 | GET `/reviews` · GET `/submissions/:id` | 当前导师读取授权范围内的待审、到期、通过、退回和历史。导师替换后，原审核人仅可只读自己已处理的提交、结论及关联附件，仍需通过当前部门授权 |
 | GET `/reviews/plan-options` | 分页返回 `{items:[{id,name}],total,page,pageSize}`，可用 `keyword` 按计划名称搜索，最长 120 个字符。返回当前部门范围内存在本人负责或本人已审核提交的已生效或已关闭计划 |
 | POST `/submissions/:id/review` | `revision` 指任务 revision，`decision` 为 `APPROVE` 或 `RETURN`。通过时 `reason` 可省略或为 `null`，退回时必填非空原因。仅最新合法提交可审 |
-| GET `/jobs/:id` · POST `/jobs/:id/retry` | Job 返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度。普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED。首次返回 202 和原作业 ID、新轮次，重放返回 200 和作业当前状态 |
+| GET `/jobs/:id` · POST `/jobs/:id/retry` | 作业详情返回 `attempt,failureReason,retryable,allowedCommands` 及持久进度。普通重试接收 `expectedAttempt` 和 `Idempotency-Key`，只受理可恢复的终态 FAILED。首次返回 202，重放返回 200，回执均只含 `id,attempt,status`。重试按作业所属业务鉴权，详情按作业读取权限独立鉴权 |
 | GET `/jobs` · GET `/jobs/:id/items` | 列表支持状态、计划和分页，当前类型为 `PLAN_PUBLISH`。详情和列表含 `planName`。检查点按执行结果分页，返回成员记录标识、结果、错误码和更新时间。三个读接口均按当前负责人及冻结成员所属部门复验 |
 | POST `/jobs/batch-retry` | `Idempotency-Key` 与 1–20 个不同的 `{jobId,expectedAttempt}`。返回 HTTP 200 和同顺序的逐项 `ACCEPTED`、`REPLAYED` 或 `REJECTED`。成功项含当前 `attempt,status`，拒绝项含 `reason,message`。每项独立事务；同一键按作业和尝试轮次核对 |
 
@@ -188,9 +190,9 @@ M3-A 复用 M2 的保存、预览、发布契约。手动与自动保存共用�
 
 计划发布作业按当前计划归属和作业权限访问。接管后，有资格的新负责人可查看和重试原作业。失联的发布作业通过 [受控运维 CLI](ELTD-DATABASE.md#publish-deadline-and-recovery) 处理，页面重试只处理终态失败。
 
-员工导入要求 `employee:manage`。使用模板填报工号、姓名、部门 ID 和岗位 ID，最多 5 MiB、5000 行，工号按文本填写。源文件仅可由本人提交。申请时记录部门范围，执行和下载时重验；全组织员工管理员可查看其他人的导入作业。失败明细标明原始行号及可处理的原因，另含可修正后重新上传的「员工导入」工作表，下载有效期为 30 天。
+员工导入要求 `employee:manage` 与 `employee:import` 的部门范围交集。使用模板填报工号、姓名、部门 ID 和岗位 ID，最多 5 MiB、5000 行，工号按文本填写。源文件仅可由本人提交，Worker 按申请时记录的部门上限与当前授权复验。作业查询和报告下载还要求 `job:read` 覆盖申请记录的范围。失败明细标明行号和原因，下载有效期为 30 天。
 
-结果导出要求同时具备 `analytics:read` 和 `analytics:export`。Worker 按执行时的单一数据库快照读取与统计成员明细相同的范围和指标，以提交时的统计读取范围为上限。若匹配成员超出当前授权，整单拒绝。拥有 `analytics:export:manage` 的全组织管理员可查看他人作业，具备部门范围的管理员仅可查看其同时具备统计、导出和管理权限覆盖全部员工的成功作业。下载复用 `GET /files/:id/download` 并再次检查当前权限及员工部门。导出为带 BOM 的 UTF-8 CSV，包含 UTC 统计时间，最多 50,000 条成员记录，文件自生成起有效 30 天。
+结果导出要求同时具备 `analytics:read` 和 `analytics:export`。Worker 按执行时的单一数据库快照读取与统计成员明细相同的范围和指标，并按当前范围复验。查询和下载还需 `job:read`，只读本人作业。具备 `analytics:export:manage` 的系统管理员可受控查看他人作业，下载仍逐次确认文件的全部成员均在当前授权范围内。导出为带 BOM 的 UTF-8 CSV，最多 50,000 条成员记录，下载有效期 30 天。
 
 审核到期后，历史 API 仍返回原 SUBMITTED 及证据，活动计划的展示状态为 `REVIEW_EXPIRED_PENDING_ARCHIVE`，可操作待审查询排除它。审核命令返回 409 `REVIEW_WINDOW_CLOSED`。待关闭仍计入 ACTIVE 统计，只有关闭后才读取未结业结果。
 

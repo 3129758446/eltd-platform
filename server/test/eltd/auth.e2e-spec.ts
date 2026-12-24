@@ -38,15 +38,13 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     await db.initialize();
     await db.runMigrations();
     const roleId = randomUUID();
-    const permissionId = randomUUID();
     await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
       [userId, 'fixture', await hashPassword(password), '测试人员']);
     await db.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?,?,?,?)',
       [randomUUID(), 'separate-account', await hashPassword(password), '其他账号']);
-    await db.query('INSERT INTO roles (id, code, name) VALUES (?,?,?)', [roleId, 'admin', '管理员']);
-    await db.query('INSERT INTO permissions (id, code, name) VALUES (?,?,?)', [permissionId, 'workspace:admin', '进入管理端']);
+    await db.query('INSERT INTO roles (id, code, name) VALUES (?,?,?)', [roleId, 'auth-fixture', '认证测试角色']);
     await db.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?,?,?)', [randomUUID(), userId, roleId]);
-    await db.query('INSERT INTO role_permissions (role_id, permission_id) VALUES (?,?)', [roleId, permissionId]);
+    await db.query("INSERT INTO role_permissions (role_id, permission_id) SELECT ?,id FROM permissions WHERE code='workspace:admin'", [roleId]);
     const module = await Test.createTestingModule({ imports: [EltdModule] })
       .overrideProvider(DataSource).useValue(db)
       .overrideProvider(ELTD_AUTH_CONFIG).useValue({ secret: 'eltd-auth-integration-secret-32-bytes', webOrigin: origin, secureCookies: false })
@@ -82,7 +80,7 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     expect(firstCookie(session)).toContain('SameSite=Lax');
     expect(firstCookie(session)).toContain('Path=/api/v1/auth');
     expect(session.body.data).not.toHaveProperty('refreshToken');
-    expect(session.body.data.user).toMatchObject({ employeeId: null, roleCodes: ['admin'], permissionCodes: ['workspace:admin'] });
+    expect(session.body.data.user).toMatchObject({ employeeId: null, roleCodes: ['auth-fixture'], permissionCodes: ['workspace:admin'] });
     await http().get(`${authPath}/me`).expect(401);
     await http().get(`${authPath}/me`).set('Authorization', bearer(session)).expect(200);
   });
@@ -122,12 +120,12 @@ describe('ELTD M1.1 authentication with MySQL', () => {
 
   it('reads role changes and disabled accounts on subsequent requests', async () => {
     const session = await login();
-    await db.query("UPDATE roles SET status = 'INACTIVE' WHERE code = 'admin'");
+    await db.query("UPDATE roles SET status = 'INACTIVE' WHERE code = 'auth-fixture'");
     try {
       const me = await http().get(`${authPath}/me`).set('Authorization', bearer(session)).expect(200);
       expect(me.body.data.permissionCodes).toEqual([]);
     } finally {
-      await db.query("UPDATE roles SET status = 'ACTIVE' WHERE code = 'admin'");
+      await db.query("UPDATE roles SET status = 'ACTIVE' WHERE code = 'auth-fixture'");
     }
     await db.query("UPDATE users SET status = 'INACTIVE' WHERE id = ?", [userId]);
     try {

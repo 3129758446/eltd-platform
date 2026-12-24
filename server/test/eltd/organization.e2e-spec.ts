@@ -189,6 +189,7 @@ describe('ELTD M1.2 organization with MySQL', () => {
   it('applies exact department grants to an existing session and rejects malformed replacement atomically', async () => {
     const target = `/system/users/${supervisorId}/role-grants`;
     const before = await get(target).expect(200);
+    const previousAuth = (await get('/auth/me', scoped).expect(200)).body.data;
     const { revision } = before.body.data;
     await put(target, scoped).send({ revision, grants: [] }).expect(403);
     await put(target).send({ grants: [] }).expect(422);
@@ -200,6 +201,10 @@ describe('ELTD M1.2 organization with MySQL', () => {
     const grants = [{ roleId: supervisorRole, scopes: [{ scopeType: 'DEPARTMENT', departmentId: branch }] }];
     await put(target).send({ revision, grants }).expect(200);
     expect((await get(target).expect(200)).body.data.grants).toEqual(grants);
+    const refreshedAuth = (await get('/auth/me', scoped).expect(200)).body.data;
+    expect(refreshedAuth.permissionCodes).toEqual(previousAuth.permissionCodes);
+    expect(refreshedAuth.authorizationVersion).toMatch(/^[a-f0-9]{64}$/);
+    expect(refreshedAuth.authorizationVersion).not.toBe(previousAuth.authorizationVersion);
     expect((await get('/departments/tree', scoped).expect(200)).body.data)
       .toMatchObject([{ id: east, children: [{ id: branch }] }]);
     await get(`/employees/${eastEmployee}`, scoped).expect(403);
@@ -216,6 +221,65 @@ describe('ELTD M1.2 organization with MySQL', () => {
     expect(responses.map(({ status }) => status).sort()).toEqual([200, 409]);
     expect(responses.find(({ status }) => status === 409)?.body).toMatchObject({ code: 40901, data: { reason: 'VERSION_CONFLICT' } });
     expect((await get(target).expect(200)).body.data).toEqual(responses.find(({ status }) => status === 200)?.body.data);
+  });
+
+  it('seeds five read-only business roles and keeps custom roles and department grants manageable', async () => {
+    const { items } = (await get('/system/roles?pageSize=100').expect(200)).body.data;
+    const system = items.filter((role: { system: boolean }) => role.system);
+    expect(system.map((role: { code: string }) => role.code).sort()).toEqual([
+      'admin', 'eltd:department-lead', 'eltd:employee', 'eltd:mentor', 'eltd:training-hr',
+    ]);
+    const lead = system.find((role: { code: string }) => role.code === 'eltd:department-lead');
+    const mentor = system.find((role: { code: string }) => role.code === 'eltd:mentor');
+    const learner = system.find((role: { code: string }) => role.code === 'eltd:employee');
+    const hr = system.find((role: { code: string }) => role.code === 'eltd:training-hr');
+    expect(learner.permissionCodes).toEqual([]);
+    expect(mentor.permissionCodes).toEqual(['practice:review', 'workspace:admin']);
+    expect(hr.permissionCodes).toEqual([
+      'analytics:export', 'analytics:read', 'employee:read', 'job:read', 'org:read', 'resource:read',
+      'training:plan:cancel', 'training:plan:close', 'training:plan:create', 'training:plan:publish',
+      'training:plan:reassign-mentor', 'training:profile:read', 'training:template:read', 'workspace:admin',
+    ]);
+    await post('/system/roles').send({
+      code: 'mixed-domain', name: '混合共享与部门角色', permissionCodes: ['resource:course:manage', 'employee:read'],
+    }).expect(422);
+    await post('/system/roles').send({
+      code: 'content-publishing', name: '共享课程发布', permissionCodes: ['resource:course:publish', 'resource:read'],
+    }).expect(201);
+    await post('/system/roles').send({
+      code: 'restricted-accounts', name: '管理员专属权限', permissionCodes: ['employee:bind'],
+    }).expect(403);
+    await patch('/system/roles/' + lead.id).send({ permissionCodes: [], status: 'INACTIVE' }).expect(403);
+    await post('/system/roles').send({ code: 'ELTD:MENTOR', name: '重复角色', permissionCodes: [] }).expect(409);
+    const custom = (await post('/system/roles')
+      .send({ code: 'training-record-reader', name: '自定义记录员', permissionCodes: ['employee:read'] }).expect(201)).body.data;
+    expect(custom.system).toBe(false);
+    await patch('/system/roles/' + custom.id).send({ name: '自定义资料员' }).expect(200);
+    await patch('/system/roles/' + custom.id, scoped).send({ permissionCodes: [] }).expect(403);
+    // 单人维护权限保留，批量导入和作业读取须再授予独立权限。
+    await get('/jobs/employee-import/template', scoped).expect(403);
+    await get('/jobs/employee-import', scoped).expect(403);
+    await get('/jobs/employee-import/template').expect(200);
+
+    const username = 'multi-dept-role-staff';
+    const id = await account(username);
+    const target = '/system/users/' + id + '/role-grants';
+    const { revision } = (await get(target).expect(200)).body.data;
+    const grants = [
+      { roleId: lead.id, scopes: [east, west].map((departmentId) => ({ scopeType: 'DEPARTMENT', departmentId })) },
+      { roleId: mentor.id, scopes: [{ scopeType: 'DEPARTMENT', departmentId: west }] },
+    ];
+    await put(target).send({ revision, grants }).expect(200);
+    expect((await get(target).expect(200)).body.data.grants).toEqual(expect.arrayContaining([
+      expect.objectContaining({ roleId: lead.id, scopes: expect.arrayContaining(grants[0].scopes) }),
+      grants[1],
+    ]));
+    const token = bearer(await login(username).expect(200));
+    expect((await get('/auth/me', token).expect(200)).body.data).toMatchObject({
+      permissionCodes: ['analytics:read', 'employee:read', 'org:read', 'training:plan:approve', 'training:profile:read', 'workspace:admin', 'practice:review'],
+      globalPermissionCodes: [],
+    });
+    await post('/system/roles', token).send({ code: 'new-role', name: '越权角色', permissionCodes: [] }).expect(403);
   });
 
   it('keeps privileged account status outside a department manager’s permissions', async () => {

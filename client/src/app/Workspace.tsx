@@ -16,7 +16,9 @@ export function Workspace({ title, learning = false, review = false, workbench =
   title: string; learning?: boolean; review?: boolean; workbench?: boolean; plans?: boolean; analytics?: boolean; mentors?: boolean;
   jobs?: 'publish' | 'import' | 'export';
 }) {
-  const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, { refetchOnMountOrArgChange: true });
+  const { data: user, error, isFetching, refetch } = useGetCurrentUserQuery(undefined, {
+    refetchOnMountOrArgChange: true, refetchOnFocus: true, refetchOnReconnect: true,
+  });
   const [logout, logoutState] = useLogoutMutation();
   const dispatch = useDispatch();
   const navigate = useNavigate();
@@ -26,16 +28,17 @@ export function Workspace({ title, learning = false, review = false, workbench =
     isDirty: () => draftChanged.current,
     setDirty: (value: boolean) => { draftChanged.current = value; },
   }), []);
-  const [confirmLogout, setConfirmLogout] = useState(false);
+  const [confirmLogout, setConfirmLogout] = useState<{ unsavedDraft: boolean } | null>(null);
 
   if (isFetching && !user) return <Spin />;
   if (error && 'status' in error && error.status === 401) return <Navigate to="/login" replace />;
   if (error || !user) {
     return <Alert type="error" showIcon title="无法读取登录状态" action={<Button onClick={refetch}>重试</Button>} />;
   }
-  const canExport = user.permissionCodes.includes('analytics:read') && user.permissionCodes.includes('analytics:export');
-  const canImport = user.permissionCodes.includes('employee:manage');
-  const canPublish = user.permissionCodes.includes('training:plan:create');
+  const canReadJobs = user.permissionCodes.includes('job:read');
+  const canExport = canReadJobs && user.permissionCodes.includes('analytics:read') && user.permissionCodes.includes('analytics:export');
+  const canImport = canReadJobs && user.permissionCodes.includes('employee:manage') && user.permissionCodes.includes('employee:import');
+  const canPublish = canReadJobs && user.permissionCodes.includes('training:plan:create');
   // 每类工作台使用自己的业务权限，部门角色也能进入授权页面。
   const allowed = review ? user.permissionCodes.includes('practice:review') : learning ? Boolean(user.employeeId) :
     workbench ? canUseWorkbench(user) : plans ? canUsePlans(user) :
@@ -52,7 +55,7 @@ export function Workspace({ title, learning = false, review = false, workbench =
     { label: '培训管理', items: [
       { text: '培训计划', href: '/admin/plans', icon: CalendarOutlined, visible: canUsePlans(user) },
       { text: '培养模板', href: '/admin/templates', icon: SolutionOutlined,
-        visible: manage && user.globalPermissionCodes.includes('training:template:read') },
+        visible: manage && user.permissionCodes.includes('training:template:read') },
       { text: '课程管理', href: '/admin/resources/courses', icon: BookOutlined, visible: resources },
       { text: '课程分类', href: '/admin/resources/categories', icon: FolderOpenOutlined, visible: resources },
       { text: '导师审核', href: '/admin/reviews', icon: FileDoneOutlined, visible: user.permissionCodes.includes('practice:review') },
@@ -85,7 +88,6 @@ export function Workspace({ title, learning = false, review = false, workbench =
 
   const signOut = async () => {
     const result = await logout();
-    setConfirmLogout(false);
     if ('error' in result) return;
     returnToLogin();
   };
@@ -119,8 +121,8 @@ export function Workspace({ title, learning = false, review = false, workbench =
             <PersonalAccount user={user} hasUnsavedDraft={draftState.isDirty} disabled={logoutState.isLoading}
               onPasswordChanged={() => returnToLogin(true)} />
             <Button type="text" icon={<LogoutOutlined aria-hidden="true" />} loading={logoutState.isLoading} onClick={() => {
-              if (draftChanged.current) setConfirmLogout(true);
-              else void signOut();
+              logoutState.reset();
+              setConfirmLogout({ unsavedDraft: draftChanged.current });
             }}>退出登录</Button>
           </Space>
         </Layout.Header>
@@ -133,13 +135,20 @@ export function Workspace({ title, learning = false, review = false, workbench =
               {canExport && <Link to="/admin/jobs/exports" aria-current={jobs === 'export' ? 'page' : undefined}>结果导出</Link>}
             </Space>
           </nav>}
-          {logoutState.isError && <Alert type="error" showIcon title="退出失败，请重试" />}
-          {allowed ? <WorkspaceDraftContext.Provider value={draftState}><Outlet /></WorkspaceDraftContext.Provider>
+          {allowed ? <WorkspaceDraftContext.Provider key={user.authorizationVersion ?? user.id} value={draftState}><Outlet /></WorkspaceDraftContext.Provider>
             : <Alert type="warning" showIcon title="没有此工作台的访问权限" />}
-          <Modal open={confirmLogout} title="退出前有未保存的草稿" okText="放弃修改并退出" cancelText="继续编辑"
+          <Modal open={confirmLogout !== null} title="确认退出登录？"
+            okText={confirmLogout?.unsavedDraft ? '放弃修改并退出' : '确认退出'} cancelText="取消"
             okButtonProps={{ danger: true }} onOk={signOut} confirmLoading={logoutState.isLoading}
-            onCancel={() => { if (!logoutState.isLoading) setConfirmLogout(false); }}>
-            <Typography.Text>退出后，当前表单中未保存的内容将丢失。</Typography.Text>
+            cancelButtonProps={{ disabled: logoutState.isLoading }} closable={!logoutState.isLoading}
+            keyboard={!logoutState.isLoading} mask={{ closable: false }}
+            onCancel={() => { if (!logoutState.isLoading) setConfirmLogout(null); }}>
+            <Space orientation="vertical">
+              <Typography.Text>{confirmLogout?.unsavedDraft
+                ? '退出后，当前表单中未保存的内容将丢失。'
+                : '退出后需要重新登录才能继续使用工作台。'}</Typography.Text>
+              {logoutState.isError && <Alert type="error" showIcon title="退出失败，请重试" />}
+            </Space>
           </Modal>
         </Layout.Content>
       </Layout>

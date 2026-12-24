@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Button, Card, Form, Input, Select, Space, Spin, Table } from 'antd';
+import { Alert, Button, Card, Form, Input, Select, Space, Spin, Table } from 'antd';
 import {
   useDepartmentTreeQuery, usePermissionsQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery,
   useSaveRoleMutation, useSaveSystemUserMutation, useSystemUsersQuery,
@@ -13,6 +13,21 @@ const scopeOptions = [
   { value: 'DEPARTMENT', label: '指定部门' },
   { value: 'DEPARTMENT_TREE', label: '部门及下级' },
 ];
+const systemRoleCodes = new Set(['admin', 'eltd:training-hr', 'eltd:department-lead', 'eltd:mentor', 'eltd:employee']);
+const isSystemRole = (role: Role) => role.system || systemRoleCodes.has(role.code.toLowerCase());
+const adminPermissions = new Set(['employee:bind', 'analytics:export:manage']);
+const permissionDependencies: Record<string, string[]> = {
+  'resource:category:manage': ['resource:read'],
+  'resource:course:manage': ['resource:read'],
+  'resource:course:publish': ['resource:read'],
+  'training:template:manage': ['training:template:read', 'resource:read'],
+  'training:template:publish': ['training:template:read', 'resource:read'],
+  'training:plan:create': ['org:read', 'employee:read'],
+  'training:plan:direct-publish': ['training:plan:create', 'employee:read', 'resource:read'],
+  'training:profile:read': ['employee:read'],
+  'analytics:export': ['analytics:read', 'job:read'],
+  'employee:import': ['employee:manage', 'job:read'],
+};
 
 function GrantsEditor({ user, close }: { user: SystemUser; close: () => void }) {
   const { currentData, isFetching, error } = useRoleGrantsQuery(user.id, { refetchOnMountOrArgChange: true });
@@ -133,10 +148,15 @@ export function Roles() {
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
         onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
       columns={[
-        { title: '编码', dataIndex: 'code' }, { title: '角色', dataIndex: 'name' },
-        { title: '状态', dataIndex: 'status', render: statusLabel },
-        { title: '权限', dataIndex: 'permissionCodes', render: (codes: string[]) => codes.map((code) => permissionNames.get(code) ?? code).join('、') },
-        { title: '操作', render: (_, row) => row.code !== 'admin' && <Button type="link" onClick={() => setEditing(row)}>编辑</Button> },
+        { title: '编码', dataIndex: 'code', width: 200 }, { title: '角色', dataIndex: 'name', width: 160 },
+        { title: '类型', width: 100, render: (_, row) => isSystemRole(row) ? '系统角色' : '自定义角色' },
+        { title: '状态', dataIndex: 'status', width: 80, render: statusLabel },
+        { title: '权限', render: (_, row) => {
+          const labels = row.permissionCodes.map((code) => permissionNames.get(code) ?? code);
+          if (row.code === 'eltd:employee') labels.push('绑定员工后可查看本人培训、完成学习、提交实践和查看本人档案');
+          return labels.join('、') || '—';
+        } },
+        { title: '操作', width: 80, render: (_, row) => !isSystemRole(row) && <Button type="link" onClick={() => setEditing(row)}>编辑</Button> },
       ]} />
     {editing && <Editor<Role> title={current ? '编辑角色' : '新增角色'} initial={current ?? { permissionCodes: [] }}
       close={() => setEditing(undefined)} disabled={!permissions} save={(value) => save({ ...value, id: current?.id }).unwrap()}
@@ -150,7 +170,16 @@ export function Roles() {
       <Form.Item name="name" label="角色名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Form.Item name="permissionCodes" label="权限">
         <Select mode="multiple" loading={permissionsLoading} optionFilterProp="label"
-          options={permissions?.map(({ code, name }) => ({ value: code, label: name }))} />
+          options={permissions?.filter(({ code }) => !adminPermissions.has(code)).map(({ code, name }) => ({ value: code, label: name }))} />
+      </Form.Item>
+      <Form.Item noStyle shouldUpdate={(previous, next) => previous.permissionCodes !== next.permissionCodes}>
+        {({ getFieldValue }) => {
+          const selected: string[] = getFieldValue('permissionCodes') ?? [];
+          const missing = [...new Set(selected.flatMap((code) => permissionDependencies[code] ?? []))]
+            .filter((code) => !selected.includes(code));
+          return missing.length > 0 && <Alert type="info" showIcon title="所选功能需要配套权限"
+            description={`请核对账号的其他角色是否已在同一业务范围授予：${missing.map((code) => permissionNames.get(code) ?? code).join('、')}。`} />;
+        }}
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
     </Editor>}

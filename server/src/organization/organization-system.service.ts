@@ -5,12 +5,22 @@ import { apiError } from '../auth/auth.errors';
 import { recordAudit } from '../common/audit';
 import { ListFilter, OrganizationAccess, conflict, forbidden, isBootstrapAdmin, notFound, revokeAccountSessions, unique, validate } from './organization-access';
 import { AuditListDto, CreateRoleDto, CreateUserDto, ListDto, RoleGrantsDto, ScopeDto, Status, UpdateRoleDto, UpdateUserDto } from './organization.dto';
+import { isSystemRole } from './system-roles';
 
 type SystemUser = { id: string; username: string; displayName: string; status: Status };
 type Role = { id: string; code: string; name: string; status: Status };
 type Permission = { id: string; code: string; name: string };
 const userFields = 'id, username, display_name AS displayName, status';
 const roleFields = 'id, code, name, status';
+const sharedWrites = ['resource:category:manage', 'resource:course:manage', 'resource:course:publish',
+  'training:template:manage', 'training:template:publish'];
+const sharedRolePermissions = new Set([...sharedWrites, 'workspace:admin', 'resource:read', 'training:template:read']);
+
+function validateSharedRole(permissions: string[]) {
+  if (permissions.some((code) => sharedWrites.includes(code))) {
+    validate(permissions.every((code) => sharedRolePermissions.has(code)), '共享课程与模板维护权限须放在独立角色中');
+  }
+}
 
 @Injectable()
 export class OrganizationSystemService {
@@ -66,7 +76,9 @@ export class OrganizationSystemService {
     await access.requireAll('system:roles');
     const results = await new ListFilter(query, ['code', 'name']).page<Role>(access.tx, roleFields, 'roles', 'code', query);
     const byRole = await this.rolePermissions(access.tx, results.items.map(({ id }) => id));
-    return { ...results, items: results.items.map((role) => ({ ...role, permissionCodes: byRole.get(role.id) ?? [] })) };
+    return { ...results, items: results.items.map((role) => ({
+      ...role, system: isSystemRole(role.code), permissionCodes: byRole.get(role.id) ?? [],
+    })) };
   }
 
   async permissions(access: OrganizationAccess) {
@@ -77,19 +89,20 @@ export class OrganizationSystemService {
   async createRole(access: OrganizationAccess, dto: CreateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     const { code, name, permissionCodes } = dto;
+    if (isSystemRole(code)) conflict('该编码保留给系统预置角色');
     const permissionIds = await this.resolvePermissions(access, permissionCodes);
     const id = randomUUID();
     await unique(() => access.tx.query('INSERT INTO roles (id, code, name) VALUES (?, ?, ?)', [id, code, name]), '角色编码已存在');
     await this.replacePermissions(access.tx, id, permissionIds);
     await recordAudit(access, requestId, 'CREATE_ROLE', 'ROLE', id, { permissionCodes });
-    return { id, code, name, status: 'ACTIVE' as const, permissionCodes };
+    return { id, code, name, status: 'ACTIVE' as const, system: false, permissionCodes };
   }
 
   async updateRole(access: OrganizationAccess, id: string, dto: UpdateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     validate(dto.name !== undefined || dto.status !== undefined || dto.permissionCodes !== undefined, '至少提供一个修改字段');
     const role = await this.findRole(access.tx, id);
-    if (role.code === 'admin') forbidden();
+    if (isSystemRole(role.code)) forbidden();
     const currentPermissions = (await this.rolePermissions(access.tx, [id])).get(id) ?? [];
     await access.requireDelegable(currentPermissions);
     if (dto.permissionCodes) {
@@ -102,7 +115,7 @@ export class OrganizationSystemService {
       fromStatus: role.status, toStatus: updated.status,
       beforePermissionCodes: currentPermissions, afterPermissionCodes: dto.permissionCodes ?? currentPermissions,
     });
-    return { ...updated, permissionCodes: dto.permissionCodes ?? currentPermissions };
+    return { ...updated, system: false, permissionCodes: dto.permissionCodes ?? currentPermissions };
   }
 
   async grants(access: OrganizationAccess, id: string) {
@@ -138,7 +151,9 @@ export class OrganizationSystemService {
       const role = await this.findRole(access.tx, roleId);
       if (role.code === 'admin') forbidden();
       if (role.status !== 'ACTIVE') conflict('只能授予在用角色');
-      await access.requireDelegable(permissions.get(roleId) ?? []);
+      const roleCodes = permissions.get(roleId) ?? [];
+      await access.requireDelegable(roleCodes);
+      if (scopes.some(({ scopeType }) => scopeType === 'ALL')) validateSharedRole(roleCodes);
       const keys = new Set<string>();
       for (const scope of scopes) {
         validate((scope.scopeType === 'ALL') === (scope.departmentId === null), '范围类型与部门不匹配');
@@ -181,6 +196,8 @@ export class OrganizationSystemService {
   }
 
   private async resolvePermissions(access: OrganizationAccess, codes: string[]) {
+    if (codes.some((code) => ['employee:bind', 'analytics:export:manage'].includes(code))) forbidden();
+    validateSharedRole(codes);
     await access.requireDelegable(codes);
     if (!codes.length) return [];
     const rows: Permission[] = await access.tx.query('SELECT id, code, name FROM permissions WHERE code IN (?)', [codes]);

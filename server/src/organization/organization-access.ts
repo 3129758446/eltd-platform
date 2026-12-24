@@ -13,6 +13,7 @@ export interface Department {
 }
 
 export const departmentSql = 'SELECT id, parent_id AS parentId, name, status FROM departments';
+export const jobReadPermission = 'job:read';
 
 export function forbidden(): never {
   throw apiError(403, 'FORBIDDEN', '没有该操作或数据范围的权限');
@@ -101,6 +102,13 @@ export class OrganizationAccess {
     return rows.map(({ code }) => code);
   }
 
+  async hasSystemAdmin() {
+    const [row] = await this.tx.query(`SELECT ur.id FROM user_roles ur JOIN roles r ON r.id=ur.role_id
+      JOIN role_scopes s ON s.user_role_id=ur.id AND s.scope_type='ALL'
+      WHERE ur.user_id=? AND r.code='admin' AND r.status='ACTIVE' LIMIT 1`, [this.actorId]);
+    return Boolean(row);
+  }
+
   async requireDelegable(permissionCodes: string[]) {
     for (const permission of new Set(permissionCodes)) await this.requireAll(permission);
   }
@@ -116,6 +124,11 @@ export class OrganizationAccess {
     const scope = await this.departmentScope(permission, tree);
     if (scope === undefined) forbidden();
     return scope;
+  }
+
+  async sharedDepartments(first: string, second: string) {
+    const [left, right] = await Promise.all([this.departments(first), this.departments(second)]);
+    return left === null ? right : right === null ? left : new Set([...left].filter((id) => right.has(id)));
   }
 
   async departmentScope(permission: string, tree?: Department[]) {

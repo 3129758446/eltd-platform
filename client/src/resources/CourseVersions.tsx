@@ -175,7 +175,9 @@ export function CourseVersionPage({ editable, publisher }: { editable: boolean; 
   return <CourseVersionDetail key={versionId} courseId={courseId} versionId={versionId} editable={editable} publisher={publisher} />;
 }
 
-function PublishedVersion({ version, publisher, reload }: { version: CourseVersion; publisher: boolean; reload: () => Promise<CourseVersion> }) {
+function PublishedVersion({ version, publisher, eligible, reload }: {
+  version: CourseVersion; publisher: boolean; eligible: boolean; reload: () => Promise<CourseVersion>;
+}) {
   const [change, changing] = useChangeCoursePublicationMutation();
   const [editing, setEditing] = useState<number>();
   const [reloadError, setReloadError] = useState<unknown>();
@@ -188,6 +190,14 @@ function PublishedVersion({ version, publisher, reload }: { version: CourseVersi
     }
   };
   return <Space orientation="vertical" style={{ width: '100%' }}>
+    {publisher && version.status === 'DRAFT' && <Popconfirm title="发布此版本？"
+      description="发布后正文和附件将只读。" onConfirm={async () => {
+        const result = await change({ action: 'publish', id: version.id, courseId: version.courseId, revision: version.revision });
+        if (!result.error) await refresh();
+      }}>
+      <Button type="primary" loading={changing.isLoading} disabled={!eligible || !version.content.trim()}>发布版本</Button>
+    </Popconfirm>}
+    {version.status === 'DRAFT' && <QueryError error={changing.error} />}
     {version.publishedAt && <Typography.Text>发布时间 {new Date(version.publishedAt).toLocaleString('zh-CN')}</Typography.Text>}
     {version.unpublishedAt && <Typography.Text>下架时间 {new Date(version.unpublishedAt).toLocaleString('zh-CN')}</Typography.Text>}
     {publisher && version.status === 'PUBLISHED' && <Space wrap>
@@ -233,7 +243,7 @@ function CourseVersionDetail({ courseId, versionId, editable, publisher }: {
   const { currentData: categories } = useCategoryOptionsQuery(undefined, { skip: !checkEligibility });
   const eligible = course?.status === 'ACTIVE' && categories?.some(({ id, status }) => id === course.categoryId && status === 'ACTIVE');
   const unavailable = error && 'status' in error && [401, 403, 404].includes(Number(error.status));
-  const cannotReadDraft = version?.status === 'DRAFT' && !editable;
+  const cannotReadDraft = version?.status === 'DRAFT' && !editable && !publisher;
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Link to={versionPath(courseId)}>返回版本列表</Link>
     {!authorized && !error && <Spin />}
@@ -244,7 +254,8 @@ function CourseVersionDetail({ courseId, versionId, editable, publisher }: {
       <Typography.Text>{statusLabels[version.status]}</Typography.Text>
       {editable && version.status === 'DRAFT'
         ? <DraftEditor key={version.id} version={version} reload={() => load(versionId).unwrap()} publisher={publisher} eligible={Boolean(eligible)} />
-        : <PublishedVersion key={version.id} version={version} publisher={publisher} reload={() => load(versionId).unwrap()} />}
+        : <PublishedVersion key={version.id} version={version} publisher={publisher} eligible={Boolean(eligible)}
+          reload={() => load(versionId).unwrap()} />}
     </>)}
   </Space>;
 }

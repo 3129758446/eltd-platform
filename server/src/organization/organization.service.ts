@@ -176,6 +176,7 @@ export class OrganizationService {
   }
 
   async bind(access: OrganizationAccess, id: string, userId: string | null, requestId: string) {
+    if (!await access.hasSystemAdmin()) forbidden();
     await access.requireAll('employee:bind');
     await access.requireAll('employee:manage');
     const employee = await this.findEmployee(access.tx, id);
