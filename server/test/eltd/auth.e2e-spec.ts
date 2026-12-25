@@ -51,7 +51,11 @@ describe('ELTD M1.1 authentication with MySQL', () => {
       [[[employeeId, 'AUTH-001', '测试人员', department, position, userId],
         [randomUUID(), 'AUTH-002', '其他人员', department, position, otherId]]]);
     await db.query('INSERT INTO roles (id, code, name) VALUES (?,?,?)', [roleId, 'auth-fixture', '认证测试角色']);
-    await db.query('INSERT INTO user_roles (id, user_id, role_id) VALUES (?,?,?)', [randomUUID(), userId, roleId]);
+    const grantId = randomUUID();
+    await db.query('INSERT INTO user_roles (id, user_id, role_id) VALUES ?',
+      [[[grantId, userId, roleId], [randomUUID(), otherId, roleId]]]);
+    // 只有第一个账号领到有效范围，第二个账号用来验证无范围授权不会出现在会话中。
+    await db.query("INSERT INTO role_scopes (id, user_role_id, scope_type) VALUES (?,?,'ALL')", [randomUUID(), grantId]);
     await db.query("INSERT INTO role_permissions (role_id, permission_id) SELECT ?,id FROM permissions WHERE code='workspace:admin'", [roleId]);
     const module = await Test.createTestingModule({ imports: [EltdModule] })
       .overrideProvider(DataSource).useValue(db)
@@ -90,7 +94,7 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     expect(firstCookie(session)).toContain('Path=/api/v1/auth');
     expect(session.body.data).not.toHaveProperty('refreshToken');
     expect(session.body.data.user).toMatchObject({ username: 'AUTH-001', employeeId,
-      roleCodes: ['auth-fixture'], permissionCodes: ['workspace:admin'] });
+      roleCodes: ['auth-fixture'], permissionCodes: ['workspace:admin'], globalPermissionCodes: ['workspace:admin'] });
     await http().get(`${authPath}/me`).expect(401);
     await http().get(`${authPath}/me`).set('Authorization', bearer(session)).expect(200);
   });
@@ -110,6 +114,7 @@ describe('ELTD M1.1 authentication with MySQL', () => {
   it('rejects refresh and logout for a cookie belonging to a different expected account', async () => {
     const other = await http().post(authPath + '/login').set('Origin', origin)
       .send({ username: 'AUTH-002', password }).expect(200);
+    expect(other.body.data.user).toMatchObject({ roleCodes: [], permissionCodes: [], globalPermissionCodes: [] });
     for (const operation of ['refresh', 'logout']) {
       await http().post(`${authPath}/${operation}`).set('Origin', origin).set('Cookie', cookie(other))
         .set('X-ELTD-Account', userId).expect(401)

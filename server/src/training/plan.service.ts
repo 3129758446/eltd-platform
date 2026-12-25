@@ -168,7 +168,7 @@ export class PlanService {
   }
 
   async create(access: OrganizationAccess, dto: PlanCreateDto) {
-    await access.scopes(manage);
+    await access.requirePermission(manage);
     const id = randomUUID();
     const config = dto.mode === 'QUICK' ? { selection: null, courseVersionIds: [] } : { selection: null, reviewGraceDays: null };
     await access.tx.query('INSERT INTO training_plans (id,name,mode,draft_config,created_by,owner_id) VALUES (?,?,?,?,?,?)',
@@ -216,7 +216,7 @@ export class PlanService {
         '快速培训草稿须填写课程版本列表');
       config.courseVersionIds = courseVersionIds;
       if (courseVersionIds.length) {
-        await access.scopes('resource:read');
+        await access.requirePermission('resource:read');
         const [row] = await access.tx.query('SELECT COUNT(*) AS total FROM course_versions WHERE id IN (?) AND status <> ?', [courseVersionIds, 'DRAFT']);
         validate(Number(row.total) === courseVersionIds.length, '部分课程版本不存在或尚未发布');
       }
@@ -225,7 +225,7 @@ export class PlanService {
         && mentorId !== undefined && reviewGraceDays !== undefined, '阶段培养草稿须填写模板、审批人、导师和审核宽限期');
       config.reviewGraceDays = reviewGraceDays;
       if (templateVersionId) {
-        await access.scopes('training:template:read');
+        await access.requirePermission('training:template:read');
         const [version] = await access.tx.query(`SELECT v.id FROM template_versions v JOIN templates t ON t.id = v.template_id
           WHERE v.id = ? AND v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE'`, [templateVersionId]);
         validate(version, '模板版本不存在或尚未发布');
@@ -301,7 +301,7 @@ export class PlanService {
   async definitions(access: OrganizationAccess, id: string, query: PlanEmployeeOptionsDto) {
     const plan = await this.ownedPlan(access, id, await access.departments(manage));
     if (plan.mode === 'QUICK') return this.courseOptions(access, query);
-    await access.scopes('training:template:read');
+    await access.requirePermission('training:template:read');
     const filter = new ListFilter(query, ['v.name_snapshot']);
     filter.add(`v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE' AND t.status = 'ACTIVE'
       AND NOT EXISTS (SELECT 1 FROM template_stages s JOIN template_tasks k ON k.stage_id = s.id
@@ -313,13 +313,13 @@ export class PlanService {
   }
 
   async quickCourseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
-    await access.scopes(manage);
-    await access.scopes(directPublishPermission);
+    await access.requirePermission(manage);
+    await access.requirePermission(directPublishPermission);
     return this.courseOptions(access, query);
   }
 
   private async courseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     const filter = new ListFilter(query, ['cv.title']);
     filter.add(availableCourseVersion);
     return filter.page<{ id: string; title: string; versionNo: number }>(access.tx,
@@ -374,7 +374,7 @@ export class PlanService {
     validate(plan.mode === 'PHASED', '仅阶段培养可提交审批');
     validate(plan.startAt && plan.dueAt && plan.approverId && plan.templateVersionId && plan.config.selection, '请完成计划时间、名单、模板和审批人配置');
     if (plan.approverId === access.actorId) forbidden();
-    await access.scopes('training:template:read');
+    await access.requirePermission('training:template:read');
     const members = await this.verifyPreview(access, plan, dto.previewId, plan.config.selection);
     const [definition] = await access.tx.query(`SELECT v.id, t.status FROM template_versions v JOIN templates t ON t.id = v.template_id
       WHERE v.id = ? AND v.status = 'PUBLISHED' AND t.visibility = 'REUSABLE' FOR UPDATE`, [plan.templateVersionId]);
@@ -856,7 +856,7 @@ export class PlanService {
     let count: number;
     if (direct) {
       validate(plan.config.selection && plan.config.courseVersionIds?.length, '请配置课程版本与参与员工');
-      await access.scopes('resource:read');
+      await access.requirePermission('resource:read');
       const members = await this.verifyPreview(access, plan, previewId, plan.config.selection);
       templateVersionId = await this.privateDefinition(access, plan, plan.config.courseVersionIds);
       await access.tx.query(`INSERT INTO plan_members

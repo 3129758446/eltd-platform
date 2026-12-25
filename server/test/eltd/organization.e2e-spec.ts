@@ -6,6 +6,7 @@ import mysql from 'mysql2/promise';
 import request from 'supertest';
 import { DataSource } from 'typeorm';
 import { ELTD_AUTH_CONFIG } from '../../src/auth/auth.config';
+import { EltdAuthService } from '../../src/auth/auth.service';
 import { hashPassword } from '../../src/auth/password';
 import { createEltdDataSource } from '../../src/database/config';
 import { CreateEltdAuth1797501000000 } from '../../src/database/migrations/1797501000000-create-eltd-auth';
@@ -398,5 +399,43 @@ describe('ELTD M1.2 organization with MySQL', () => {
     const [{ same }] = await db!.query(`SELECT u.password_hash = a.password_hash AS same
       FROM users u JOIN users a ON a.username = 'administrator' WHERE u.id = ?`, [existing.userId]);
     expect(Number(same)).toBe(1);
+  });
+  it('lets scoped HR read the whole directory while training selection and writes remain restricted', async () => {
+    const account = await createEmployee('HR-ORG-READ', west, '组织只读 HR');
+    const [role] = await db!.query("SELECT id FROM roles WHERE code = 'eltd:training-hr'");
+    const { id: roleManagerId } = (await post('/system/roles').send({
+      code: 'hr-test-role-manager', name: '角色配置测试', permissionCodes: ['system:roles'],
+    }).expect(201)).body.data;
+    const grantsPath = `/system/users/${account.userId}/role-grants`;
+    const { revision } = (await get(grantsPath).expect(200)).body.data;
+    await put(grantsPath).send({ revision, grants: [
+      { roleId: role.id, scopes: [{ scopeType: 'DEPARTMENT_TREE', departmentId: east }] },
+      { roleId: roleManagerId, scopes: [{ scopeType: 'ALL', departmentId: null }] },
+    ] }).expect(200);
+    const { accessToken } = await app!.get(EltdAuthService).login('HR-ORG-READ', 'HR-ORG-READ');
+    const token = `Bearer ${accessToken}`;
+    await get('/auth/me', token).expect(200).expect(({ body }) => {
+      expect(body.data.globalPermissionCodes).toEqual(expect.arrayContaining(['org:read', 'employee:read']));
+      expect(body.data.globalPermissionCodes).not.toContain('training:plan:create');
+    });
+    await get('/departments/tree', token).expect(200).expect(({ body }) =>
+      expect(body.data.map(({ id }: { id: string }) => id)).toEqual(expect.arrayContaining([east, west])));
+    await get('/positions', token).expect(200).expect(({ body }) =>
+      expect(body.data.items).toContainEqual(expect.objectContaining({ id: position })));
+    await get('/employees', token).expect(200).expect(({ body }) => {
+      expect(body.data.items).toContainEqual(expect.objectContaining({ id: eastEmployee }));
+      expect(body.data.items).toContainEqual(expect.objectContaining({ id: westEmployee }));
+    });
+    await get(`/employees/${eastEmployee}`, token).expect(200);
+    await get(`/employees/${westEmployee}`, token).expect(200);
+    await get(`/employees/${westEmployee}/training-profile`, token).expect(403);
+    await get('/training-plans/employee-options', token).query({ deptId: west }).expect(200)
+      .expect(({ body }) => expect(body.data.total).toBe(0));
+    await patch(`/departments/${east}`, token).send({ name: '无维护权' }).expect(403);
+    await patch(`/positions/${position}`, token).send({ name: '无维护权' }).expect(403);
+    await patch(`/employees/${eastEmployee}`, token).send({ displayName: '无维护权' }).expect(403);
+    await post('/system/roles', token).send({
+      code: 'hr-test-delegate', name: '转授组织读取', permissionCodes: ['org:read'],
+    }).expect(403);
   });
 });

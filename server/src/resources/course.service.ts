@@ -28,14 +28,14 @@ const versionDetail = versionFields + ', summary, content, estimated_minutes AS 
 @Injectable()
 export class EltdCourseService {
   async list(access: OrganizationAccess, query: CourseListDto) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     const filter = new ListFilter(query, ['title']);
     if (query.categoryId) filter.add('category_id = ?', query.categoryId);
     return filter.page<Course>(access.tx, courseFields, 'courses', 'title', query);
   }
 
   async get(access: OrganizationAccess, id: string) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     return this.findCourse(access, id);
   }
 
@@ -63,7 +63,7 @@ export class EltdCourseService {
   }
 
   async versions(access: OrganizationAccess, courseId: string, query: PageDto) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     await this.findCourse(access, courseId);
     const filter = new ListFilter(query, []);
     filter.add('course_id = ?', courseId);
@@ -74,7 +74,7 @@ export class EltdCourseService {
   }
 
   async version(access: OrganizationAccess, id: string) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     const version = await this.findVersion(access, id);
     if ((version.status === 'DRAFT' || version.contentBlockedAt) && !await access.hasAll(managePermission) &&
       (version.contentBlockedAt || !await access.hasAll(publicationPermission))) forbidden();
@@ -122,7 +122,7 @@ export class EltdCourseService {
 
   // 版本发布前锁定当前草稿并核对 revision，避免保存与发布并发时发布了过期内容。
   async publish(access: OrganizationAccess, id: string, revision: number, requestId: string) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     await access.requireAll(publicationPermission);
     const current = await this.findVersion(access, id, { lock: true });
     this.requireRevision(current, revision);
@@ -136,7 +136,7 @@ export class EltdCourseService {
   }
 
   async unpublish(access: OrganizationAccess, id: string, dto: UnpublishCourseVersionDto, requestId: string) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     await access.requireAll(publicationPermission);
     const current = await this.findVersion(access, id, { lock: true });
     this.requireRevision(current, dto.revision);
@@ -178,7 +178,7 @@ export class EltdCourseService {
   }
 
   private async requireDraftAccess(access: OrganizationAccess) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     await access.requireAll(managePermission);
   }
 

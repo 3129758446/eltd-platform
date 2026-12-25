@@ -21,7 +21,7 @@ const publish = 'training:template:publish';
 @Injectable()
 export class TemplateService {
   async list(access: OrganizationAccess, query: TemplateListDto) {
-    await access.scopes(read);
+    await access.requirePermission(read);
     const filter = new ListFilter(query, ['name']);
     filter.add("visibility = 'REUSABLE'");
     if (!await this.canReadDraft(access)) {
@@ -68,7 +68,7 @@ export class TemplateService {
   }
 
   async history(access: OrganizationAccess, templateId: string, query: PageDto) {
-    await access.scopes(read);
+    await access.requirePermission(read);
     await this.getTemplate(access.tx, templateId);
     const filter = new ListFilter({}, []);
     filter.add('template_id = ?', templateId);
@@ -77,15 +77,15 @@ export class TemplateService {
   }
 
   async version(access: OrganizationAccess, id: string) {
-    await access.scopes(read);
+    await access.requirePermission(read);
     const version = await this.getVersion(access.tx, id);
     if (version.status !== 'PUBLISHED' && !await this.canReadDraft(access)) notFound();
     return { ...version, stages: await this.structure(access.tx, id) };
   }
 
   async choices(access: OrganizationAccess, query: TemplateCourseOptionsDto) {
-    await access.scopes(read);
-    await access.scopes('resource:read');
+    await access.requirePermission(read);
+    await access.requirePermission('resource:read');
     const page = query.page ?? 1;
     const pageSize = query.pageSize ?? 20;
     const where = `WHERE ${availableCourseVersion}${query.keyword ? ' AND LOCATE(?, cv.title) > 0' : ''}`;
@@ -100,7 +100,7 @@ export class TemplateService {
   }
 
   async positions(access: OrganizationAccess, query: PageDto) {
-    await access.scopes(read);
+    await access.requirePermission(read);
     return new ListFilter({}, []).page<{
       id: string; name: string; status: 'ACTIVE' | 'INACTIVE';
     }>(access.tx, 'id, name, status', 'positions', 'name', query);
@@ -168,8 +168,8 @@ export class TemplateService {
   }
 
   private async requireMutation(access: OrganizationAccess, permission: string) {
-    await access.scopes(read);
-    await access.scopes('resource:read');
+    await access.requirePermission(read);
+    await access.requirePermission('resource:read');
     await access.requireAll(permission);
   }
 

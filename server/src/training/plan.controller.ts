@@ -174,7 +174,7 @@ export class PlanController {
   @HttpCode(200)
   async batchRetry(@Headers('authorization') auth: string | undefined, @Headers('idempotency-key') key: string,
     @Body() dto: BatchRetryPublishDto) {
-    await this.work.run(auth, false, (access) => access.scopes('training:plan:create'));
+    await this.work.run(auth, false, (access) => access.requirePermission('training:plan:create'));
     validate(typeof key === 'string' && /^[!-~]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
     const items: ({ jobId: string; outcome: 'ACCEPTED' | 'REPLAYED'; attempt: number; status: string } |
       { jobId: string; outcome: 'REJECTED'; reason: string; message: string })[] = [];

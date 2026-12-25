@@ -116,7 +116,7 @@ export class OrganizationService {
   }
 
   async positions(access: OrganizationAccess, query: ListDto) {
-    await access.scopes('org:read');
+    await access.requirePermission('org:read');
     const page = await new ListFilter(query, ['code', 'name']).page<Position>(access.tx, 'id, code, name, status', 'positions', 'code', query);
     const scope = await access.departmentScope('employee:read');
     const counts = await this.activeEmployeeCounts(access.tx, 'position_id', scope, page.items.map(({ id }) => id));

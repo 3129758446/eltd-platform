@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { EntityManager } from 'typeorm';
 import { EltdDatabaseService } from '../database/eltd-database.service';
+import { effectiveScopeType, PermissionGrant } from '../organization/system-roles';
 import { ACCESS_TTL, ELTD_AUTH_CONFIG, EltdAuthConfig, REFRESH_TTL_MS } from './auth.config';
 import { apiError } from './auth.errors';
 import { adminIdentity, usableAccount } from './admin-identity';
@@ -218,12 +219,12 @@ export class EltdAuthService {
   }
 
   private async publicUser(tx: EntityManager, account: Account) {
-    const grants: { roleCode: string; permissionCode: string | null; scopeKey: string | null; scopeType: string | null }[] = await tx.query(
+    const grants: (PermissionGrant & { scopeKey: string })[] = await tx.query(
       `SELECT r.code AS roleCode,p.code AS permissionCode,s.scope_key AS scopeKey,s.scope_type AS scopeType
        FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
        LEFT JOIN role_permissions rp ON rp.role_id = r.id
        LEFT JOIN permissions p ON p.id = rp.permission_id
-       LEFT JOIN role_scopes s ON s.user_role_id = ur.id
+       JOIN role_scopes s ON s.user_role_id = ur.id
        WHERE ur.user_id = ? ORDER BY r.code,p.code,s.scope_key`,
       [account.id],
     );
@@ -234,16 +235,17 @@ export class EltdAuthService {
     // 部门树调整可能改变同一授权范围的有效成员，即使权限码没有变化。
     const departmentTree = grants.some(({ scopeType }) => scopeType === 'DEPARTMENT_TREE')
       ? await tx.query('SELECT id,parent_id AS parentId FROM departments ORDER BY id') : [];
+    const globalPermissionCodes = [...new Set(grants.flatMap((grant) =>
+      grant.permissionCode && effectiveScopeType(grant) === 'ALL' ? [grant.permissionCode] : []))];
     return {
       id: account.id,
       username: employee?.employeeNo ?? account.username,
       displayName: employee?.displayName ?? account.display_name,
       employeeId: employee?.id ?? null,
-      authorizationVersion: digest(JSON.stringify([account.id, account.authz_revision, employee, grants, departmentTree])),
+      authorizationVersion: digest(JSON.stringify([account.id, account.authz_revision, employee, grants, departmentTree, globalPermissionCodes])),
       roleCodes: [...new Set(grants.map(({ roleCode }) => roleCode))],
       permissionCodes: [...new Set(grants.flatMap(({ permissionCode }) => permissionCode ? [permissionCode] : []))],
-      globalPermissionCodes: [...new Set(grants.flatMap(({ permissionCode, scopeType }) =>
-        permissionCode && scopeType === 'ALL' ? [permissionCode] : []))],
+      globalPermissionCodes,
     };
   }
 }

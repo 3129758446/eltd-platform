@@ -169,7 +169,7 @@ export class EltdFileService {
   }
 
   private async hasResourceRead(access: OrganizationAccess) {
-    try { await access.scopes('resource:read'); return true; }
+    try { await access.requirePermission('resource:read'); return true; }
     catch (error) {
       if (error instanceof HttpException && error.getStatus() === 403) return false;
       throw error;

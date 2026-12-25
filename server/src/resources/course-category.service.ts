@@ -9,7 +9,7 @@ type Category = { id: string; name: string; status: Status };
 @Injectable()
 export class EltdCourseCategoryService {
   async list(access: OrganizationAccess, query: ListDto) {
-    await access.scopes('resource:read');
+    await access.requirePermission('resource:read');
     return new ListFilter(query, ['name']).page<Category>(access.tx, 'id, name, status', 'course_categories', 'name', query);
   }
 

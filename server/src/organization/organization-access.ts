@@ -4,7 +4,8 @@ import { adminIdentity } from '../auth/admin-identity';
 import { apiError } from '../auth/auth.errors';
 import { EltdAuthService } from '../auth/auth.service';
 import { EltdDatabaseService } from '../database/eltd-database.service';
-import { ListDto, ScopeDto, Status } from './organization.dto';
+import { ListDto, Status } from './organization.dto';
+import { effectiveScopeType, PermissionGrant } from './system-roles';
 
 export interface Department {
   id: string;
@@ -71,20 +72,18 @@ export function descendants(departments: Department[], root: string) {
 export class OrganizationAccess {
   constructor(readonly tx: EntityManager, readonly actorId: string) {}
 
-  private permissionScopes(permission: string): Promise<ScopeDto[]> {
+  private permissionGrants(permissions: string[]): Promise<(PermissionGrant & { permissionCode: string; departmentId: string | null })[]> {
     return this.tx.query(
-      `SELECT s.scope_type AS scopeType, s.department_id AS departmentId
+      `SELECT r.code AS roleCode, p.code AS permissionCode, s.scope_type AS scopeType, s.department_id AS departmentId
        FROM user_roles ur JOIN roles r ON r.id = ur.role_id AND r.status = 'ACTIVE'
        JOIN role_permissions rp ON rp.role_id = ur.role_id JOIN permissions p ON p.id = rp.permission_id
        JOIN role_scopes s ON s.user_role_id = ur.id
-       WHERE ur.user_id = ? AND p.code = ?`, [this.actorId, permission],
+       WHERE ur.user_id = ? AND p.code IN (?)`, [this.actorId, permissions],
     );
   }
 
-  async scopes(permission: string) {
-    const scopes = await this.permissionScopes(permission);
-    if (!scopes.length) forbidden();
-    return scopes;
+  async requirePermission(permission: string) {
+    if (!(await this.permissionGrants([permission])).length) forbidden();
   }
 
   async requireAll(permission: string) {
@@ -92,7 +91,7 @@ export class OrganizationAccess {
   }
 
   async hasAll(permission: string) {
-    return (await this.permissionScopes(permission)).some((scope) => scope.scopeType === 'ALL');
+    return (await this.permissionGrants([permission])).some((grant) => effectiveScopeType(grant) === 'ALL');
   }
 
   async userPermissions(userId: string) {
@@ -109,7 +108,11 @@ export class OrganizationAccess {
   }
 
   async requireDelegable(permissionCodes: string[]) {
-    for (const permission of new Set(permissionCodes)) await this.requireAll(permission);
+    if (!permissionCodes.length) return;
+    // 转授权仍须拥有显式的全组织授权。
+    const grants = await this.permissionGrants(permissionCodes);
+    const delegable = new Set(grants.filter(({ scopeType }) => scopeType === 'ALL').map(({ permissionCode }) => permissionCode));
+    if (permissionCodes.some((code) => !delegable.has(code))) forbidden();
   }
 
   async requireAccountControl(userId: string) {
@@ -131,12 +134,12 @@ export class OrganizationAccess {
   }
 
   async departmentScope(permission: string, tree?: Department[]) {
-    const scopes = await this.permissionScopes(permission);
-    if (!scopes.length) return undefined;
-    if (scopes.some((scope) => scope.scopeType === 'ALL')) return null;
+    const grants = await this.permissionGrants([permission]);
+    if (!grants.length) return undefined;
+    if (grants.some((grant) => effectiveScopeType(grant) === 'ALL')) return null;
     const departments: Department[] = tree ?? await this.tx.query(departmentSql);
     const ids = new Set<string>();
-    for (const { scopeType, departmentId } of scopes) {
+    for (const { scopeType, departmentId } of grants) {
       if (!departmentId) continue;
       if (scopeType === 'DEPARTMENT') ids.add(departmentId);
       else for (const id of descendants(departments, departmentId)) ids.add(id);
