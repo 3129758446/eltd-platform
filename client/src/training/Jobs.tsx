@@ -1,3 +1,4 @@
+import { timeLabel } from '../date-time';
 import { Alert, Button, Card, Descriptions, Pagination, Popconfirm, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -10,7 +11,6 @@ import { failureLabels, jobStatuses } from './publish-job-labels';
 const root = '/admin/jobs';
 const statusOptions = Object.entries(jobStatuses).map(([value, label]) => ({ value, label }));
 const itemOptions = [{ value: 'SUCCEEDED', label: '成功' }, { value: 'FAILED', label: '失败' }] as const;
-const date = (value: string | null) => value ? new Date(value).toLocaleString() : '—';
 const activeStatuses = ['QUEUED', 'RETRY_PENDING', 'RUNNING'];
 const progress = ({ successCount, expectedCount }: PublishJob) => `${successCount} / ${expectedCount ?? '—'} 人`;
 
@@ -77,7 +77,7 @@ function JobsList() {
         { title: '已下发', render: (_, job) => progress(job) },
         { title: '执行轮次', dataIndex: 'attempt' },
         { title: '失败原因', render: (_, job) => job.failureReason ? failureLabels[job.failureReason] ?? job.failureReason : '—' },
-        { title: '创建时间', render: (_, job) => date(job.createdAt) },
+        { title: '创建时间', render: (_, job) => timeLabel(job.createdAt) },
       ]} />
     <Pagination current={page} total={query.error ? 0 : query.currentData?.total ?? 0} pageSize={20} showSizeChanger={false}
       onChange={(next) => { setPage(next); setSelected({}); }} />
@@ -112,8 +112,8 @@ function JobDetails({ id }: { id: string }) {
         { key: 'attempt', label: '执行轮次', children: job.attempt },
         { key: 'success', label: '已下发', children: progress(job) },
         { key: 'failed', label: '失败人数', children: job.failedCount },
-        { key: 'start', label: '开始时间', children: date(job.startedAt) },
-        { key: 'finish', label: '结束时间', children: date(job.finishedAt) },
+        { key: 'start', label: '开始时间', children: timeLabel(job.startedAt) },
+        { key: 'finish', label: '结束时间', children: timeLabel(job.finishedAt) },
       ]} />
       {job.failureReason && <Alert showIcon type="error" title={failureLabels[job.failureReason] ?? job.failureReason} />}
       {job.allowedCommands.includes('RETRY') && <Popconfirm title="确认重试该作业？" onConfirm={async () => {
@@ -131,7 +131,7 @@ function JobDetails({ id }: { id: string }) {
               { title: '成员记录 ID', dataIndex: 'itemKey' },
               { title: '执行结果', render: (_, item) => item.status === 'SUCCEEDED' ? '成功' : '失败' },
               { title: '错误原因', render: (_, item) => item.errorCode ? failureLabels[item.errorCode] ?? item.errorCode : '—' },
-              { title: '更新时间', render: (_, item) => date(item.updatedAt) },
+              { title: '更新时间', render: (_, item) => timeLabel(item.updatedAt) },
             ]} />
           <Pagination current={page} total={items.error ? 0 : items.currentData?.total ?? 0} pageSize={20}
             showSizeChanger={false} onChange={setPage} />

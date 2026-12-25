@@ -6,7 +6,7 @@ export const statusLabel: Record<string, string> = {
   NOT_GRADUATED: '未结业', GRADUATED: '已结业', ACTIVE: '进行中', CLOSED: '已关闭',
 };
 
-export const timeLabel = (date: string) => new Date(date).toLocaleString();
+export { timeLabel } from '../date-time';
 
 // 按服务端时钟计算距离业务截止的时间，到期后重新读取可用操作和展示状态。
 export function useBoundary(data: { serverNow: string; nextBoundaryAt: string | null } | undefined, refetch: () => unknown) {

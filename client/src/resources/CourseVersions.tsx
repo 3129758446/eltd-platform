@@ -1,3 +1,4 @@
+import { timeLabel } from '../date-time';
 import { useContext, useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Space, Spin, Table, Typography } from 'antd';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -198,8 +199,8 @@ function PublishedVersion({ version, publisher, eligible, reload }: {
       <Button type="primary" loading={changing.isLoading} disabled={!eligible || !version.content.trim()}>发布版本</Button>
     </Popconfirm>}
     {version.status === 'DRAFT' && <QueryError error={changing.error} />}
-    {version.publishedAt && <Typography.Text>发布时间 {new Date(version.publishedAt).toLocaleString('zh-CN')}</Typography.Text>}
-    {version.unpublishedAt && <Typography.Text>下架时间 {new Date(version.unpublishedAt).toLocaleString('zh-CN')}</Typography.Text>}
+    {version.publishedAt && <Typography.Text>发布时间 {timeLabel(version.publishedAt)}</Typography.Text>}
+    {version.unpublishedAt && <Typography.Text>下架时间 {timeLabel(version.unpublishedAt)}</Typography.Text>}
     {publisher && version.status === 'PUBLISHED' && <Space wrap>
       <Button danger disabled={changing.isSuccess} onClick={() => setEditing(version.revision)}>下架版本</Button>
       {changing.error && <Button onClick={() => void refresh()}>刷新版本</Button>}

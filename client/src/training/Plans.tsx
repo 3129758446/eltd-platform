@@ -1,3 +1,4 @@
+import { timeLabel } from '../date-time';
 import { Alert, Button, Card, Form, Input, InputNumber, List, Modal, Pagination, Popconfirm, Select, Space, Spin, Table, Typography } from 'antd';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, useBlocker, useNavigate, useParams } from 'react-router-dom';
@@ -97,7 +98,13 @@ function inputDate(value: string | null) {
   if (!value) return undefined;
   const date = new Date(value);
   const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString();
-  return local.slice(0, 23);
+  return local.slice(0, 16);
+}
+
+function draftDate(value: string | undefined, current: string | null) {
+  if (!value) return null;
+  // 历史草稿可能保存了秒数。修改其他字段时保留原有的截止时刻。
+  return value === inputDate(current) ? current : new Date(value).toISOString();
 }
 
 type QuickFields = { name: string; startAt: string; dueAt: string; courseVersionIds: string[]; selection: PlanSelection };
@@ -172,13 +179,13 @@ function QuickCreatePlan() {
       <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Space wrap>
         <Form.Item name="startAt" label="开始时间（本地时间）" rules={[{ required: true }]}>
-          <Input type="datetime-local" step="0.001" />
+          <Input type="datetime-local" step={60} />
         </Form.Item>
         <Form.Item name="dueAt" label="培训截止时间（本地时间）" dependencies={['startAt']}
           rules={[{ required: true }, ({ getFieldValue }) => ({
             validator: (_, value) => !value || (Date.parse(value) > Date.parse(getFieldValue('startAt')) && Date.parse(value) > Date.now())
               ? Promise.resolve() : Promise.reject(new Error('截止时间须晚于开始时间和当前时间')),
-          })]}><Input type="datetime-local" step="0.001" /></Form.Item>
+          })]}><Input type="datetime-local" step={60} /></Form.Item>
       </Space>
       <Form.Item name="courseVersionIds" label="课程版本" rules={[{ type: 'array', required: true, min: 1, max: 10 }]}>
         <Select mode="multiple" maxCount={10} loading={courses.isFetching} placeholder="搜索并选择已发布课程"
@@ -209,7 +216,7 @@ function QuickCreatePlan() {
       }}>
       <PlanError error={publishing.error} />
       {selection && <>
-        <Typography.Text>名单有效至 {new Date(selection.expiresAt).toLocaleString()}</Typography.Text>
+        <Typography.Text>名单有效至 {timeLabel(selection.expiresAt)}</Typography.Text>
         <List size="small" dataSource={selection.sample} renderItem={(employee) => <List.Item>{employee.displayName}</List.Item>} />
         {selection.count > selection.sample.length && <Typography.Text type="secondary">
           此处列出前 {selection.sample.length} 人，下发以本次预览确认的名单为准。
@@ -312,8 +319,8 @@ function DraftEditor({ initial, reload, onTransition }: {
   };
   const saveDraft = async (values: DraftFields) => {
     const { selection, name, startAt, dueAt } = values;
-    const common = { name, revision: plan.revision, startAt: startAt ? new Date(startAt).toISOString() : null,
-      dueAt: dueAt ? new Date(dueAt).toISOString() : null,
+    const common = { name, revision: plan.revision, startAt: draftDate(startAt, plan.draft.startAt),
+      dueAt: draftDate(dueAt, plan.draft.dueAt),
       selection: selection ?? null };
     const draft = quick ? { ...common, courseVersionIds: values.courseVersionIds ?? [] } : { ...common,
       templateVersionId: values.templateVersionId ?? null, approverId: values.approverId ?? null,
@@ -337,8 +344,8 @@ function DraftEditor({ initial, reload, onTransition }: {
       onValuesChange={() => { markDirty(true); previewState.reset(); submitting.reset(); publishing.reset(); }} onFinish={saveDraft}>
       <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       <Space wrap>
-        <Form.Item name="startAt" label="开始时间（本地时间）"><Input type="datetime-local" step="0.001" /></Form.Item>
-        <Form.Item name="dueAt" label="培训截止时间（本地时间）"><Input type="datetime-local" step="0.001" /></Form.Item>
+        <Form.Item name="startAt" label="开始时间（本地时间）"><Input type="datetime-local" step={60} /></Form.Item>
+        <Form.Item name="dueAt" label="培训截止时间（本地时间）"><Input type="datetime-local" step={60} /></Form.Item>
       </Space>
       <Form.Item name={quick ? 'courseVersionIds' : 'templateVersionId'} label={quick ? '课程版本' : '培养模板版本'}>
         <Select mode={quick ? 'multiple' : undefined} maxCount={quick ? 10 : undefined} allowClear loading={definitions.isFetching}
@@ -386,7 +393,7 @@ function DraftEditor({ initial, reload, onTransition }: {
       </Space>
     </Form>
     {previewState.data && <Card title={`名单预览 · ${previewState.data.count} 人`}>
-      <Typography.Text>有效至 {new Date(previewState.data.expiresAt).toLocaleString()}</Typography.Text>
+      <Typography.Text>有效至 {timeLabel(previewState.data.expiresAt)}</Typography.Text>
       <List size="small" dataSource={previewState.data.sample} renderItem={(employee) => <List.Item>{employee.displayName}</List.Item>} />
       {plan.allowedCommands.includes('SUBMIT') && <Button type="primary" disabled={busy || dirty} loading={submitting.isLoading} onClick={async () => {
         if (!previewState.data) return;
@@ -432,7 +439,7 @@ function ApprovalList({ canCreate, canTransfer }: { canCreate: boolean; canTrans
       columns={[
         { title: '计划', render: (_, plan) => plan.status === 'DRAFT' ? plan.name : <Link to={root + '/' + plan.id}>{plan.name}</Link> },
         { title: '当前状态', render: (_, plan) => statuses[plan.status] ?? plan.status },
-        { title: '培训截止时间', render: (_, plan) => plan.dueAt ? new Date(plan.dueAt).toLocaleString() : '—' },
+        { title: '培训截止时间', render: (_, plan) => timeLabel(plan.dueAt) },
       ]} />
     <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
     {page > 1 && !result.error && result.currentData && !result.isFetching && !result.currentData.items.length &&
@@ -558,7 +565,6 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   const canReadMembers = owner || canApprove && actorId === plan.approverId;
   const members = usePlanMembersQuery({ id: plan.id, page: memberPage }, { skip: !plan.memberCount || !canReadMembers });
   const reasonNeeded = selection === 'reject' || selection === 'withdraw';
-  const dateLabel = (value: string | null) => value ? new Date(value).toLocaleString() : '—';
   const close = () => { setSelection(undefined); setReason(''); state.reset(); };
   const refresh = useCallback(() => {
     void reload().then((value) => { setRefreshError(undefined); onTransition(value); }).catch(setRefreshError);
@@ -583,9 +589,9 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       <Space orientation="vertical">
         <Typography.Text>冻结成员 {plan.memberCount} 人</Typography.Text>
         {plan.expectedTaskCount != null && <Typography.Text>预计任务总数 {plan.expectedTaskCount} 项</Typography.Text>}
-        <Typography.Text>开始时间 {dateLabel(plan.startAt)}</Typography.Text>
-        <Typography.Text>培训截止 {dateLabel(plan.dueAt)}</Typography.Text>
-        <Typography.Text>审核截止 {dateLabel(plan.reviewUntil)}</Typography.Text>
+        <Typography.Text>开始时间 {timeLabel(plan.startAt)}</Typography.Text>
+        <Typography.Text>培训截止 {timeLabel(plan.dueAt)}</Typography.Text>
+        <Typography.Text>审核截止 {timeLabel(plan.reviewUntil)}</Typography.Text>
         {plan.templateVersionId && <Typography.Text>模板版本 {plan.templateVersionId}</Typography.Text>}
         {plan.cancellationReason && <Typography.Text>取消原因 {plan.cancellationReason}</Typography.Text>}
       </Space>
@@ -613,7 +619,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
     <Card title="审批记录">
       <List dataSource={plan.approvals} renderItem={(entry) => <List.Item>
         <Space orientation="vertical">
-          <Typography.Text>{actions[entry.action]} · {dateLabel(entry.createdAt)}</Typography.Text>
+          <Typography.Text>{actions[entry.action]} · {timeLabel(entry.createdAt)}</Typography.Text>
           {entry.reason && <Typography.Text>{entry.reason}</Typography.Text>}
         </Space>
       </List.Item>} />

@@ -83,13 +83,15 @@ export function PlanEmployeePicker({ planId, revision, value = null, onChange, d
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      <TreeSelect aria-label="部门筛选" placeholder="全部部门" allowClear treeDataSimpleMode
+      <TreeSelect aria-label="部门筛选（含下级）" placeholder="全部部门" allowClear treeDataSimpleMode
+        popupMatchSelectWidth={false} classNames={{ popup: { root: 'eltd-picker-popup' } }} style={{ minWidth: 160 }}
         disabled={disabled || Boolean(metadata.error)} value={filter.deptId}
         treeData={departments.map(({ id, name, parentId }) => ({
           id, pId: parentId && departmentById.has(parentId) ? parentId : null, value: id, title: name,
         }))}
         onChange={(deptId) => writeFilter({ ...filter, deptId }, 1)} />
-      <Select aria-label="岗位筛选" placeholder="全部岗位" allowClear disabled={disabled || Boolean(metadata.error)}
+      <Select aria-label="岗位筛选" placeholder="全部岗位" allowClear popupMatchSelectWidth={false}
+        classNames={{ popup: { root: 'eltd-picker-popup' } }} style={{ minWidth: 140 }} disabled={disabled || Boolean(metadata.error)}
         value={filter.positionId} options={metadata.error ? [] : metadata.currentData?.positions.map(({ id, name }) => ({ value: id, label: name }))}
         onChange={(positionId) => writeFilter({ ...filter, positionId }, 1)} />
       <Input aria-label="员工姓名或工号" placeholder="按姓名或工号搜索" allowClear maxLength={100} value={typed}

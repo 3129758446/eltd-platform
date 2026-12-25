@@ -78,7 +78,15 @@ function rosterFilter({ deptId, positionId, keyword }: EmployeeSelectionFilterDt
     predicates.push(scope.size ? 'e.dept_id IN (?)' : '1 = 0');
     if (scope.size) values.push([...scope]);
   }
-  if (deptId) { predicates.push('e.dept_id = ?'); values.push(deptId); }
+  if (deptId) {
+    predicates.push(`e.dept_id IN (
+      WITH RECURSIVE selected_departments AS (
+        SELECT id FROM departments WHERE id = ?
+        UNION ALL SELECT d.id FROM departments d JOIN selected_departments p ON d.parent_id = p.id
+      ) SELECT id FROM selected_departments
+    )`);
+    values.push(deptId);
+  }
   if (positionId) { predicates.push('e.position_id = ?'); values.push(positionId); }
   if (keyword) { predicates.push('(LOCATE(?, e.display_name) > 0 OR LOCATE(?, e.employee_no) > 0)'); values.push(keyword, keyword); }
   if (excludedIds.length) { predicates.push('e.id NOT IN (?)'); values.push(excludedIds); }
@@ -90,7 +98,14 @@ const draftMatchingFilter = `
   e.status = 'ACTIVE'
   AND (JSON_TYPE(JSON_EXTRACT(training_plans.draft_config,'$.selectionDeptIds')) = 'NULL'
     OR JSON_CONTAINS(training_plans.draft_config, JSON_QUOTE(e.dept_id), '$.selectionDeptIds'))
-  AND COALESCE(CONVERT(JSON_VALUE(training_plans.draft_config,'$.selection.filter.deptId') USING ascii) COLLATE ascii_bin,e.dept_id) = e.dept_id
+  AND (JSON_VALUE(training_plans.draft_config,'$.selection.filter.deptId') IS NULL OR EXISTS (
+    WITH RECURSIVE department_ancestors AS (
+      SELECT id, parent_id FROM departments WHERE id = e.dept_id
+      UNION ALL SELECT d.id, d.parent_id FROM departments d JOIN department_ancestors a ON d.id = a.parent_id
+    )
+    SELECT 1 FROM department_ancestors
+    WHERE id = CONVERT(JSON_VALUE(training_plans.draft_config,'$.selection.filter.deptId') USING ascii) COLLATE ascii_bin
+  ))
   AND COALESCE(CONVERT(JSON_VALUE(training_plans.draft_config,'$.selection.filter.positionId') USING ascii) COLLATE ascii_bin,e.position_id) = e.position_id
   AND (JSON_VALUE(training_plans.draft_config,'$.selection.filter.keyword') IS NULL
     OR LOCATE(JSON_VALUE(training_plans.draft_config,'$.selection.filter.keyword') COLLATE utf8mb4_0900_ai_ci,e.display_name) > 0

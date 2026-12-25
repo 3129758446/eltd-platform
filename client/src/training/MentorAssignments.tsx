@@ -1,3 +1,4 @@
+import { timeLabel } from '../date-time';
 import { Alert, Button, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -73,7 +74,7 @@ export default function MentorAssignments() {
     <Table rowKey="id" pagination={false} dataSource={rows} loading={query.isFetching} columns={[
       { title: '培训计划', dataIndex: 'planName' }, { title: '员工', dataIndex: 'employeeName' },
       { title: '当前部门', dataIndex: 'deptName' }, { title: '当前导师', render: (_, row) => row.mentorName ?? '未分配' },
-      { title: '审核截止', render: (_, row) => new Date(row.reviewUntil).toLocaleString() },
+      { title: '审核截止', render: (_, row) => timeLabel(row.reviewUntil) },
       { title: '操作', render: (_, row) => <Button disabled={query.isFetching} onClick={() => setSelected(row)}>替换导师</Button> },
     ]} />
     <Pagination current={page} pageSize={20} total={query.error ? 0 : query.currentData?.total ?? 0} showSizeChanger={false} onChange={setPage} />

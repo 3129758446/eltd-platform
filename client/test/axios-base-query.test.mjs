@@ -7,6 +7,54 @@ import { eltdHttp, eltdSession } from '../src/api/session.ts';
 const context = (signal = new AbortController().signal) => ({ signal });
 const envelope = (data) => ({ code: 0, msg: 'success', requestId: 'test', data });
 
+test('到达当前会话截止时间后中止续期，旧截止时间不影响新登录', async () => {
+  const past = Date.now() - 1_000;
+  const future = Date.now() + 60_000;
+  const session = (deadline) => ({ user: { id: 'deadline-fixture' }, accessToken: 'fixture', expiresIn: 900,
+    sessionExpiresAt: new Date(deadline).toISOString() });
+  const events = [];
+  const unsubscribe = eltdSession.subscribe(() => events.push(eltdSession.getSessionDeadline()));
+  try {
+    eltdSession.endTransition(session(future));
+    eltdSession.expireIfDue(past);
+    assert.equal(eltdSession.getAccessToken(), 'fixture');
+    eltdSession.endTransition(session(past));
+    eltdSession.expireIfDue(past);
+    assert.equal(eltdSession.getAccessToken(), null);
+    assert.equal(await eltdSession.refresh(), null);
+    assert.deepEqual(events, [future, past, -1]);
+  } finally {
+    unsubscribe();
+    eltdSession.endTransition(null);
+  }
+});
+
+test('会话到期时在途刷新无法恢复旧登录', async (t) => {
+  const deadline = Date.now() + 60_000;
+  const previousAdapter = eltdHttp.defaults.adapter;
+  const session = { user: { id: 'in-flight-expiry' }, accessToken: 'fixture', expiresIn: 900,
+    sessionExpiresAt: new Date(deadline).toISOString() };
+  let release;
+  let started;
+  const ready = new Promise((resolve) => { started = resolve; });
+  eltdHttp.defaults.adapter = () => new Promise((resolve) => { release = resolve; started(); });
+  try {
+    eltdSession.endTransition(session);
+    const pending = eltdSession.refresh();
+    await ready;
+    const clock = t.mock.method(Date, 'now', () => deadline);
+    eltdSession.expireIfDue(deadline);
+    release({ data: envelope({ ...session, accessToken: 'late-token' }) });
+    assert.equal(await pending, null);
+    assert.equal(eltdSession.getAccessToken(), null);
+    assert.equal(eltdSession.getSessionDeadline(), -1);
+    clock.mock.restore();
+  } finally {
+    eltdHttp.defaults.adapter = previousAdapter;
+    eltdSession.endTransition(null);
+  }
+});
+
 function deny(config) {
   return new AxiosError('Unauthorized', 'ERR_BAD_REQUEST', config, undefined, {
     status: 401,

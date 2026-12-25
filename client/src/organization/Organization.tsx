@@ -1,3 +1,4 @@
+import { timeLabel } from '../date-time';
 import { useState } from 'react';
 import { Alert, Input, Space, Table, Tabs } from 'antd';
 import { useSearchParams } from 'react-router-dom';
@@ -20,7 +21,7 @@ function AuditLogs() {
       pagination={{ current: query.page, pageSize: query.pageSize, total: currentData?.total,
         onChange: (page, pageSize) => setQuery((old) => ({ ...old, page, pageSize })) }}
       columns={[
-        { title: '时间', dataIndex: 'createdAt', render: (value: string) => new Date(value).toLocaleString('zh-CN') },
+        { title: '时间', dataIndex: 'createdAt', render: (value: string) => timeLabel(value) },
         { title: '操作', dataIndex: 'action' },
         { title: '资源类型', dataIndex: 'resourceType' },
         { title: '资源 ID', dataIndex: 'resourceId' },

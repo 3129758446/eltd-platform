@@ -1197,7 +1197,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const previewPath = '/api/v1/employees/selection-preview';
     const position = randomUUID(), outside = randomUUID();
     await db!.query("INSERT INTO positions (id,code,name) VALUES (?,'matching-position','批量选人岗位')", [position]);
-    await db!.query("INSERT INTO departments (id,name) VALUES (?,'批量选人授权外部门')", [outside]);
+    await db!.query("INSERT INTO departments (id,parent_id,name) VALUES (?,?,'批量选人授权外子部门')", [outside, plannerDepartment]);
     const ids: string[] = [];
     for (const index of [1, 2, 3, 4]) {
       const userId = randomUUID(), employeeId = randomUUID(), no = 'MATCH-' + index;
@@ -1212,6 +1212,8 @@ describe('ELTD M1.3 course resources with MySQL', () => {
       expect(body.data.positions).toContainEqual({ id: position, name: '批量选人岗位' });
     });
     await authGet(base + '/employee-filters', reader).expect(403);
+    await authGet(base + '/employee-options', editor).query({ keyword: 'MATCH-', deptId: plannerDepartment, positionId: position })
+      .expect(200).expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual(ids));
     await authGet(base + '/employee-options', scopedPlanner).query({ keyword: 'MATCH-', deptId: plannerDepartment, positionId: position,
       page: 2, pageSize: 1 }).expect(200).expect(({ body }) => {
       expect(body.data).toMatchObject({ items: [{ id: ids[1] }], total: 3, page: 2, pageSize: 1 });
@@ -1233,7 +1235,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     const plan = (await authPost(base, scopedPlanner).send({ name: '范围全选审批', mode: 'PHASED' }).expect(201)).body.data;
     const url = base + '/' + plan.id;
     await authPost(url + '/transfer-owner', scopedTransferOperator).send({ revision: 1, newOwnerId: target.id, reason: '没有目标的草稿' }).expect(403);
-    const selection = { mode: 'ALL_MATCHING', filter: { keyword: 'MATCH-', positionId: position }, excludedIds: [ids[1]] };
+    const selection = { mode: 'ALL_MATCHING', filter: { deptId: plannerDepartment, keyword: 'MATCH-', positionId: position }, excludedIds: [ids[1]] };
     const draft = { revision: 1, name: plan.name, startAt: '2020-01-01T00:00:00Z', dueAt: new Date(Date.now() + 86400000).toISOString(),
       selection, templateVersionId: template.versionId, approverId: approver.id, mentorId: null, reviewGraceDays: 0 };
     const saveDraft = () => http().put(url + '/draft').set('Authorization', scopedPlanner);
@@ -1254,7 +1256,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
     // 新负责人有全组织权限，原筛选的部门授权上限仍然有效。
     const refreshed = (await preview(transferOperator, 3).expect(200)).body.data;
     expect(refreshed.sample.map(({ id }: { id: string }) => id)).toEqual([ids[0]]);
-    await authGet(base + '/employee-options', transferOperator).query({ planId: plan.id, keyword: 'MATCH-', positionId: position })
+    await authGet(base + '/employee-options', transferOperator).query({ planId: plan.id, deptId: plannerDepartment, keyword: 'MATCH-', positionId: position })
       .expect(200).expect(({ body }) => expect(body.data.items.map(({ id }: { id: string }) => id)).toEqual([ids[0], ids[1]]));
     await authPost(url + '/submit', transferOperator).send({ revision: 3, previewId: refreshed.previewId }).expect(200)
       .expect(({ body }) => expect(body.data).toMatchObject({ status: 'PENDING', memberCount: 1 }));

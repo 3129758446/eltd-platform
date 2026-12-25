@@ -1,11 +1,11 @@
-import { Alert, Button, Space, Spin } from 'antd';
+import { Spin } from 'antd';
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
-import { useGetReadinessQuery } from '../api';
 import { Login } from './Login';
 import { Workspace } from './Workspace';
 
 const Organization = lazy(() => import('../organization/Organization'));
+const AdminHome = lazy(() => import('./AdminHome'));
 const CourseCategories = lazy(() => import('../resources/CourseCategories'));
 const Courses = lazy(() => import('../resources/Courses'));
 const Templates = lazy(() => import('../training/Templates'));
@@ -23,25 +23,12 @@ const TrainingAnalytics = lazy(() => import('../learning/TrainingAnalytics'));
 const ResultExports = lazy(() => import('../training/ResultExports'));
 const EmployeeImports = lazy(() => import('../organization/EmployeeImports'));
 
-function ServiceStatus() {
-  const { data, isFetching, isError, refetch } = useGetReadinessQuery();
-  return (
-    <Space orientation="vertical">
-      {isFetching && <Spin />}
-      {isError && <Alert type="error" showIcon title="ELTD 服务未就绪" />}
-      {!isError && data?.status === 'UP' && <Alert type="success" showIcon title="ELTD 服务已就绪" />}
-      {!isError && data && data.status !== 'UP' && <Alert type="warning" showIcon title="ELTD 服务降级" />}
-      <Button onClick={refetch} loading={isFetching}>重新检查</Button>
-    </Space>
-  );
-}
-
 // 路由按工作台分组，业务页面按需加载；现有外部链接仍使用原路径。
 const router = createBrowserRouter(createRoutesFromElements(
   <>
     <Route path="/login" element={<Login />} />
     <Route path="/admin" element={<Workspace title="培训管理端" />}>
-      <Route index element={<ServiceStatus />} />
+      <Route index element={<Suspense fallback={<Spin />}><AdminHome /></Suspense>} />
       <Route path="organization" element={<Suspense fallback={<Spin />}><Organization /></Suspense>} />
       <Route path="organization/employees/:employeeId/training-profile" element={<Suspense fallback={<Spin />}><TrainingProfile /></Suspense>} />
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />

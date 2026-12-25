@@ -489,7 +489,7 @@ for (const [roleCode, ids] of Object.entries(defaultCapabilities)) {
 |---|---|
 | P01–P05 | `workspace:admin`、`system:roles`、`system:users`、`system:audit:read`、`org:manage` |
 | P06–P08 | `org:read`、`employee:read`、`employee:manage`。P09 已退役 |
-| P10–P13 | `resource:read`、`resource:category:manage`、`resource:course:manage`、`resource:course:publish` |
+ | P10–P13 | `resource:read`、`resource:category:manage`、`resource:course:manage`、`resource:course:publish` |
 | P14–P16 | `training:template:read`、`training:template:manage`、`training:template:publish` |
 | P17–P20 | `training:plan:create`、`training:plan:approve`、`training:plan:direct-publish`、`training:plan:publish` |
 | P21–P25 | `training:plan:cancel`、`training:plan:close`、`training:plan:reassign-mentor`、`training:plan:transfer-owner`、`practice:review` |

@@ -101,6 +101,8 @@ describe('ELTD M1.1 authentication with MySQL', () => {
     const responses = await Promise.all([exchange(), exchange()]);
     expect(responses.map(({ status }) => status).sort()).toEqual([200, 401]);
     const rotated = responses.find(({ status }) => status === 200)!;
+    expect(new Date(session.body.data.sessionExpiresAt).getTime()).toBeGreaterThan(Date.now());
+    expect(rotated.body.data.sessionExpiresAt).toBe(session.body.data.sessionExpiresAt);
     expect(cookie(rotated)).not.toBe(cookie(session));
     await http().get(`${authPath}/me`).set('Authorization', bearer(rotated)).expect(401);
   });

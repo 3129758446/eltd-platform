@@ -31,7 +31,7 @@ export class EltdAuthController {
     this.checkLoginRate(request.ip ?? request.socket.remoteAddress ?? 'unknown');
     const { refreshToken, expiresAt, ...session } = await this.auth.login(body.username, body.password);
     response.cookie(ELTD_REFRESH_COOKIE, refreshToken, { ...this.cookieOptions(), expires: expiresAt });
-    return success(session);
+    return success({ ...session, sessionExpiresAt: expiresAt.toISOString() });
   }
 
   @Post('refresh')
@@ -42,7 +42,7 @@ export class EltdAuthController {
     try {
       const { refreshToken, expiresAt, ...session } = await this.auth.refresh(this.readRefresh(request), request.get('X-ELTD-Account'));
       response.cookie(ELTD_REFRESH_COOKIE, refreshToken, { ...this.cookieOptions(), expires: expiresAt });
-      return success(session);
+      return success({ ...session, sessionExpiresAt: expiresAt.toISOString() });
     } catch (error) {
       if (error instanceof HttpException && error.getStatus() === 401
         && (error.getResponse() as { data?: { reason?: string } }).data?.reason !== 'SESSION_CHANGED') {

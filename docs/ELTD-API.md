@@ -54,7 +54,7 @@
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 两项命令均需 `revision`，下架还须提供 `reason` | 需 `resource:read` 及全组织 `resource:course:publish`。发布人员可只读待发布草稿和关联附件。已发布正文不可变 |
 | POST `/files` · GET `/files/:id` · GET `/files/:id/download` | 上传 multipart，返回 `File`；查看元数据和下载 | M1 仅接受 `COURSE_RESOURCE`。文件大小、类型、用途和版本访问权在服务端校验 |
 
-M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。每次刷新轮换 7 天有效的刷新凭据，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
+M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。登录和刷新响应均返回固定的 `sessionExpiresAt`，会话到期后客户端自动回到登录页。刷新凭据随请求轮换，原有 7 天会话期限保持固定，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
 
 M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `employee:manage`。跨部门调动同时校验原部门和目标部门，列表中的范围外筛选返回空页，读取或修改范围外的已存在员工返回 403。按当前操作的权限码查询角色范围，树型范围随部门结构实时计算，祖先节点只用于导航。停用员工时同事务撤销已绑定账号的会话。
 
@@ -101,7 +101,7 @@ M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `emp
 模板库和岗位选项使用全局 `training:template:read`。创建、保存和复制另需 `training:template:manage`，发布另需 `training:template:publish`。草稿可为空，最多 10 个阶段和总计 100 项任务。存在的阶段至少含一项任务，阶段与任务序号从 1 连续排列。同一任务 ID 可保留原有下架引用供修订，无论该任务是否移动阶段。新增任务或更换课程版本时须重新校验，发布前复验全部课程引用。
 | POST `/employees/selection-preview` | `planId,revision,selection` → `previewId,count,expiresAt,sample`，样本只包含授权可见字段 |
 
-`selection` 使用 `{mode:"EXPLICIT",ids:[员工ID]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。筛选字段可省略，部门精确匹配，`status` 仅接受 `ACTIVE`，参与员工还须绑定启用账号。全选保存时记录该筛选的授权部门上限，接管或仅修改排除项不扩大范围。预览最多接受 1000 人。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数。
+`selection` 使用 `{mode:"EXPLICIT",ids:[员工ID]}` 或 `{mode:"ALL_MATCHING",filter:{deptId,positionId,status,keyword},excludedIds:[]}`。筛选字段可省略，部门筛选匹配本部门及全部下级，并与员工授权范围取交集，`status` 仅接受 `ACTIVE`，参与员工还须绑定启用账号。全选保存时记录该筛选的授权部门上限，接管或仅修改排除项不扩大范围。预览最多接受 1000 人。提交时重算摘要并校验当前授权、资源版本、预览归属和过期时间，名单变化返回 `SELECTION_CHANGED`。工作台展示最终冻结人数。
 
 ### 3.2 计划查询与命令
 

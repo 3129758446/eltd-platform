@@ -2,10 +2,11 @@ import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BookOutlined, Ca
   FileDoneOutlined, FolderOpenOutlined, IdcardOutlined, LogoutOutlined, MenuFoldOutlined, MenuOutlined, MenuUnfoldOutlined, ReadOutlined, SolutionOutlined, TeamOutlined,
   UnorderedListOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Avatar, Button, Drawer, Grid, Layout, Modal, Space, Spin, Typography } from 'antd';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { eltdApi, useGetCurrentUserQuery, useLogoutMutation } from '../api';
+import { eltdSession } from '../api/session';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
 import { PersonalAccount } from './PersonalAccount';
@@ -32,7 +33,33 @@ export function Workspace({ title, learning = false, review = false, workbench =
   const [collapsed, setCollapsed] = useState(() => sessionStorage.getItem('eltd:sidebar-collapsed') === 'true');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const desktop = Grid.useBreakpoint().lg;
+  const deadline = useSyncExternalStore(eltdSession.subscribe, eltdSession.getSessionDeadline);
+  useEffect(() => {
+    if (deadline === -1) {
+      draftChanged.current = false;
+      void navigate('/login', { replace: true, state: { sessionExpired: true } });
+      dispatch(eltdApi.util.resetApiState());
+      return;
+    }
+    if (!deadline) return;
+    let timer: number | undefined;
+    const check = () => {
+      window.clearTimeout(timer);
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) eltdSession.expireIfDue(deadline);
+      else timer = window.setTimeout(check, Math.min(remaining, 2_147_483_647));
+    };
+    check();
+    window.addEventListener('focus', check);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('focus', check);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [deadline, dispatch, navigate]);
 
+  if (deadline === -1) return <Spin />;
   if (isFetching && !user) return <Spin />;
   if (error && 'status' in error && error.status === 401) return <Navigate to="/login" replace />;
   if (error || !user) {

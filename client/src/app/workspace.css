@@ -156,6 +156,19 @@
 
 .eltd-content .ant-table-content { overflow-x: auto; }
 
+.eltd-picker-popup {
+  width: max-content;
+  min-width: min(16rem, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+}
+
+.eltd-picker-popup .ant-select-tree-title { white-space: nowrap; }
+.eltd-picker-popup .ant-select-tree-list { overflow-x: auto; }
+
+.eltd-admin-home { width: 100%; }
+.eltd-admin-shortcut { height: 100%; }
+.eltd-admin-shortcut a { font-weight: 600; }
+
 .eltd-nav-drawer .eltd-nav { margin-top: 0; }
 
 .eltd-page-title.ant-typography {
