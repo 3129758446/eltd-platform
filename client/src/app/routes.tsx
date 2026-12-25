@@ -2,6 +2,7 @@ import { Spin } from 'antd';
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { Login } from './Login';
+import { RouteError } from './RouteError';
 import { Workspace } from './Workspace';
 
 const Organization = lazy(() => import('../organization/Organization'));
@@ -24,7 +25,7 @@ const ResultExports = lazy(() => import('../training/ResultExports'));
 const EmployeeImports = lazy(() => import('../organization/EmployeeImports'));
 
 // 路由按工作台分组，业务页面按需加载；现有外部链接仍使用原路径。
-const router = createBrowserRouter(createRoutesFromElements(
+const routes = createRoutesFromElements(
   <>
     <Route path="/login" element={<Login />} />
     <Route path="/admin" element={<Workspace title="培训管理端" />}>
@@ -80,7 +81,9 @@ const router = createBrowserRouter(createRoutesFromElements(
     </Route>
     <Route path="*" element={<Navigate replace to="/admin" />} />
   </>,
-));
+);
+
+const router = createBrowserRouter([{ errorElement: <RouteError />, children: routes }]);
 
 export function EltdRoutes() {
   return <RouterProvider router={router} />;

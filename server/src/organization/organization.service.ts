@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { recordAudit } from '../common/audit';
+import { profileReadScope } from '../learning/profile-access';
 import { EntityManager } from 'typeorm';
 import {
   Department, ListFilter, OrganizationAccess, conflict, departmentSql, forbidden, notFound, revokeAccountSessions, unique, validate,
@@ -168,6 +169,7 @@ export class OrganizationService {
     if (query.deptId) filter.add('dept_id = ?', query.deptId);
     if (query.positionId) filter.add('position_id = ?', query.positionId);
     const page = await filter.page<Employee>(access.tx, employeeFields, 'employees', sortColumns[query.sort ?? 'employeeNo'], query);
+    const profileScope = page.items.length ? await profileReadScope(access, scope) : undefined;
     const ids = page.items.flatMap(({ userId }) => userId ? [userId] : []);
     const roles: (EmployeeRole & { userId: string })[] = ids.length ? await access.tx.query(
       `SELECT g.user_id AS userId, r.code, r.name FROM user_roles g JOIN roles r ON r.id=g.role_id
@@ -183,6 +185,7 @@ export class OrganizationService {
     }
     return { ...page, items: page.items.map((employee) => ({
       ...employee, roles: employee.userId ? byUser.get(employee.userId) ?? [] : [],
+      canReadTrainingProfile: profileScope === null || (profileScope?.has(employee.deptId) ?? false),
     })) };
   }
 

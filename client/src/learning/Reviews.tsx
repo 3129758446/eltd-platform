@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { Button, Card, Descriptions, Input, Modal, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
@@ -81,7 +82,7 @@ function SubmissionDetails({ id }: { id: string }) {
   const [reason, setReason] = useState('');
   const data = result.error ? undefined : result.currentData;
   useBoundary(data, result.refetch);
-  const back = <Link to={{ pathname: root, search: params.toString() }}>返回导师审核</Link>;
+  const back = <BackButton to={{ pathname: root, search: params.toString() }} label="返回导师审核" />;
   if (result.error) return <Space orientation="vertical">{back}<QueryError error={result.error} /></Space>;
   if (!data || result.isFetching) return <Spin />;
   const reviewable = data.allowedCommands.includes('REVIEW');

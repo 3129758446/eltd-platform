@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { timeLabel } from '../date-time';
 import { Alert, Button, Card, Form, Input, InputNumber, List, Modal, Pagination, Popconfirm, Select, Space, Spin, Table, Typography } from 'antd';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -73,7 +74,7 @@ function CreatePlan() {
   const [create, result] = useCreatePlanMutation();
   const navigate = useNavigate();
   return <Space orientation="vertical">
-    <Link to={root}>返回培训计划</Link>
+    <BackButton to={root} label="返回培训计划" />
     <Card title="新建培训计划">
       <PlanError error={result.error} />
       <Form<{ name: string; mode: PlanMode }> layout="vertical" initialValues={{ mode: 'PHASED' }} disabled={result.isLoading}
@@ -166,7 +167,7 @@ function QuickCreatePlan() {
   };
   const selection = previewing.data;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={root}>返回培训计划</Link>
+    <BackButton to={root} label="返回培训计划" />
     <Typography.Title level={3}>新建快速培训</Typography.Title>
     <PlanError error={creating.error ?? saving.error ?? previewing.error} />
     <PlanError error={courses.error} />
@@ -330,7 +331,7 @@ function DraftEditor({ initial, reload, onTransition }: {
     return result.data;
   };
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={root}>返回培训计划</Link>
+    <BackButton to={root} label="返回培训计划" />
     <Typography.Title level={3}>{plan.name} · {quick ? '快速培训' : '阶段培养'}</Typography.Title>
     <CancelPlan plan={plan} disabled={busy} dirty={dirty} onTransition={onTransition} onConflict={() => {
       if (!dirty) void reload().then(accept).catch(setLoadError);
@@ -426,7 +427,7 @@ function ApprovalList({ canCreate, canTransfer }: { canCreate: boolean; canTrans
     { refetchOnMountOrArgChange: true, pollingInterval: group === 'PENDING' ? 15_000 : 0 });
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      {canCreate && <Link to={root}>我的培训计划</Link>}
+      {canCreate && <BackButton to={root} label="返回我的培训计划" />}
       {canTransfer && <Link to={root + '/transfers'}>待接管计划</Link>}
       <Select aria-label="审批范围" value={group} options={[{ value: 'PENDING', label: '待审批' }, { value: 'HISTORY', label: '审批历史' }]}
         onChange={(value) => setFilter('group', value)} />
@@ -453,7 +454,7 @@ function TransferList({ canCreate, canApprove }: { canCreate: boolean; canApprov
   const result = usePlanTransferCandidatesQuery({ page, keyword: keyword || undefined }, { refetchOnMountOrArgChange: true });
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      {canCreate && <Link to={root}>我的培训计划</Link>}
+      {canCreate && <BackButton to={root} label="返回我的培训计划" />}
       {canApprove && <Link to={root + '/approvals'}>计划审批</Link>}
       <Input.Search aria-label="搜索待接管计划" placeholder="按计划名称搜索" maxLength={100}
         onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
@@ -576,7 +577,7 @@ function FrozenPlan({ plan, onTransition, canApprove, reload }: {
   }, [plan.status, refresh]);
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space>
-      <Link to={canTransfer ? root + '/transfers' : owner || !canApprove ? root : root + '/approvals'}>返回列表</Link>
+      <BackButton to={canTransfer ? root + '/transfers' : owner || !canApprove ? root : root + '/approvals'} label="返回列表" />
       <Button onClick={refresh} disabled={publishing.isLoading || state.isLoading}>刷新计划</Button>
       {canTransfer && <TransferOwner plan={plan} actorId={actorId} onTransition={onTransition} reload={reload} />}
       <CancelPlan plan={plan} disabled={publishing.isLoading || state.isLoading} onTransition={onTransition} onConflict={refresh} />

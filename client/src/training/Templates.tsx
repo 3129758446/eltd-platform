@@ -1,6 +1,7 @@
 import { Alert, Button, Form, Input, Modal, Pagination, Select, Space, Spin, Table } from 'antd';
 import { useEffect, useState } from 'react';
 import { Link, Route, Routes, useNavigate, useParams } from 'react-router-dom';
+import { BackButton } from '../app/BackButton';
 import { useGetCurrentUserQuery } from '../api';
 import {
   useCreateTemplateMutation, useLazyTemplateVersionQuery,
@@ -73,7 +74,7 @@ function History() {
   const [page, setPage] = useState(1);
   const query = useTemplateVersionsQuery({ id, page }, { refetchOnMountOrArgChange: true });
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={root}>全部模板</Link>
+    <BackButton to={root} label="返回模板列表" />
     <RequestError error={query.error} />
     <Table rowKey="id" loading={query.isFetching} dataSource={query.error ? [] : query.currentData?.items} pagination={false}
       columns={[

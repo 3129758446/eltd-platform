@@ -45,7 +45,6 @@ export default function Organization() {
   }
   if (has('employee:read')) {
     items.push({ key: 'employees', label: '员工', children: <Employees editable={has('employee:manage')}
-      canReadProfile={has('training:profile:read')}
       currentUserId={user?.id} canGrant={global('system:roles')}
       canDelete={Boolean(user?.roleCodes.includes('admin')) && global('employee:manage')} /> });
   }

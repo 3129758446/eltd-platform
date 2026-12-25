@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { Button, Descriptions, Pagination, Popconfirm, Space, Table, Tag, Typography, Upload } from 'antd';
 import { useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -74,7 +75,7 @@ function ImportDetail({ id }: { id: string }) {
   const [retry, retryState] = useRetryEmployeeImportMutation();
   const job = query.error ? undefined : query.currentData;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space><Link to={route}>返回员工导入</Link><Button loading={query.isFetching} onClick={query.refetch}>刷新作业</Button></Space>
+    <Space><BackButton to={route} label="返回员工导入" /><Button loading={query.isFetching} onClick={query.refetch}>刷新作业</Button></Space>
     <QueryError error={query.error ?? retryState.error} />
     {job && <>
       <Descriptions items={[

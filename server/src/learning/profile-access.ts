@@ -1,7 +1,11 @@
-import { OrganizationAccess } from '../organization/organization-access';
+import type { OrganizationAccess } from '../organization/organization-access';
 
-export async function profileReadScope(access: OrganizationAccess) {
-  const [employee, profile] = await Promise.all([access.departmentScope('employee:read'), access.departmentScope('training:profile:read')]);
+export async function profileReadScope(access: OrganizationAccess, employeeScope?: Set<string> | null) {
+  // 员工目录可以跨部门开放，档案读取仍须同时覆盖员工所在部门。
+  const [employee, profile] = await Promise.all([
+    employeeScope === undefined ? access.departmentScope('employee:read') : employeeScope,
+    access.departmentScope('training:profile:read'),
+  ]);
   if (employee === undefined || profile === undefined) return undefined;
   if (employee === null) return profile;
   if (profile === null) return employee;

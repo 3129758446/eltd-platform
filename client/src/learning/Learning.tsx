@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { Alert, Button, Card, Descriptions, Input, List, Modal, Pagination, Progress, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
 import { useContext, useEffect, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -7,7 +8,7 @@ import { useChangeLearningTaskMutation, useLearnerPlanQuery, useLearnerPlansQuer
 import type { LearnerPlan, Submission } from '../api/learning';
 import { QueryError } from '../organization/fields';
 import { WorkspaceDraftContext } from '../workspace-draft';
-import { EvidenceDownload, LearningBackButton } from './learning-ui';
+import { EvidenceDownload } from './learning-ui';
 import { statusLabel, timeLabel, useBoundary, useLearningKey } from './learning-state';
 
 function ProgressValue({ completedCount, totalCount }: Pick<LearnerPlan, 'completedCount' | 'totalCount'>) {
@@ -47,7 +48,7 @@ export function PlanDetails() {
   const result = useLearnerPlanQuery(id, { refetchOnMountOrArgChange: true });
   const plan = result.error ? undefined : result.currentData;
   useBoundary(plan, result.refetch);
-  const back = <LearningBackButton to="/learning" label="返回我的培训" />;
+  const back = <BackButton to="/learning" label="返回我的培训" />;
   if (!plan || result.isFetching) return <Space orientation="vertical" align="start">
     {back}
     {result.error ? <QueryError error={result.error} /> : <Spin />}
@@ -114,8 +115,8 @@ function TaskDetails({ id }: { id: string }) {
     }
   };
   const back = task
-    ? <LearningBackButton to={'/learning/plans/' + task.planId} label="返回培训计划" />
-    : <LearningBackButton to="/learning" label="返回我的培训" />;
+    ? <BackButton to={'/learning/plans/' + task.planId} label="返回培训计划" />
+    : <BackButton to="/learning" label="返回我的培训" />;
   if (result.error) return <Space orientation="vertical">
     {back}
     <QueryError error={result.error} />

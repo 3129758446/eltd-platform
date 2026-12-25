@@ -9,8 +9,8 @@ import { Editor, ListFilters, QueryError } from './fields';
 import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
 import { GrantsEditor } from './System';
 
-export function Employees({ editable, canDelete, canGrant, currentUserId, canReadProfile }: {
-  editable: boolean; canDelete: boolean; canGrant: boolean; currentUserId?: string; canReadProfile: boolean;
+export function Employees({ editable, canDelete, canGrant, currentUserId }: {
+  editable: boolean; canDelete: boolean; canGrant: boolean; currentUserId?: string;
 }) {
   const [query, setQuery] = useState<EmployeeQuery>({ page: 1, pageSize: 20 });
   const { currentData, isFetching, error } = useEmployeesQuery(query);
@@ -50,11 +50,12 @@ export function Employees({ editable, canDelete, canGrant, currentUserId, canRea
           {roles?.length ? roles.map(({ code, name }) => <Tag key={code}>{name}</Tag>) : <Tag>员工</Tag>}
         </Space> },
         { title: '状态', dataIndex: 'status', render: statusLabel },
-        ...(editable || canDelete || canGrant || canReadProfile ? [{ title: '操作', render: (_: unknown, row: Employee) => <Space wrap>
+        ...(editable || canDelete || canGrant || currentData?.items.some((row) => row.canReadTrainingProfile) ? [{
+          title: '操作', render: (_: unknown, row: EmployeeRow) => <Space wrap>
           {editable && <Button type="link" onClick={() => setEditing(row)}>编辑</Button>}
           {canGrant && row.userId && row.userId !== currentUserId &&
             <Button type="link" onClick={() => setGranting({ userId: row.userId!, displayName: row.displayName })}>角色授权</Button>}
-          {canReadProfile && <Link to={'/admin/organization/employees/' + row.id + '/training-profile'}>培训档案</Link>}
+          {row.canReadTrainingProfile && <Link to={'/admin/organization/employees/' + row.id + '/training-profile'}>培训档案</Link>}
           {canDelete && row.userId !== currentUserId && <Popconfirm
             title={`删除员工「${row.displayName}」？`} description="删除后员工无法登录。有培训或导出记录的员工请停用。"
             okText="确认删除" cancelText="取消" okButtonProps={{ danger: true }}

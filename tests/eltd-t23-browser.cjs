@@ -94,6 +94,85 @@ async function verify(browser, origin, pathname, endpoint, model, before, after)
   } finally { await page.close(); }
 }
 
+async function verifyMentorRouteRecovery(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const path = '/admin/mentor-assignments';
+  const mentorModule = /\/(?:assets\/MentorAssignments-[^/]+\.js|src\/training\/MentorAssignments\.tsx)(?:\?.*)?$/;
+  try {
+    await mockApi(page, (url, _request, send) => {
+      if (url === '/api/v1/training-plans/mentor-assignments') return send(pageData([]));
+    }, undefined, { ...user, permissionCodes: ['training:plan:reassign-mentor'] });
+    await page.route(mentorModule, (route) => route.abort(), { times: 1 });
+    await page.goto(origin + path + '?planId=fixture-plan');
+    await page.getByText('页面加载失败', { exact: true }).waitFor();
+    assert.equal(await page.getByText('Unexpected Application Error!').count(), 0);
+    await page.getByRole('button', { name: '重新加载' }).click();
+    await page.getByRole('heading', { name: '成员导师替换' }).waitFor();
+    const back = page.getByRole('link', { name: '返回全部计划' });
+    await back.locator('.anticon-arrow-left').waitFor();
+    await back.click();
+    await page.waitForURL(origin + path);
+    await back.waitFor({ state: 'detached' });
+  } finally { await page.close(); }
+}
+
+async function verifyTemplateHistoryNavigation(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const version = { id: 'fixture-version', templateId: 'fixture-template', name: '验收模板', versionNo: 1,
+    revision: 1, status: 'PUBLISHED', positionId: null, description: '', stages: [] };
+  try {
+    await mockApi(page, (url, _request, send) => {
+      if (url === '/api/v1/template-versions/' + version.id) return send(version);
+      if (url === `/api/v1/templates/${version.templateId}/versions`) return send(pageData([version]));
+    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'training:template:read'] });
+    await page.goto(origin + '/admin/templates/version/' + version.id);
+    const back = page.getByRole('link', { name: '返回版本历史' });
+    await back.locator('.anticon-arrow-left').waitFor();
+    await back.click();
+    await page.waitForURL(origin + '/admin/templates/' + version.templateId);
+    await page.getByRole('link', { name: 'v1 验收模板' }).waitFor();
+  } finally { await page.close(); }
+}
+
+async function verifyEmployeeProfileNavigation(browser, origin) {
+  const page = await browser.newPage();
+  const list = '/admin/organization?tab=employees';
+  const profile = (prefix, id) => `${prefix}/employees/${id}/training-profile`;
+  try {
+    const employee = { deptId: 'department', positionId: 'position', status: 'ACTIVE', roles: [] };
+    await mockApi(page, (path, _request, send, route) => {
+      if (path === '/api/v1/employees') return send(pageData([
+        { ...employee, id: 'in-scope', employeeNo: '101', displayName: '授权范围内', canReadTrainingProfile: true },
+        { ...employee, id: 'out-of-scope', employeeNo: '102', displayName: '授权范围外', canReadTrainingProfile: false },
+      ]));
+      if (path === '/api/v1/departments/tree') return send([]);
+      if (path === '/api/v1/positions') return send(pageData([]));
+      if (path === profile('/api/v1', 'in-scope')) return send({ ...pageData([]), employeeName: '授权范围内' });
+      if (path === profile('/api/v1', 'out-of-scope')) {
+        return route.fulfill({ status: 403, json: { code: 403, msg: '没有数据范围权限', data: null, requestId: 't23' } });
+      }
+    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'org:read', 'employee:read', 'training:profile:read'] });
+    await page.goto(origin + list);
+    const scopedRow = page.getByRole('row', { name: /授权范围内/ });
+    const otherRow = page.getByRole('row', { name: /授权范围外/ });
+    await otherRow.waitFor();
+    assert.equal(await otherRow.getByRole('link', { name: '培训档案' }).count(), 0);
+    await scopedRow.getByRole('link', { name: '培训档案' }).click();
+    await page.getByRole('heading', { name: '授权范围内 · 培训档案' }).waitFor();
+    const back = page.getByRole('link', { name: '返回员工列表' });
+    assert.equal(await back.getAttribute('href'), list);
+    await back.locator('.anticon-arrow-left').waitFor();
+    await back.click();
+    await page.waitForURL(origin + list);
+    await page.goto(origin + profile('/admin/organization', 'out-of-scope'));
+    await page.waitForURL(origin + list);
+    await otherRow.waitFor();
+    assert.equal(await page.getByText('没有数据范围权限').count(), 0);
+  } finally { await page.close(); }
+}
+
 async function verifyReviewNavigation(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -370,7 +449,7 @@ async function verifyPersonalPasswordChange(browser, origin) {
     assert.equal(changes, 2);
     assert.equal(await page.evaluate(() => sessionStorage.getItem('eltd:tab-account')), null);
     const login = page.getByRole('button', { name: /^登\s*录$/ });
-    await page.getByLabel('用户名', { exact: true }).fill(admin.username);
+    await page.getByLabel('工号 / 管理员用户名', { exact: true }).fill(admin.username);
     await page.getByLabel('密码', { exact: true }).fill(initial);
     await login.click();
     await page.getByText('用户名或密码错误').waitFor();
@@ -569,6 +648,9 @@ async function run() {
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' })); },
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
     await verifyReviewNavigation(browser, origin);
+    await verifyEmployeeProfileNavigation(browser, origin);
+    await verifyMentorRouteRecovery(browser, origin);
+    await verifyTemplateHistoryNavigation(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);

@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { Button, Descriptions, Pagination, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
@@ -20,7 +21,7 @@ function ExportList() {
   const data = result.error ? undefined : result.currentData;
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space>
-      <Link to="/admin/analytics">返回培训统计</Link>
+      <BackButton to="/admin/analytics" label="返回培训统计" />
       <Button loading={result.isFetching} onClick={result.refetch}>刷新作业</Button>
     </Space>
     <QueryError error={result.error} />
@@ -40,7 +41,7 @@ function ExportDetail({ id }: { id: string }) {
   const [retry, retryState] = useRetryResultExportMutation();
   const job = result.error ? undefined : result.currentData;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space><Link to={route}>返回导出作业</Link><Button onClick={result.refetch} loading={result.isFetching}>刷新状态</Button></Space>
+    <Space><BackButton to={route} label="返回导出作业" /><Button onClick={result.refetch} loading={result.isFetching}>刷新状态</Button></Space>
     <QueryError error={result.error ?? retryState.error} />
     {job && <>
       <Descriptions items={[

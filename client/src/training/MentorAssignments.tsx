@@ -1,7 +1,8 @@
 import { timeLabel } from '../date-time';
 import { Alert, Button, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
+import { BackButton } from '../app/BackButton';
 import { useGetCurrentUserQuery } from '../api';
 import { useMentorAssignmentsQuery, useReassignMentorMutation, useReplacementMentorsQuery } from '../api/plans';
 import type { MentorAssignment } from '../api/plans';
@@ -52,6 +53,11 @@ function ReplaceMentor({ member, stale, onClose }: { member: MentorAssignment; s
 export default function MentorAssignments() {
   const [params] = useSearchParams();
   const planId = params.get('planId') || undefined;
+  // 从单个计划切换到全部计划时重置筛选和选择，浏览器前进与后退也遵循同一规则。
+  return <AssignmentList key={planId ?? ''} planId={planId} />;
+}
+
+function AssignmentList({ planId }: { planId?: string }) {
   const [page, setPage] = useState(1);
   const [keyword, setKeyword] = useState('');
   const [selected, setSelected] = useState<MentorAssignment>();
@@ -68,7 +74,7 @@ export default function MentorAssignments() {
       <Input.Search aria-label="搜索计划或员工" placeholder="搜索计划或员工" maxLength={100}
         onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
       <Button onClick={query.refetch} loading={query.isFetching}>刷新名单</Button>
-      {planId && <Link to="/admin/mentor-assignments" onClick={() => { setPage(1); setSelected(undefined); }}>查看所有计划</Link>}
+      {planId && <BackButton to="/admin/mentor-assignments" label="返回全部计划" />}
     </Space>
     <QueryError error={query.error} />
     <Table rowKey="id" pagination={false} dataSource={rows} loading={query.isFetching} columns={[

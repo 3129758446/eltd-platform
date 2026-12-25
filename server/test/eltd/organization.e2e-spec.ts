@@ -423,11 +423,12 @@ describe('ELTD M1.2 organization with MySQL', () => {
     await get('/positions', token).expect(200).expect(({ body }) =>
       expect(body.data.items).toContainEqual(expect.objectContaining({ id: position })));
     await get('/employees', token).expect(200).expect(({ body }) => {
-      expect(body.data.items).toContainEqual(expect.objectContaining({ id: eastEmployee }));
-      expect(body.data.items).toContainEqual(expect.objectContaining({ id: westEmployee }));
+      expect(body.data.items).toContainEqual(expect.objectContaining({ id: eastEmployee, canReadTrainingProfile: true }));
+      expect(body.data.items).toContainEqual(expect.objectContaining({ id: westEmployee, canReadTrainingProfile: false }));
     });
     await get(`/employees/${eastEmployee}`, token).expect(200);
     await get(`/employees/${westEmployee}`, token).expect(200);
+    await get(`/employees/${eastEmployee}/training-profile`, token).expect(200);
     await get(`/employees/${westEmployee}/training-profile`, token).expect(403);
     await get('/training-plans/employee-options', token).query({ deptId: west }).expect(200)
       .expect(({ body }) => expect(body.data.total).toBe(0));

@@ -2,6 +2,7 @@ import { Alert, Button, Card, List, Modal, Popconfirm, Space, Spin, Tag, Typogra
 import { useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { useDispatch, useSelector, useStore } from 'react-redux';
 import { Link, useBlocker, useNavigate } from 'react-router-dom';
+import { BackButton } from '../app/BackButton';
 import { eltdSession } from '../api/session';
 import { useCopyTemplateVersionMutation, useImportTemplateDraftMutation } from '../api/templates';
 import type { TemplateVersion } from '../api/templates';
@@ -108,7 +109,7 @@ export function TemplateEditor({ initial, ownerId, edit, publish, historyPath }:
   }
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={historyPath}>版本历史</Link>
+    <BackButton to={historyPath} label="返回版本历史" />
     <Typography.Title level={3}>{state.present.fields.name} · v{version.versionNo} · {isDraft ? '草稿' : '已发布'}</Typography.Title>
     {isDraft && <Space wrap>
       <Tag role="status">{state.publishing ? '等待保存并发布' : state.reloading ? '正在加载最新版本' : saveLabels[state.status]}</Tag>

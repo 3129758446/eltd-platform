@@ -1,13 +1,15 @@
+import { BackButton } from '../app/BackButton';
 import { Button, Drawer, List, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { Navigate, useParams } from 'react-router-dom';
 import { useTrainingProfileQuery, useTrainingProfileTasksQuery, useTrainingProfileSubmissionsQuery } from '../api/profile';
 import { QueryError } from '../organization/fields';
 import { statusLabel, timeLabel } from './learning-state';
-import { EvidenceDownload, LearningBackButton } from './learning-ui';
+import { EvidenceDownload } from './learning-ui';
 
 const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
 const dateLabel = (date: string | null) => date ? timeLabel(date) : '—';
+const employeeList = '/admin/organization?tab=employees';
 
 function Submissions({ employeeId, planId, task, close }: { employeeId?: string; planId: string;
   task: { id: string; title: string }; close: () => void }) {
@@ -60,9 +62,13 @@ function Profile({ employeeId }: { employeeId?: string }) {
   // 请求正在复验权限时先隐藏旧档案和证据，避免先闪现历史数据再提示 403。
   const data = query.error || query.isFetching ? undefined : query.currentData;
   const selected = data?.items.find(({ plan }) => plan.id === planId);
+  // 旧链接或权限变更后，回到仍可访问的员工列表。
+  if (employeeId && !query.isFetching && query.error && 'status' in query.error && query.error.status === 403) {
+    return <Navigate to={employeeList} replace />;
+  }
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space wrap>
-      <LearningBackButton to={employeeId ? '/admin/organization?tab=employees' : '/learning'}
+      <BackButton to={employeeId ? employeeList : '/learning'}
         label={employeeId ? '返回员工列表' : '返回我的培训'} />
       <Button loading={query.isFetching} onClick={query.refetch}>刷新档案</Button>
     </Space>

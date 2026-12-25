@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { timeLabel } from '../date-time';
 import { useContext, useEffect, useState } from 'react';
 import { Alert, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Space, Spin, Table, Typography } from 'antd';
@@ -33,7 +34,7 @@ export function CourseVersionList({ editable }: { editable: boolean }) {
   };
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={coursesPath}>返回课程列表</Link>
+    <BackButton to={coursesPath} label="返回课程列表" />
     <Typography.Title level={3}>{course.currentData?.title ?? '课程版本'}</Typography.Title>
     <QueryError error={course.error ?? versions.error ?? categories.error ?? creating.error} />
     {editable && course.currentData && <Button type="primary" disabled={!canCreate} loading={creating.isLoading}
@@ -246,7 +247,7 @@ function CourseVersionDetail({ courseId, versionId, editable, publisher }: {
   const unavailable = error && 'status' in error && [401, 403, 404].includes(Number(error.status));
   const cannotReadDraft = version?.status === 'DRAFT' && !editable && !publisher;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={versionPath(courseId)}>返回版本列表</Link>
+    <BackButton to={versionPath(courseId)} label="返回版本列表" />
     {!authorized && !error && <Spin />}
     {error && <QueryError error={error} />}
     {!unavailable && cannotReadDraft && <Alert type="warning" title="没有查看此草稿的权限" />}

@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { timeLabel } from '../date-time';
 import { Alert, Button, Card, Descriptions, Pagination, Popconfirm, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
@@ -97,7 +98,7 @@ function JobDetails({ id }: { id: string }) {
   });
   const [retry, retryState] = useRetryPublishJobMutation();
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Link to={root}>返回作业任务中心</Link>
+    <BackButton to={root} label="返回作业任务中心" />
     <QueryError error={query.error ?? retryState.error} />
     <Button onClick={() => {
       void query.refetch();

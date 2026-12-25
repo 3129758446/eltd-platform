@@ -1,3 +1,4 @@
+import { BackButton } from '../app/BackButton';
 import { ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined, FolderOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Flex, Pagination, Skeleton, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
@@ -59,10 +60,10 @@ function WorkbenchView({ section, params }: { section?: string; params: URLSearc
   </Space>;
 
   const query = showClosures ? closures : expired;
-  if (!showClosures && !showExpired) return <Link to={'/workbench' + suffix}>返回待办工作台</Link>;
+  if (!showClosures && !showExpired) return <BackButton to={'/workbench' + suffix} label="返回待办工作台" />;
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <Space>
-      <Link to={'/workbench' + suffix}>返回待办工作台</Link>
+      <BackButton to={'/workbench' + suffix} label="返回待办工作台" />
       <Button onClick={query.refetch} loading={query.isFetching}>刷新列表</Button>
       {!query.error && query.currentData && <Typography.Text type="secondary">统计时间 {timeLabel(query.currentData.asOf)}</Typography.Text>}
     </Space>
