@@ -3,7 +3,7 @@ import { Alert, Button, Form, Input, Space, Popconfirm, Typography } from 'antd'
 import { useState } from 'react';
 import { useChangeCoursePublicationMutation } from '../../api/resources';
 import type { CourseVersion } from '../../api/resources';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { FormEditor } from '../../components/FormEditor';
 import { QueryError } from '../../components/QueryError';
 import { CourseAttachments } from './CourseAttachments';

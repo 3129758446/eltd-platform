@@ -1,3 +1,4 @@
+// 统一计划详情与发布作业页面的状态和失败原因文案。
 export const jobStatuses: Record<string, string> = {
   QUEUED: '等待下发', RETRY_PENDING: '等待重试', RUNNING: '正在生成学习任务', SUCCEEDED: '下发完成', FAILED: '下发失败',
 };

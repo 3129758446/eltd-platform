@@ -5,7 +5,7 @@ import { Link } from 'react-router-dom';
 import { useWorkbenchClosuresQuery, useWorkbenchExpiredReviewsQuery } from '../../api/workbench';
 import { BackButton } from '../../app/BackButton';
 import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { PlanScopeFilters } from '../../training/plans/components/PlanScopeFilters';
 import { workbenchPolling } from '../model/workbench-scope';
 import type { WorkbenchFilters } from '../model/workbench-scope';

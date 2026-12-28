@@ -3,7 +3,7 @@ import { Pagination, Space, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useEmployeeImportsQuery } from '../../api/employee-import';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { EmployeeImportUpload } from '../components/EmployeeImportUpload';
 import { importJobPolling, importJobsPath, importJobStates } from '../model/employee-import-display';
 

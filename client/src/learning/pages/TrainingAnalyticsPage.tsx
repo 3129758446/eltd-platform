@@ -7,7 +7,7 @@ import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnal
 import type { AnalyticsMetric, DepartmentSummary } from '../../api/analytics';
 import { useCreateResultExportMutation } from '../../api/result-exports';
 import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { refreshStatistics, metricLabels, percent } from '../model/analytics-display';
 
 export default function TrainingAnalytics() {

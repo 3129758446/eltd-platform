@@ -6,7 +6,7 @@ import { useDecidePracticeMutation, usePracticeSubmissionQuery } from '../../api
 import { BackButton } from '../../app/BackButton';
 import { FileDownloadButton } from '../../components/FileDownloadButton';
 import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { statusLabel, useBoundary } from '../model/learning-state';
 import { root } from '../model/review-queue';
 

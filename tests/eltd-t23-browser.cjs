@@ -1009,6 +1009,164 @@ async function verifyPermissionCacheRevalidation(browser, origin) {
   } finally { await page.close(); }
 }
 
+// 验证轮次绑定、失败结果核对及作业终态的成员检查点。
+async function verifyPublishJobsMigration(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const path = '/api/v1/jobs';
+  const job = { id: 'publish-fixture', planName: '验收下发计划', planId: 'fixture-plan', status: 'FAILED', attempt: 2,
+    allowedCommands: ['RETRY'], successCount: 0, failedCount: 1, expectedCount: 1, createdAt: iso(now) };
+  const batch = [];
+  const single = [];
+  const filters = [];
+  let complete = false;
+  let itemReads = 0;
+  const reject = (route) => route.fulfill({ status: 503, json: { code: 503, msg: '验收请求中断', data: null, requestId: 't23' } });
+  const requestData = (request) => ({ key: request.headers()['idempotency-key'], body: request.postDataJSON() });
+  const confirm = () => page.locator('.ant-popover:visible').getByRole('button', { name: /确\s*定/ });
+  try {
+    await mockApi(page, (url, request, send, route) => {
+      if (url === path) {
+        filters.push(new URL(request.url()).searchParams.get('status'));
+        return send(pageData([job]));
+      }
+      if (url === path + '/batch-retry') {
+        batch.push(requestData(request));
+        if (batch.length === 1) return reject(route);
+        return send({ items: [{ jobId: job.id, outcome: 'REPLAYED', attempt: 3, status: 'RETRY_PENDING' }] });
+      }
+      if (url === path + '/' + job.id) return send(complete ? { ...job, status: 'SUCCEEDED', successCount: 1,
+        failedCount: 0, attempt: 3, allowedCommands: [] } : job);
+      if (url === path + '/' + job.id + '/items') {
+        itemReads++;
+        return send(pageData(complete ? [{ id: 'checkpoint', itemKey: '最终成员记录', status: 'SUCCEEDED', updatedAt: iso(now) }] : []));
+      }
+      if (url === path + '/' + job.id + '/retry') {
+        single.push(requestData(request));
+        if (single.length === 1) return reject(route);
+        complete = true;
+        return send({ id: job.id, attempt: 3, status: 'SUCCEEDED' });
+      }
+      if (url === '/api/v1/training-plans/' + job.planId) return send({ id: job.planId, name: job.planName,
+        mode: 'PHASED', ownerId: user.id, jobId: job.id, status: complete ? 'ACTIVE' : 'PUBLISH_FAILED',
+        revision: complete ? 4 : 3, memberCount: 0, draft: null, approvals: [], allowedCommands: [] });
+    }, undefined, { ...user, permissionCodes: ['job:read', 'training:plan:create'] });
+    await page.goto(origin + '/admin/jobs');
+    const jobRow = page.getByRole('row', { name: /验收下发计划/ });
+    await jobRow.waitFor();
+    await page.getByRole('combobox', { name: '作业状态' }).click();
+    const filtered = page.waitForResponse((r) => new URL(r.url()).searchParams.get('status') === 'FAILED');
+    await page.locator('.ant-select-dropdown:visible').getByText('下发失败', { exact: true }).click();
+    await filtered;
+    assert(filters.includes('FAILED'));
+    await jobRow.getByRole('checkbox').check();
+    await page.getByRole('button', { name: '批量重试' }).click();
+    await confirm().evaluate((button) => { button.click(); button.click(); });
+    const reconcile = page.getByRole('button', { name: '核对批量结果' });
+    await reconcile.waitFor();
+    assert.equal(batch.length, 1);
+    await reconcile.click();
+    await page.getByText(/已核对原请求/).waitFor();
+    assert(batch[0].key);
+    assert.deepEqual(batch[0].body, { items: [{ jobId: job.id, expectedAttempt: 2 }] });
+    assert.deepEqual(batch[1], batch[0]);
+    await jobRow.getByRole('link', { name: job.planName }).click();
+    const retry = page.getByRole('button', { name: '重试作业' });
+    await retry.click();
+    await confirm().click();
+    await page.getByText('验收请求中断').waitFor();
+    await retry.click();
+    const initialItems = itemReads;
+    await confirm().click();
+    await page.getByText('最终成员记录').waitFor();
+    assert(single[0].key);
+    assert.deepEqual(single[0].body, { expectedAttempt: 2 });
+    assert.deepEqual(single[1], single[0]);
+    assert(itemReads > initialItems);
+    await retry.waitFor({ state: 'detached' });
+
+    // 计划页用共享状态文案，并在下发完成后重新读取业务状态。
+    complete = false;
+    await page.getByRole('link', { name: '查看培训计划' }).click();
+    await page.getByText(/下发失败 · 0/).waitFor();
+    complete = true;
+    await page.getByRole('button', { name: '刷新下发进度' }).click();
+    await page.getByRole('heading', { name: /验收下发计划.*已激活/ }).waitFor();
+  } finally { await page.close(); }
+}
+
+// 导出详情刷新、重试和文件下载均使用当前轮次及服务端授权结果。
+async function verifyResultExportMigration(browser, origin) {
+  const page = await browser.newPage({ acceptDownloads: true });
+  page.setDefaultTimeout(12000);
+  const api = '/api/v1/jobs/result-export';
+  const job = { id: 'export-fixture', type: 'RESULT_EXPORT', status: 'FAILED', attempt: 2,
+    failureReason: 'PROCESSING_FAILED', retryable: true, createdAt: iso(now), successCount: 0 };
+  const fileName = '验收导出.csv';
+  let state = 'failed';
+  const retries = [];
+  try {
+    await mockApi(page, (url, request, send, route) => {
+      if (url === api) return send(pageData([job]));
+      if (url === api + '/' + job.id) return state === 'failed' ? send(job) : send({ ...job,
+        status: 'SUCCEEDED', attempt: 3, retryable: false, failureReason: null, successCount: 1,
+        expiresAt: iso(cutoff), resultFileId: state === 'ready' ? 'export-file' : null, fileName });
+      if (url === api + '/' + job.id + '/retry') {
+        retries.push(request.postDataJSON());
+        state = 'ready';
+        return send({ jobId: job.id, status: 'SUCCEEDED', attempt: 3 });
+      }
+      if (url === '/api/v1/files/export-file/download') return route.fulfill({ contentType: 'text/csv', body: 'employee\nfixture' });
+    }, undefined, { ...user, permissionCodes: ['job:read', 'analytics:read', 'analytics:export'] });
+    const list = '/admin/jobs/exports';
+    await page.goto(origin + list);
+    await page.getByRole('link', { name: '查看导出作业' }).click();
+    await page.reload();
+    await page.getByText('文件生成中断，可重试').waitFor();
+    await page.getByRole('button', { name: '重试导出' }).click();
+    await page.locator('.ant-popover:visible').getByRole('button', { name: /确\s*定/ }).click();
+    const download = page.waitForEvent('download');
+    const downloadButton = page.getByRole('button', { name: '下载 ' + fileName });
+    await downloadButton.click();
+    assert.equal((await download).suggestedFilename(), fileName);
+    assert.deepEqual(retries, [{ expectedAttempt: 2 }]);
+    state = 'expired';
+    await page.getByRole('button', { name: '刷新状态' }).click();
+    await page.getByText('当前结果不可下载').waitFor();
+    assert.equal(await downloadButton.count(), 0);
+    await page.getByRole('link', { name: '返回导出作业' }).click();
+    await page.waitForURL(origin + list);
+  } finally { await page.close(); }
+}
+
+// 无会话时跳转登录，有会话时到达截止时间自动跳转。
+async function verifyWorkspaceSessionExpiry(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let authenticated = false;
+  const admin = { ...user, permissionCodes: ['workspace:admin'] };
+  try {
+    await page.route('**/api/v1/**', (route) => {
+      const path = new URL(route.request().url()).pathname;
+      if (!authenticated || path.endsWith('/me') && !route.request().headers().authorization) {
+        return route.fulfill({ status: 401, json: { code: 401, msg: '验收未登录', data: null, requestId: 't23' } });
+      }
+      const data = path.endsWith('/refresh') ? { user: admin, accessToken: 'expiry-fixture', expiresIn: 3600,
+        sessionExpiresAt: iso(now + 60_000) } : path.endsWith('/me') ? admin : {};
+      return route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 't23' } });
+    });
+    await page.goto(origin + '/');
+    await page.waitForURL(origin + '/login');
+    authenticated = true;
+    await page.clock.install({ time: now });
+    await page.goto(origin + '/admin');
+    await page.getByRole('button', { name: '退出登录' }).waitFor();
+    await page.clock.fastForward(61_000);
+    await page.waitForURL(origin + '/login');
+    await page.getByText('登录已过期，请重新登录').waitFor();
+  } finally { await page.close(); }
+}
+
 async function verifyExportReceiptWithoutJobAccess(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -1142,7 +1300,10 @@ async function run() {
     await verifySystemRoleTypes(browser, origin);
     await verifyDirectoryHidesRejectedCache(browser, origin);
     await verifyPermissionCacheRevalidation(browser, origin);
+    await verifyPublishJobsMigration(browser, origin);
+    await verifyResultExportMigration(browser, origin);
     await verifyExportReceiptWithoutJobAccess(browser, origin);
+    await verifyWorkspaceSessionExpiry(browser, origin);
     await verifyResponsiveWorkspace(browser, origin);
     console.log('Chromium passed: acceptance flows, permissions and responsive workspace.');
   } finally { await browser.close(); }

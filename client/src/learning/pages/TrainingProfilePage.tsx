@@ -6,7 +6,7 @@ import { useTrainingProfileQuery } from '../../api/profile';
 import { BackButton } from '../../app/BackButton';
 import { QueryError } from '../../components/QueryError';
 import { Evidence } from '../components/ProfileTaskEvidence';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { statusLabel } from '../model/learning-state';
 import { refreshOnOpen, dateLabel } from '../model/profile-display';
 

@@ -7,7 +7,7 @@ import { useCloseTrainingPlanMutation } from '../../../api/learning';
 import { useDecidePlanMutation, usePlanMembersQuery, usePublishTrainingPlanMutation } from '../../../api/plans';
 import type { PlanDetail } from '../../../api/plans';
 import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../date-time';
+import { timeLabel } from '../../../utils/date-time';
 import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
 import { root, statuses, actions } from '../model/plan-display';
 import { CancelPlan } from './CancelPlan';

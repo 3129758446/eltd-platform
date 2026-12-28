@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useTrainingProfileSubmissionsQuery } from '../../api/profile';
 import { FileDownloadButton } from '../../components/FileDownloadButton';
 import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { refreshOnOpen } from '../model/profile-display';
 
 export function Submissions({ employeeId, planId, task, close }: { employeeId?: string; planId: string;

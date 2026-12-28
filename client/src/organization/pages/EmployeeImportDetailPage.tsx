@@ -2,10 +2,10 @@
 import { Button, Descriptions, Popconfirm, Space, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
 import { useEmployeeImportQuery, useRetryEmployeeImportMutation } from '../../api/employee-import';
-import { BackButton } from '../../app/BackButton';
+import { JobToolbar } from '../../components/JobToolbar';
 import { FileDownloadButton } from '../../components/FileDownloadButton';
 import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { importFailureReasons, importJobPolling, importJobsPath, importJobStates } from '../model/employee-import-display';
 
 function ImportDetail({ id }: { id: string }) {
@@ -14,7 +14,7 @@ function ImportDetail({ id }: { id: string }) {
   // 查询权限变更后隐藏缓存中的作业和文件，不继续显示上次响应。
   const job = query.error ? undefined : query.currentData;
   return <Space orientation="vertical" style={{ width: '100%' }}>
-    <Space><BackButton to={importJobsPath} label="返回员工导入" /><Button loading={query.isFetching} onClick={query.refetch}>刷新作业</Button></Space>
+    <JobToolbar backTo={importJobsPath} backLabel="返回员工导入" refreshing={query.isFetching} onRefresh={query.refetch} />
     <QueryError error={query.error ?? retryState.error} />
     {job && <>
       <Descriptions items={[

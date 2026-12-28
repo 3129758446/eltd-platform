@@ -4,7 +4,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { usePublishJobQuery, usePublishJobState, useRetryPublishJobMutation } from '../../../api/plans';
 import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
-import { failureLabels, jobStatuses } from '../../publish-job-labels';
+import { failureLabels, jobStatuses } from '../../jobs/model/publish-job-labels';
 import { PlanError } from './PlanError';
 
 // 轮询在到达终态后停止。重试沿用当前作业轮次对应的幂等键。

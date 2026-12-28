@@ -5,7 +5,7 @@ import { useLearnerPlanQuery } from '../../api/learning';
 import { BackButton } from '../../app/BackButton';
 import { QueryError } from '../../components/QueryError';
 import { ProgressValue } from '../components/LearningProgress';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { statusLabel, useBoundary } from '../model/learning-state';
 
 export default function PlanDetails() {

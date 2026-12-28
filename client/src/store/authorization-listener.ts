@@ -1,32 +1,13 @@
-// 装配全局 Redux Store、模板保存中间件与权限缓存监听。
-import { configureStore, createListenerMiddleware, isRejectedWithValue } from '@reduxjs/toolkit';
-import { setupListeners } from '@reduxjs/toolkit/query';
-import { eltdApi } from './api';
-import { eltdSession } from './api/session';
-import { templatesApi } from './api/templates';
-import { createTemplateEditorSaving } from './training/templates/model/template-editor-saving';
-import { templateEditorReducer } from './training/templates/model/template-editor-state';
-import type { CurrentUser } from './api/session';
+// 监听权限版本变化和接口拒绝，清理失效的 RTK Query 数据。
+import { createListenerMiddleware, isRejectedWithValue } from '@reduxjs/toolkit';
+import { eltdApi } from '../api';
+import { eltdSession } from '../api/session';
+import type { CurrentUser } from '../api/session';
+import type { AppDispatch, RootState } from './index';
 
-const authorization = createListenerMiddleware();
+export const authorization = createListenerMiddleware();
 
-const templateSaving = createTemplateEditorSaving({
-  authorized: ({ ownerId, authGeneration }) => eltdSession.getGeneration() === authGeneration &&
-    !eltdSession.accountChanged() && (!eltdSession.expectedAccount() || eltdSession.expectedAccount() === ownerId),
-  read: (dispatch, id) => dispatch(templatesApi.endpoints.templateVersion.initiate(id,
-    { subscribe: false, forceRefetch: true })).unwrap(),
-  save: (dispatch, id, draft) => dispatch(templatesApi.endpoints.saveTemplateDraft.initiate({ id, draft }, { track: false })).unwrap(),
-  publish: (dispatch, id, revision) =>
-    dispatch(templatesApi.endpoints.publishTemplate.initiate({ id, revision }, { track: false })).unwrap(),
-});
-
-export const store = configureStore({
-  reducer: { [eltdApi.reducerPath]: eltdApi.reducer, templateEditor: templateEditorReducer },
-  middleware: (getDefaultMiddleware) => getDefaultMiddleware().prepend(authorization.middleware, templateSaving.middleware).concat(eltdApi.middleware),
-});
-
-type RootState = ReturnType<typeof store.getState>;
-const listen = authorization.startListening.withTypes<RootState, typeof store.dispatch>();
+const listen = authorization.startListening.withTypes<RootState, AppDispatch>();
 const currentUser = eltdApi.endpoints.getCurrentUser;
 const selectUser = currentUser.select();
 // 权限版本包含部门范围和账号关系。只比较权限码无法识别同一权限下的数据范围变化。
@@ -68,5 +49,3 @@ listen({
     }
   },
 });
-
-setupListeners(store.dispatch);

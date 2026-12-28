@@ -7,7 +7,7 @@ import { useReviewPlanOptionsQuery, useReviewQueueQuery } from '../../api/learni
 import { QueryError } from '../../components/QueryError';
 import { PlanScopeFilters } from '../../training/plans/components/PlanScopeFilters';
 import { usePlanListLocation } from '../../training/plans/model/plan-list-location';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { useBoundary } from '../model/learning-state';
 import { root, labels, groups } from '../model/review-queue';
 

@@ -14,7 +14,7 @@ import { BackButton } from '../../app/BackButton';
 import { FileDownloadButton } from '../../components/FileDownloadButton';
 import { QueryError } from '../../components/QueryError';
 import { useIdempotencyKey } from '../../hooks/useIdempotencyKey';
-import { WorkspaceDraftContext } from '../../workspace-draft';
+import { WorkspaceDraftContext } from '../../app/workspace-draft';
 import { ProgressValue } from '../components/LearningProgress';
 import { History } from '../components/PracticeSubmissionHistory';
 import { statusLabel, useBoundary } from '../model/learning-state';

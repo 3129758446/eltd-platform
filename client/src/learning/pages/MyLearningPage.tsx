@@ -6,7 +6,7 @@ import { useLearnerPlansQuery } from '../../api/learning';
 import type { LearnerPlan } from '../../api/learning';
 import { QueryError } from '../../components/QueryError';
 import { ProgressValue } from '../components/LearningProgress';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 import { statusLabel, useBoundary } from '../model/learning-state';
 
 export default function MyPlans() {

@@ -3,7 +3,7 @@ import { Button, Input, Pagination, Select, Space, Table } from 'antd';
 import { Link } from 'react-router-dom';
 import { usePlanApprovalsQuery } from '../../../api/plans';
 import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../date-time';
+import { timeLabel } from '../../../utils/date-time';
 import { PlanError } from '../components/PlanError';
 import { PlanScopeFilters } from '../components/PlanScopeFilters';
 import { root, statuses } from '../model/plan-display';

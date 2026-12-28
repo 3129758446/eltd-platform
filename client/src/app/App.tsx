@@ -1,7 +1,8 @@
+// 装配应用主题、语言和路由容器。
 import { ConfigProvider, type ThemeConfig } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
-import { EltdRoutes } from './app/routes';
-import './app/workspace.css';
+import { EltdRoutes } from './routes';
+import './workspace.css';
 
 const workspaceTheme: ThemeConfig = {
   token: {

@@ -2,7 +2,7 @@
 import { Card, List, Space, Typography } from 'antd';
 import type { Submission } from '../../api/learning';
 import { FileDownloadButton } from '../../components/FileDownloadButton';
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 
 export function History({ records }: { records: Submission[] }) {
   return <Card title="实践提交记录">

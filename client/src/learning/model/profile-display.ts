@@ -1,5 +1,5 @@
 // 定义档案查询时机和缺失时间的展示文案。
-import { timeLabel } from '../../date-time';
+import { timeLabel } from '../../utils/date-time';
 
 export const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
 

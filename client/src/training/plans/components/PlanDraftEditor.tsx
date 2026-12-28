@@ -8,9 +8,9 @@ import {
 } from '../../../api/plans';
 import type { Draft, PlanDetail } from '../../../api/plans';
 import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../date-time';
+import { timeLabel } from '../../../utils/date-time';
 import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
-import { WorkspaceDraftContext } from '../../../workspace-draft';
+import { WorkspaceDraftContext } from '../../../app/workspace-draft';
 import { draftDate, formFields } from '../model/draft-form';
 import type { DraftFields } from '../model/draft-form';
 import { root } from '../model/plan-display';
