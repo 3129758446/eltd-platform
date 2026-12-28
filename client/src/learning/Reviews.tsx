@@ -1,3 +1,4 @@
+// 提供导师审核列表和实践提交详情，保留计划范围筛选与审核导航。
 import { BackButton } from '../app/BackButton';
 import { Button, Card, Descriptions, Input, Modal, Pagination, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
@@ -6,8 +7,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useDecidePracticeMutation, usePracticeSubmissionQuery, useReviewPlanOptionsQuery, useReviewQueueQuery } from '../api/learning';
 import type { ReviewGroup } from '../api/learning';
 import { QueryError } from '../organization/fields';
-import { PlanScopeFilters } from '../training/PlanScopeFilters';
-import { usePlanListLocation } from '../training/plan-list-location';
+import { PlanScopeFilters } from '../training/plans/components/PlanScopeFilters';
+import { usePlanListLocation } from '../training/plans/model/plan-list-location';
 import { EvidenceDownload } from './learning-ui';
 import { statusLabel, timeLabel, useBoundary } from './learning-state';
 

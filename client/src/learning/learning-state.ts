@@ -1,4 +1,5 @@
-import { useEffect, useRef } from 'react';
+// 定义学习状态文案，并在服务端给定的截止时间点重新读取可用操作。
+import { useEffect } from 'react';
 
 export const statusLabel: Record<string, string> = {
   LOCKED: '未解锁', READY: '待学习', IN_PROGRESS: '学习中', SUBMITTED: '待审核',
@@ -19,12 +20,4 @@ export function useBoundary(data: { serverNow: string; nextBoundaryAt: string | 
     const timer = window.setTimeout(() => { void refetch(); }, Math.min(delay + 25, 2_147_483_647));
     return () => window.clearTimeout(timer);
   }, [boundary, now, refetch]);
-}
-
-export function useLearningKey() {
-  const current = useRef<{ value: string; key: string } | undefined>(undefined);
-  return (value: string) => {
-    if (current.current?.value !== value) current.current = { value, key: crypto.randomUUID() };
-    return current.current.key;
-  };
 }

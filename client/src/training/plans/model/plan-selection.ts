@@ -1,4 +1,5 @@
-import type { EmployeeSelectionFilter, PlanSelection } from '../api/plans';
+// 处理培训名单当前页勾选、跨页保留与排除项限制。
+import type { EmployeeSelectionFilter, PlanSelection } from '../../../api/plans';
 
 export function sameEmployeeFilter(left: EmployeeSelectionFilter, right: EmployeeSelectionFilter) {
   return left.deptId === right.deptId && left.positionId === right.positionId && (left.keyword ?? '') === (right.keyword ?? '');

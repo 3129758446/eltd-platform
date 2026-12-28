@@ -1,3 +1,4 @@
+// 提供员工学习首页、培训计划详情和阅读或实践任务页面。
 import { BackButton } from '../app/BackButton';
 import { Alert, Button, Card, Descriptions, Input, List, Modal, Pagination, Progress, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
 import { useContext, useEffect, useState } from 'react';
@@ -9,7 +10,8 @@ import type { LearnerPlan, Submission } from '../api/learning';
 import { QueryError } from '../organization/fields';
 import { WorkspaceDraftContext } from '../workspace-draft';
 import { EvidenceDownload } from './learning-ui';
-import { statusLabel, timeLabel, useBoundary, useLearningKey } from './learning-state';
+import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
+import { statusLabel, timeLabel, useBoundary } from './learning-state';
 
 function ProgressValue({ completedCount, totalCount }: Pick<LearnerPlan, 'completedCount' | 'totalCount'>) {
   return <Progress percent={totalCount ? Math.round(100 * completedCount / totalCount) : 0}
@@ -98,7 +100,7 @@ function TaskDetails({ id }: { id: string }) {
   const dirty = Boolean(content || attachment);
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
     (workspace?.isDirty() ?? dirty) && currentLocation.pathname !== nextLocation.pathname);
-  const keyFor = useLearningKey();
+  const keyFor = useIdempotencyKey();
   useBoundary(task, result.refetch);
   useEffect(() => {
     workspace?.setDirty(dirty);

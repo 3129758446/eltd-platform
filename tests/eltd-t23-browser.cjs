@@ -1,3 +1,4 @@
+// 使用 Chromium 和模拟 API 验证业务页面、权限入口和关键状态变化。
 const assert = require('node:assert/strict');
 const { createServer } = require('node:http');
 const { readFile } = require('node:fs/promises');
@@ -280,6 +281,103 @@ async function verifyCourseToolbarAndConfirmation(browser, origin) {
     await dialog.getByRole('button', { name: '确认停用' }).click();
     await row.getByText('停用', { exact: true }).waitFor();
     assert.deepEqual(writes, [{ status: 'INACTIVE' }]);
+  } finally { await page.close(); }
+}
+
+async function verifyPlanRoutePermissions(browser, origin) {
+  const planRoot = '/admin/plans';
+  const cases = [
+    { permission: 'create', endpoint: 'training-plans', entry: '新建计划', denied: '/new/quick', error: '当前账号没有快速下发权限' },
+    { permission: 'approve', endpoint: 'plan-approvals', entry: '审批范围', denied: '/new', error: '当前账号没有创建培训计划的权限' },
+    { permission: 'transfer-owner', endpoint: 'training-plans/transfer-candidates', entry: '刷新待接管计划',
+      denied: '/approvals', error: '当前账号没有培训计划审批权限' },
+  ];
+  for (const { permission, endpoint, entry, denied, error } of cases) {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(12000);
+    try {
+      await mockApi(page, (url, _request, send) => {
+        if (url === '/api/v1/' + endpoint) return send(pageData([]));
+      }, undefined, { ...user, permissionCodes: ['training:plan:' + permission] });
+      // 角色入口既要渲染正确的页面，也只能请求该入口对应的列表接口。
+      const loading = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/v1/' + endpoint);
+      await page.goto(origin + planRoot);
+      assert.equal((await loading).status(), 200);
+      await page.getByLabel(entry).or(page.getByRole('button', { name: entry, exact: true })).waitFor();
+      if (permission === 'create') {
+        await page.getByRole('button', { name: '新建计划', exact: true }).click();
+        await page.getByRole('button', { name: '创建草稿' }).waitFor();
+        await page.getByRole('link', { name: '返回培训计划' }).click();
+        await page.waitForURL(origin + planRoot);
+      }
+      await page.goto(origin + planRoot + denied);
+      await page.getByText(error, { exact: true }).waitFor();
+    } finally { await page.close(); }
+  }
+}
+
+async function verifyQuickPlanMigration(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const planRoot = '/admin/plans';
+  const api = '/api/v1/training-plans';
+  const id = 'migration-quick-plan';
+  const previewId = 'migration-roster';
+  const employee = { id: 'migration-employee', displayName: '验收员工', employeeNo: 'TEST-01', deptId: 'migration-dept' };
+  const plan = { id, name: '快速培训验收', mode: 'QUICK', ownerId: user.id, memberCount: 0,
+    startAt: iso(now), dueAt: iso(cutoff), reviewUntil: iso(cutoff), approvals: [], allowedCommands: [] };
+  const attempts = [];
+  const selection = { mode: 'ALL_MATCHING', filter: { status: 'ACTIVE' }, excludedIds: [] };
+  let previews = 0;
+  try {
+    await mockApi(page, (url, request, send, route) => {
+      if (url === api && request.method() === 'POST') return send({ ...plan, status: 'DRAFT', revision: 1 });
+      if (url === api + '/quick-course-options') return send(pageData([{ id: 'course-version', title: '快速培训资料', versionNo: 1 }]));
+      if (url === api + '/employee-options') return send(pageData([employee]));
+      if (url === api + '/employee-filters') return send({ departments: [], positions: [] });
+      if (url === api + '/' + id + '/draft' && request.method() === 'PUT') {
+        const data = request.postDataJSON();
+        assert.equal(data.revision, 1);
+        assert.deepEqual(data.courseVersionIds, ['course-version']);
+        assert.deepEqual(data.selection, selection);
+        return send({ ...plan, status: 'DRAFT', revision: 2 });
+      }
+      if (url === '/api/v1/employees/selection-preview') {
+        previews++;
+        assert.deepEqual(request.postDataJSON(), { planId: id, revision: 2, selection });
+        return send({ previewId, count: 1, sample: [employee], expiresAt: iso(cutoff) });
+      }
+      if (url === api + '/' + id + '/direct-publish') {
+        attempts.push({ key: request.headers()['idempotency-key'], data: request.postDataJSON() });
+        if (attempts.length === 1) return route.fulfill({ status: 503,
+          json: { code: 50300, msg: '验收模拟暂时失败', data: null, requestId: 'migration' } });
+        return send({ id, status: 'PUBLISHING', revision: 3 });
+      }
+      if (url === api + '/' + id) return send({ ...plan, draft: null, status: 'ACTIVE', revision: 4 });
+    }, undefined, { ...user, permissionCodes: ['training:plan:create', 'training:plan:direct-publish'] });
+    await page.goto(origin + planRoot + '/new/quick');
+    await page.getByLabel('计划名称').fill(plan.name);
+    await page.getByRole('link', { name: '返回培训计划' }).click();
+    const leave = page.getByRole('dialog', { name: '放弃未保存的计划修改？' });
+    await leave.getByRole('button', { name: /取\s*消/ }).click();
+    assert.equal(await page.getByLabel('计划名称').inputValue(), plan.name);
+    await page.getByLabel('课程版本').click();
+    await page.getByText('快速培训资料 v1', { exact: true }).click();
+    await page.getByRole('button', { name: '全选当前筛选' }).click();
+    await page.getByRole('button', { name: '预览并下发' }).click();
+    const confirm = page.getByRole('dialog', { name: '确认下发 · 1 人' });
+    await confirm.getByText(employee.displayName).waitFor();
+    await confirm.getByRole('button', { name: '确认下发' }).click();
+    await confirm.getByText('验收模拟暂时失败').waitFor();
+    await confirm.getByRole('button', { name: '确认下发' }).click();
+    await page.waitForURL(origin + planRoot + '/' + id);
+    await page.getByRole('heading', { name: '快速培训验收 · 已激活' }).waitFor();
+    // 不更换名单或修订时，失败后重试应发送相同请求和幂等键。
+    assert.equal(previews, 1);
+    assert.equal(attempts.length, 2);
+    assert.ok(attempts[0].key);
+    assert.deepEqual(attempts[0].data, { revision: 2, previewId });
+    assert.deepEqual(attempts[1], attempts[0]);
   } finally { await page.close(); }
 }
 
@@ -653,6 +751,8 @@ async function run() {
     await verifyTemplateHistoryNavigation(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
+    await verifyPlanRoutePermissions(browser, origin);
+    await verifyQuickPlanMigration(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);
     await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);

@@ -1,10 +1,11 @@
+// 在计划表单中处理员工筛选、跨页选择和筛选全选。
 import { Alert, Button, Input, Pagination, Popconfirm, Select, Space, Table, TreeSelect, Typography } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useLazyPlanEmployeeOptionsQuery, usePlanEmployeeFiltersQuery } from '../api/plans';
-import type { EmployeeSelectionFilter, PlanSelection } from '../api/plans';
-import { QueryError } from '../organization/fields';
-import { availableStaffPage, changeSelectionPage, pageSelection, sameEmployeeFilter } from './plan-selection';
+import { useLazyPlanEmployeeOptionsQuery, usePlanEmployeeFiltersQuery } from '../../../api/plans';
+import type { EmployeeSelectionFilter, PlanSelection } from '../../../api/plans';
+import { QueryError } from '../../../organization/fields';
+import { availableStaffPage, changeSelectionPage, pageSelection, sameEmployeeFilter } from '../model/plan-selection';
 
 const pageSize = 20;
 const paramsKeys = { page: 'staffPage', dept: 'staffDept', pos: 'staffPosition', keyword: 'staffKeyword' };

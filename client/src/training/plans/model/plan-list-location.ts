@@ -1,3 +1,4 @@
+// 将计划列表筛选条件和页码同步到路由查询参数。
 import { useSearchParams } from 'react-router-dom';
 
 export function usePlanListLocation() {

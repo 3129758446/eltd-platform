@@ -1,16 +1,17 @@
+// 声明应用路由和工作台入口，业务页面在进入对应路由时加载。
 import { Spin } from 'antd';
 import { lazy, Suspense } from 'react';
 import { createBrowserRouter, createRoutesFromElements, Navigate, Outlet, Route, RouterProvider } from 'react-router-dom';
 import { Login } from './Login';
 import { RouteError } from './RouteError';
 import { Workspace } from './Workspace';
+import PlanRoutes from '../training/plans/routes';
 
 const Organization = lazy(() => import('../organization/Organization'));
 const AdminHome = lazy(() => import('./AdminHome'));
 const CourseCategories = lazy(() => import('../resources/CourseCategories'));
 const Courses = lazy(() => import('../resources/Courses'));
 const Templates = lazy(() => import('../training/Templates'));
-const Plans = lazy(() => import('../training/Plans'));
 const MentorAssignments = lazy(() => import('../training/MentorAssignments'));
 const Jobs = lazy(() => import('../training/Jobs'));
 const MyPlans = lazy(() => import('../learning/Learning').then((module) => ({ default: module.MyPlans })));
@@ -41,12 +42,12 @@ const routes = createRoutesFromElements(
     </Route>
     <Route path="/admin/plans" element={<Workspace title="培训管理端" plans />}>
       <Route element={<Suspense fallback={<Spin />}><Outlet /></Suspense>}>
-        <Route index element={<Plans />} />
-        <Route path="new" element={<Plans page="new" />} />
-        <Route path="new/quick" element={<Plans page="quick" />} />
-        <Route path="approvals" element={<Plans page="approvals" />} />
-        <Route path="transfers" element={<Plans page="transfers" />} />
-        <Route path=":id" element={<Plans page="detail" />} />
+        <Route index element={<PlanRoutes />} />
+        <Route path="new" element={<PlanRoutes page="new" />} />
+        <Route path="new/quick" element={<PlanRoutes page="quick" />} />
+        <Route path="approvals" element={<PlanRoutes page="approvals" />} />
+        <Route path="transfers" element={<PlanRoutes page="transfers" />} />
+        <Route path=":id" element={<PlanRoutes page="detail" />} />
       </Route>
       <Route path="*" element={<Navigate to="/admin/plans" replace />} />
     </Route>

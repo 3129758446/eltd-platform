@@ -15,8 +15,4 @@ server/data/
 .eltd-files/
 面试问答手册.md
 
-# 本机保留的历史设计稿
-/docs/ELTD-PRDv0.1.md
-/docs/ELTD-PRDv0.2.md
-/docs/ELTD-TDDv0.1.md
-/docs/ELTD-TDDv0.2.md
+

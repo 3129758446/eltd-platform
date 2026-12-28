@@ -1,3 +1,4 @@
+// 展示当前用户的培训待办总览、待关闭计划和过期审核明细。
 import { BackButton } from '../app/BackButton';
 import { ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined, FolderOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Flex, Pagination, Skeleton, Space, Table, Typography } from 'antd';
@@ -6,7 +7,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
 import { useWorkbenchClosuresQuery, useWorkbenchExpiredReviewsQuery, useWorkbenchTodosQuery } from '../api/workbench';
 import { QueryError } from '../organization/fields';
-import { PlanScopeFilters } from '../training/PlanScopeFilters';
+import { PlanScopeFilters } from '../training/plans/components/PlanScopeFilters';
 import { timeLabel } from './learning-state';
 
 const polling = { pollingInterval: 15_000, refetchOnMountOrArgChange: true };

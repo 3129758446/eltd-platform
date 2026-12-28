@@ -1,3 +1,4 @@
+// 显示来自 URL 的计划和部门范围，并支持清除范围筛选。
 import { Button, Space, Tag } from 'antd';
 import { useSearchParams } from 'react-router-dom';
 
