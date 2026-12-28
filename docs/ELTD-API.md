@@ -54,7 +54,7 @@
 | POST `/course-versions/:id/publish` · POST `/course-versions/:id/unpublish` | 两项命令均需 `revision`，下架还须提供 `reason` | 需 `resource:read` 及全组织 `resource:course:publish`。发布人员可只读待发布草稿和关联附件。已发布正文不可变 |
 | POST `/files` · GET `/files/:id` · GET `/files/:id/download` | 上传 multipart，返回 `File`；查看元数据和下载 | M1 仅接受 `COURSE_RESOURCE`。文件大小、类型、用途和版本访问权在服务端校验 |
 
-M1.1 的登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。登录和刷新响应均返回固定的 `sessionExpiresAt`，会话到期后客户端自动回到登录页。刷新凭据随请求轮换，原有 7 天会话期限保持固定，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制管理端入口。员工绑定及部门数据范围随 M1.2 交付。
+登录、刷新和退出要求请求 `Origin` 与 `ELTD_WEB_ORIGIN` 一致。Access Token 有效期为 15 分钟，只保存在前端内存。刷新 Cookie 使用 `HttpOnly` 和 `SameSite=Lax`，HTTPS 下启用 `Secure`。登录和刷新响应均返回固定的 `sessionExpiresAt`，会话到期后客户端自动回到登录页。刷新凭据随请求轮换，原有 7 天会话期限保持固定，前端同一页面内的并发请求共享刷新结果。服务端发现已轮换的凭据被再次使用时撤销该会话，账号停用和改密也会使旧会话失效。`/auth/me` 返回当前权限，`workspace:admin` 控制通用管理端入口，独立业务工作台使用各自的权限。
 
 M1.2 的员工列表和详情使用 `employee:read`，新增和修改使用 `employee:manage`。跨部门调动同时校验原部门和目标部门，列表中的范围外筛选返回空页，读取或修改范围外的已存在员工返回 403。按当前操作的权限码查询角色范围，树型范围随部门结构实时计算，祖先节点只用于导航。停用员工时同事务撤销已绑定账号的会话。
 

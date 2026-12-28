@@ -1,4 +1,4 @@
-# Stage 1: 构建前端
+# 第一阶段：构建前端
 FROM node:22-alpine AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -6,7 +6,7 @@ RUN npm config set registry https://registry.npmmirror.com/ && npm ci --legacy-p
 COPY . .
 RUN npm run build
 
-# Stage 2: Nginx 运行
+# 第二阶段：运行 Nginx
 FROM nginx:alpine
 COPY --from=builder /app/dist /usr/share/nginx/html
 COPY nginx.conf /etc/nginx/conf.d/default.conf

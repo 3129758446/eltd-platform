@@ -28,6 +28,7 @@ type RootState = ReturnType<typeof store.getState>;
 const listen = authorization.startListening.withTypes<RootState, typeof store.dispatch>();
 const currentUser = eltdApi.endpoints.getCurrentUser;
 const selectUser = currentUser.select();
+// 权限版本包含部门范围和账号关系。只比较权限码无法识别同一权限下的数据范围变化。
 const permissionVersion = (user: CurrentUser) => user.authorizationVersion ?? JSON.stringify(
   [user.id, user.employeeId, user.roleCodes, user.permissionCodes, user.globalPermissionCodes],
 );

@@ -155,6 +155,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
     });
   }
 
+  // 实例、任务和成员检查点在同一批事务内提交。重试跳过已完成的成员。
   private async batch(tx: EntityManager, job: Locked) {
     if (Number(job.expired)) throw new DeadlineReached();
     const tasks: { id: string; stageOrder: number; taskOrder: number }[] = await tx.query(`

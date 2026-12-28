@@ -7,7 +7,7 @@
 | 项目 | ELTD / `eltd-platform` |
 | 文档版本 | V1.2 春招交付设计基线（待评审，目标产品 V1.0） |
 | 日期 | 2026-12-16 |
-| 需求依据 | [ELTD 产品需求与设计文档](ELTD-PRD.md) |
+| 需求依据 | [ELTD 产品需求与设计文档](ELTD-PRDv0.2.md) |
 | 代码来源 | [EduFlow 原仓库](https://github.com/3129758446/eduFlow-course-admin) |
 | 架构 | React SPA + NestJS 模块化单体 + 独立 Worker + MySQL + Redis |
 | 用途 | 方案评审、开发、接口联调、测试、部署、运维、项目复盘 |
@@ -389,7 +389,7 @@ QUICK 直接发布时，在同一事务内锁定计划及资源版本、复算�
 以下为结构示意，模块路径与类型在实现时补齐，非可直接运行代码：
 
 ```ts
-// store/index.ts
+// 示例文件：store/index.ts
 export const listenerMiddleware = createListenerMiddleware();
 export const store = configureStore({
   reducer: {
@@ -632,7 +632,7 @@ await db.transaction(async tx => {
   const counts = await countTasks(tx, instance.id); // 首版每人<=100任务，真实计数优先
   await updateInstanceProgress(tx, instance.id, counts);
   if (counts.done === counts.total) {
-    await archiveGraduationOnce(tx, instance.id); // UNIQUE(instance_id)
+    await archiveGraduationOnce(tx, instance.id); // 依靠 UNIQUE(instance_id) 避免重复归档
   }
   await appendSafeAudit(tx, actor, action);
 });
@@ -948,4 +948,4 @@ volumes:
 - [NestJS](https://docs.nestjs.com/)、[TypeORM](https://typeorm.io/)、[BullMQ](https://docs.bullmq.io/)、[MySQL 8.0](https://dev.mysql.com/doc/refman/8.0/en/)、[Redis](https://redis.io/docs/latest/)：事务、队列与缓存实现参考。
 - [Playwright](https://playwright.dev/)、[Vitest](https://vitest.dev/)、[k6](https://grafana.com/docs/k6/latest/)、[GitHub Actions](https://docs.github.com/en/actions)、[Docker Compose](https://docs.docker.com/compose/)：质量与交付参考。
 
-配套产品设计：[ELTD-PRD.md](ELTD-PRD.md)。
+配套产品设计：[ELTD-PRDv0.2.md](ELTD-PRDv0.2.md)。

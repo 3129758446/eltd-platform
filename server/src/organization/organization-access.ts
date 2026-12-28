@@ -134,6 +134,7 @@ export class OrganizationAccess {
   }
 
   async departmentScope(permission: string, tree?: Department[]) {
+    // 未获授、全组织、指定部门分别用 undefined、null 和集合表示。空集合表示有权限码但没有可见部门。
     const grants = await this.permissionGrants([permission]);
     if (!grants.length) return undefined;
     if (grants.some((grant) => effectiveScopeType(grant) === 'ALL')) return null;

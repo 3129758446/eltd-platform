@@ -67,6 +67,7 @@ export class DurableFileQueue {
       WHERE id=? AND attempt=? AND type=? AND status IN ${active}`, [reason, ref.id, ref.attempt, this.kind]);
   }
 
+  // MySQL 持久化作业状态。领取下一次检查时间后才访问 Redis，避免多个 Worker 重复派发。
   private async poll() {
     const db = await this.database.initialize();
     const rows: DispatchRow[] = await db.query(`SELECT id,attempt,status,dispatch_failures AS dispatchFailures FROM async_jobs WHERE type='${this.kind}'

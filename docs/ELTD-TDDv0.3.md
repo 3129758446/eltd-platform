@@ -135,7 +135,7 @@ Web 和 API 分离构建；API 与 Worker 共用 NestJS 业务模块和镜像，
 
 ## 4. 目标工程结构与模块职责
 
-采用你已有的前端“技术职责一级目录，业务领域二级目录”方式。新仓库从第一天采用 `client/` 与 `server/`，不引入旧 Koa 目录、旧接口适配层或历史数据脚本。
+设计以 `client/` 与 `server/` 分离交付。当前前端入口位于 `client/src/main.tsx`，后端入口位于 `server/src/main.ts`。以下目录树用于说明设计分工，实际启动、迁移及部署入口见 [开发文档](ELTD-DEV-PLAN.md)。
 
 ```text
 eltd-platform/
@@ -400,7 +400,7 @@ QUICK 直接发布时，在同一事务内锁定计划及资源版本、复算�
 以下为结构示意，模块路径与类型在实现时补齐，非可直接运行代码：
 
 ```ts
-// store/index.ts
+// 示例文件：store/index.ts
 export const listenerMiddleware = createListenerMiddleware();
 export const store = configureStore({
   reducer: {
@@ -649,7 +649,7 @@ await db.transaction(async tx => {
   const counts = await countTasks(tx, instance.id); // 首版每人<=100任务，真实计数优先
   await updateInstanceProgress(tx, instance.id, counts);
   if (counts.done === counts.total) {
-    await archiveGraduationOnce(tx, instance.id); // UNIQUE(instance_id)
+    await archiveGraduationOnce(tx, instance.id); // 依靠 UNIQUE(instance_id) 避免重复归档
   }
   await appendSafeAudit(tx, actor, action);
 });

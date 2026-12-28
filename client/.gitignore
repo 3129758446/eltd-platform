@@ -1,4 +1,4 @@
-# Logs
+# 日志文件
 logs
 *.log
 npm-debug.log*
@@ -11,7 +11,7 @@ node_modules
 dist-ssr
 *.local
 
-# Editor directories and files
+# 编辑器配置目录和文件
 .vscode/*
 !.vscode/extensions.json
 .idea

@@ -4,7 +4,7 @@
 
 ## 1. 数据库与类型约定
 
-本地开发库为 `eltd_platform_db`。已在本机 MySQL 8.0.45 验证库存在，默认字符集为 `utf8mb4`，排序规则为 `utf8mb4_0900_ai_ci`，初始化业务表之前共 0 张表。测试使用独立实例或每次运行唯一的测试库，演示与生产使用各自独立的 MySQL 配置和授权。
+本地开发库为 `eltd_platform_db`，使用 MySQL 8.0、字符集 `utf8mb4` 和排序规则 `utf8mb4_0900_ai_ci`。测试按次创建 `eltd_platform_db_test_<随机标识>`，正常结束后由测试清理。演示和生产使用独立的 MySQL 配置和授权。
 
 ```sql
 CREATE DATABASE IF NOT EXISTS eltd_platform_db
@@ -15,7 +15,7 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 - 时间使用 UTC `DATETIME(3)`，API 使用 ISO 8601。连接与 DTO 映射显式统一 UTC。业务变更在拿到锁后由服务端 Clock 判断。
 - 版本和计数使用 `INT UNSIGNED`，版本从 1 起。状态使用 `VARCHAR(32)` 与明确的枚举约束。名称初始上限 120 字符，短编码 64 字符，原因 500 字符，Markdown 使用 `MEDIUMTEXT`，结构化草稿和审计摘要使用 `JSON`。
 - 下表省略常规创建/更新时间。用 `?` 标记可空字段，`UQ` 表示唯一键，`IDX` 表示普通索引。历史关联默认使用 `ON DELETE RESTRICT`；草稿删除由服务按依赖顺序执行。需保留历史的对象使用停用或下架。
-- TypeORM 使用独立 ELTD DataSource，`synchronize: false`。当前 EduFlow 启动入口仍装载旧迁移及初始化，直接将其指向新库会产生旧表。
+- 当前后端使用 ELTD DataSource，关闭 `synchronize` 和 `migrationsRun`。由部署流程显式执行迁移，完成记录存放在 `eltd_migrations`，`/health/ready` 检查当前镜像要求的迁移是否齐全。
 
 ## 2. M1 组织、授权与资源
 
@@ -40,6 +40,8 @@ CREATE DATABASE IF NOT EXISTS eltd_platform_db
 | `audit_logs` | `id,actor_id?,action,resource_type,resource_id,request_id,safe_detail,created_at` | IDX `(resource_type,resource_id,created_at,id)`、`(actor_id,created_at,id)`，系统作业可无用户 actor。课程版本发布和下架随状态更新写入同一事务，记录旧状态、新状态、修订及下架原因 |
 
 范围类型首版采用 `ALL`、`DEPARTMENT`、`DEPARTMENT_TREE`。全组织范围的部门为空，部门范围必须关联部门。对具体操作仅合并授予该权限的角色范围。员工自有资料、导师分派和计划负责人身份由资源关系额外约束。授权变更按 TDD 更新授权版本并使旧结果失效。对敏感命令使用当前有效授权。
+
+系统 HR 的 `org:read` 和 `employee:read` 由鉴权规则解析为全组织查询范围。计划、档案与统计仍按各自的权限范围计算，转授权要求显式的 `ALL`。系统角色与权限由数据库迁移预置，管理员初始化仅创建账号及其角色授权。
 
 ## 3. M2 培训、学习与持久作业
 

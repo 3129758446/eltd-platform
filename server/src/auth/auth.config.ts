@@ -2,7 +2,6 @@ export const ELTD_AUTH_CONFIG = Symbol('ELTD_AUTH_CONFIG');
 export const ELTD_REFRESH_COOKIE = 'eltd_refresh';
 export const ACCESS_TTL = 15 * 60;
 export const REFRESH_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-export const ADMIN_WORKSPACE_PERMISSION = 'workspace:admin';
 
 export interface EltdAuthConfig {
   secret: string;

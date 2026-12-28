@@ -1882,7 +1882,7 @@ describe('ELTD M1.3 course resources with MySQL', () => {
         throw new Error('Dispatcher did not rescan the interrupted job');
       };
       await waitForScan();
-      // A second single-flight scan proves the first scan completed its Redis operation.
+      // 扫描不会重叠。第二次扫描开始，说明第一次扫描已完成 Redis 操作。
       await waitForScan();
       expect(await queue.getJobState(redisId)).toBe('unknown');
       expect((await authGet('/api/v1/jobs/' + pending.jobId).expect(200)).body.data)

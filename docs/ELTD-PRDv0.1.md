@@ -10,7 +10,7 @@
 | 版本 | V1.0 产品设计基线（待评审） |
 | 日期 | 2026-12-15 |
 | 原项目 | [EduFlow](https://github.com/3129758446/eduFlow-course-admin) |
-| 配套文件 | [ELTD 技术设计与研发交付方案](ELTD-TDD.md) |
+| 配套文件 | [ELTD 技术设计与研发交付方案](ELTD-TDDv0.1.md) |
 | 用途 | 产品立项、需求评审、研发实施、测试验收及版本迭代 |
 
 > 本文定义拟开发的目标产品，并非已上线的功能清单。所有示例企业、人员及数据均为模拟场景；验收指标是待验证目标，不是实测成果。P0 为 V1.0 发布范围，P1/P2 不阻塞首版发布。文档中的 Mermaid 图为可编辑的流程设计，支持 Mermaid 的 Markdown 阅读器可直接渲染。
@@ -374,4 +374,4 @@ stateDiagram-v2
 - 原仓库：[EduFlow README 与代码](https://github.com/3129758446/eduFlow-course-admin)。项目事实依据公开 README，代码运行与数据库细节等待 M0 验证。
 - 行业产品参考（用于理解产品类别，不表示本项目已实现其功能）：[SAP SuccessFactors Learning](https://www.sap.com/products/hcm/corporate-lms.html)、[Moodle Workplace](https://docs.moodle.org/en/Moodle_Workplace)。
 - 待评审：导师默认分配方式、截止与宽限规则、历史数据映射、文件保留期限和压测环境。本文已给出首版默认规则，开发前将确认后的版本写入变更日志。
-- 配套技术设计：[ELTD-TDD.md](ELTD-TDD.md)。
+- 配套技术设计：[ELTD-TDDv0.1.md](ELTD-TDDv0.1.md)。
