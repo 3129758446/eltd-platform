@@ -1,45 +1,23 @@
-import { Alert, Button, Card, List, Modal, Popconfirm, Space, Spin, Tag, Typography } from 'antd';
-import { useContext, useEffect, useLayoutEffect, useState } from 'react';
+// 协调模板编辑会话、保存发布、复制草稿和离页保护。
+import { Alert, Button, Modal, Space, Spin, Popconfirm, Tag, Typography } from 'antd';
+import { useEffect, useState, useContext, useLayoutEffect } from 'react';
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { Link, useBlocker, useNavigate } from 'react-router-dom';
-import { BackButton } from '../app/BackButton';
-import { eltdSession } from '../api/session';
-import { useCopyTemplateVersionMutation, useImportTemplateDraftMutation } from '../api/templates';
-import type { TemplateVersion } from '../api/templates';
-import { QueryError } from '../organization/fields';
-import { WorkspaceDraftContext } from '../workspace-draft';
+import { Link, useNavigate, useBlocker } from 'react-router-dom';
+import { eltdSession } from '../../../api/session';
+import { useCopyTemplateVersionMutation, useImportTemplateDraftMutation } from '../../../api/templates';
+import type { TemplateVersion } from '../../../api/templates';
+import { BackButton } from '../../../app/BackButton';
+import { QueryError } from '../../../organization/fields';
+import { WorkspaceDraftContext } from '../../../workspace-draft';
+import { editorActions as actions, selectDraft, selectEditor, selectWritable, validateDraft } from '../model/template-editor-state';
+import type { EditorRoot } from '../model/template-editor-state';
 import { EditorFields } from './TemplateEditorFields';
-import { editorActions as actions, selectDraft, selectEditor, selectWritable, validateDraft } from './template-editor-state';
-import type { EditorRoot } from './template-editor-state';
+import { Preview } from './TemplatePreview';
 
 const saveLabels = { idle: '已加载服务器草稿', dirty: '有未保存修改', saving: '正在保存', saved: '草稿已保存',
   error: '保存失败', conflict: '版本冲突，自动保存已暂停' };
 
-function Preview({ forPublish, close }: { forPublish: boolean; close: () => void }) {
-  const draft = useSelector(selectDraft);
-  if (!draft) return null;
-  const errors = validateDraft(draft, forPublish);
-  return <Modal title="校验并预览" open onCancel={close} footer={<Button onClick={close}>关闭</Button>}>
-    {errors.length > 0 ? <List dataSource={errors} renderItem={({ id, message }) => <List.Item>
-      <Button type="link" onClick={() => {
-        close();
-        // 等待对话框关闭后把焦点还给对应表单区域。
-        requestAnimationFrame(() => {
-          const field = document.getElementById(id);
-          field?.scrollIntoView({ block: 'center' });
-          (field instanceof HTMLInputElement ? field : field?.querySelector<HTMLElement>('input') ?? field?.querySelector('button'))?.focus();
-        });
-      }}>{message}</Button>
-    </List.Item>} /> : <Alert type="success" title="表单校验通过" />}
-    <Typography.Paragraph>{draft.name}</Typography.Paragraph>
-    {draft.stages.map((stage, index) => <Card key={stage.id} size="small" title={(index + 1) + '. ' + stage.title}>
-      <List dataSource={stage.tasks} renderItem={(task) => <List.Item>
-        {task.sortOrder}. {task.title} · {task.type === 'READ' ? '阅读' : '实践'}
-      </List.Item>} />
-    </Card>)}
-  </Modal>;
-}
-
+// 会话绑定账号、登录代次与版本。离开时由保存中间件停止该会话后续写入。
 export function TemplateEditor({ initial, ownerId, edit, publish, historyPath }: {
   initial: TemplateVersion; ownerId: string; edit: boolean; publish: boolean; historyPath: string;
 }) {

@@ -1,6 +1,7 @@
+// 管理模板编辑会话、规范化实体、撤销重做以及草稿校验。
 import { createAction, createEntityAdapter, createSelector, createSlice, current } from '@reduxjs/toolkit';
 import type { Draft, PayloadAction } from '@reduxjs/toolkit';
-import type { TaskDefinition, TemplateFields, TemplateStage, TemplateVersion } from '../api/templates';
+import type { TaskDefinition, TemplateFields, TemplateStage, TemplateVersion } from '../../../api/templates';
 
 type Task = Omit<Extract<TaskDefinition, { type: 'READ' }>, 'sortOrder'> |
   Omit<Extract<TaskDefinition, { type: 'PRACTICE' }>, 'sortOrder'>;
@@ -222,6 +223,7 @@ export const selectEditor = (root: EditorRoot) => root.templateEditor.active;
 export const selectContent = (root: EditorRoot) => selectEditor(root)?.present;
 export const selectWritable = (root: EditorRoot) => editable(selectEditor(root));
 
+// 将实体和索引顺序转回 API 草稿，保留稳定 ID 并重新计算连续排序号。
 export function toDraft(content: Content, revision: number) {
   return {
     revision, ...content.fields, name: content.fields.name.trim(),

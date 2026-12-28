@@ -1,10 +1,11 @@
+// 装配全局 Redux Store、模板保存中间件与权限缓存监听。
 import { configureStore, createListenerMiddleware, isRejectedWithValue } from '@reduxjs/toolkit';
 import { setupListeners } from '@reduxjs/toolkit/query';
 import { eltdApi } from './api';
 import { eltdSession } from './api/session';
 import { templatesApi } from './api/templates';
-import { createTemplateEditorSaving } from './training/template-editor-saving';
-import { templateEditorReducer } from './training/template-editor-state';
+import { createTemplateEditorSaving } from './training/templates/model/template-editor-saving';
+import { templateEditorReducer } from './training/templates/model/template-editor-state';
 import type { CurrentUser } from './api/session';
 
 const authorization = createListenerMiddleware();

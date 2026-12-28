@@ -6,12 +6,12 @@ import { Login } from './Login';
 import { RouteError } from './RouteError';
 import { Workspace } from './Workspace';
 import PlanRoutes from '../training/plans/routes';
+import TemplateRoutes from '../training/templates/routes';
 
 const Organization = lazy(() => import('../organization/Organization'));
 const AdminHome = lazy(() => import('./AdminHome'));
 const CourseCategories = lazy(() => import('../resources/CourseCategories'));
 const Courses = lazy(() => import('../resources/Courses'));
-const Templates = lazy(() => import('../training/Templates'));
 const MentorAssignments = lazy(() => import('../training/MentorAssignments'));
 const Jobs = lazy(() => import('../training/Jobs'));
 const MyPlans = lazy(() => import('../learning/Learning').then((module) => ({ default: module.MyPlans })));
@@ -35,7 +35,7 @@ const routes = createRoutesFromElements(
       <Route path="organization/employees/:employeeId/training-profile" element={<Suspense fallback={<Spin />}><TrainingProfile /></Suspense>} />
       <Route path="resources/categories" element={<Suspense fallback={<Spin />}><CourseCategories /></Suspense>} />
       <Route path="resources/courses/*" element={<Suspense fallback={<Spin />}><Courses /></Suspense>} />
-      <Route path="templates/*" element={<Suspense fallback={<Spin />}><Templates /></Suspense>} />
+      <Route path="templates/*" element={<Suspense fallback={<Spin />}><TemplateRoutes /></Suspense>} />
     </Route>
     <Route path="/admin/mentor-assignments" element={<Workspace title="导师替换" mentors />}>
       <Route index element={<Suspense fallback={<Spin />}><MentorAssignments /></Suspense>} />

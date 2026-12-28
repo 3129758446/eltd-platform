@@ -127,13 +127,92 @@ async function verifyTemplateHistoryNavigation(browser, origin) {
     await mockApi(page, (url, _request, send) => {
       if (url === '/api/v1/template-versions/' + version.id) return send(version);
       if (url === `/api/v1/templates/${version.templateId}/versions`) return send(pageData([version]));
+      if (url === '/api/v1/templates/position-options') return send(pageData([]));
+      if (url === '/api/v1/templates') return send(pageData([{ id: version.templateId, name: version.name,
+        positionId: null, status: 'ACTIVE', usableForNewPlan: true, unavailableResourceVersionIds: [] }]));
     }, undefined, { ...user, permissionCodes: ['workspace:admin', 'training:template:read'] });
     await page.goto(origin + '/admin/templates/version/' + version.id);
+    await page.getByRole('textbox', { name: '模板名称' }).waitFor();
+    assert.equal(await page.getByRole('textbox', { name: '模板名称' }).isDisabled(), true);
     const back = page.getByRole('link', { name: '返回版本历史' });
     await back.locator('.anticon-arrow-left').waitFor();
     await back.click();
     await page.waitForURL(origin + '/admin/templates/' + version.templateId);
     await page.getByRole('link', { name: 'v1 验收模板' }).waitFor();
+    await page.getByRole('link', { name: '返回模板列表' }).click();
+    await page.waitForURL(origin + '/admin/templates');
+    await page.getByRole('link', { name: version.name }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '新建模板' }).count(), 0);
+  } finally { await page.close(); }
+}
+
+async function verifyTemplateEditorMigration(browser, origin) {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 1400 } });
+  page.setDefaultTimeout(12000);
+  const templates = '/api/v1/templates';
+  const versions = '/api/v1/template-versions';
+  const makeStage = (id, title, sortOrder) => ({ id, title, sortOrder, suggestedDays: 1,
+    tasks: [{ id: 'task-' + id, sortOrder: 1, title: title + '任务', type: 'PRACTICE', instructions: '提交说明', acceptanceCriteria: '完成验收' }] });
+  const original = { id: 'migration-source', templateId: 'migration-template', versionNo: 1, revision: 1, status: 'PUBLISHED',
+    name: '模板迁移验收', positionId: null, description: '',
+    stages: [makeStage('migration-stage-a', '第一阶段', 1), makeStage('migration-stage-b', '第二阶段', 2)] };
+  let draft = { ...original, id: 'migration-draft', versionNo: 2, status: 'DRAFT' };
+  const writes = [];
+  const readOrder = () => page.getByRole('textbox', { name: '阶段标题' }).evaluateAll((nodes) => nodes.map(({ value }) => value));
+  try {
+    await mockApi(page, (url, request, send) => {
+      if (url === templates + '/position-options') return send(pageData([]));
+      if (url === templates + '/' + original.templateId + '/versions') {
+        assert.deepEqual(request.postDataJSON(), { sourceVersionId: original.id });
+        return send({ templateId: draft.templateId, versionId: draft.id, revision: draft.revision });
+      }
+      if (url === versions + '/' + original.id) return send(original);
+      if (url === versions + '/' + draft.id) return send(draft);
+      if (url === versions + '/' + draft.id + '/draft') {
+        const data = request.postDataJSON();
+        assert.equal(data.revision, draft.revision);
+        writes.push('save');
+        draft = { ...draft, ...data, revision: draft.revision + 1 };
+        return send(draft);
+      }
+      if (url === versions + '/' + draft.id + '/publish') {
+        assert.deepEqual(request.postDataJSON(), { revision: draft.revision });
+        writes.push('publish');
+        draft = { ...draft, status: 'PUBLISHED', revision: draft.revision + 1 };
+        return send(draft);
+      }
+    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'resource:read', 'training:template:read', 'training:template:manage', 'training:template:publish'],
+      globalPermissionCodes: ['training:template:manage', 'training:template:publish'] });
+    await page.goto(origin + '/admin/templates/version/' + original.id);
+    await page.getByRole('button', { name: '复制为新草稿' }).click();
+    await page.waitForURL(origin + '/admin/templates/version/' + draft.id);
+    await page.getByRole('button', { name: '拖动阶段 1' }).press('ArrowDown');
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    await page.getByRole('button', { name: /^撤\s*销$/ }).click();
+    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段']);
+    await page.getByRole('button', { name: /^重\s*做$/ }).click();
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    await page.getByText('草稿已保存', { exact: true }).waitFor();
+    await page.reload();
+    await page.getByRole('button', { name: '拖动阶段 1' }).waitFor();
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    const source = await page.getByRole('button', { name: '拖动阶段 1' }).boundingBox();
+    const target = await page.getByRole('button', { name: '拖动阶段 2' }).boundingBox();
+    assert.ok(source && target);
+    await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await page.getByText('草稿已保存', { exact: true }).waitFor();
+    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段']);
+    // 发布须等待当前编辑保存，并以最新服务端修订执行。
+    await page.getByRole('textbox', { name: '模板名称' }).fill('模板迁移发布');
+    await page.getByRole('button', { name: '发布模板', exact: true }).click();
+    await page.getByText('保存当前修改并发布模板？').waitFor();
+    await page.getByRole('button', { name: /^确\s*定$/ }).click();
+    await page.getByRole('heading', { name: '模板迁移发布 · v2 · 已发布' }).waitFor();
+    assert.deepEqual(writes.slice(-2), ['save', 'publish']);
+    assert.equal(await page.getByRole('textbox', { name: '模板名称' }).isDisabled(), true);
   } finally { await page.close(); }
 }
 
@@ -749,6 +828,7 @@ async function run() {
     await verifyEmployeeProfileNavigation(browser, origin);
     await verifyMentorRouteRecovery(browser, origin);
     await verifyTemplateHistoryNavigation(browser, origin);
+    await verifyTemplateEditorMigration(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyPlanRoutePermissions(browser, origin);
