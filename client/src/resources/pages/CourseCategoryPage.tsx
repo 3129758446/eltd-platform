@@ -1,12 +1,16 @@
-import { useState } from 'react';
+// 管理课程分类的查询、维护和启停。
 import { PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select, Space, Table, message } from 'antd';
-import { useGetCurrentUserQuery } from '../api';
-import type { ListQuery, Status } from '../api/organization';
-import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../api/resources';
-import type { CourseCategory } from '../api/resources';
-import { Editor, ListFilters, QueryError, StatusTag } from '../organization/fields';
-import { confirmDeactivation, statusOptions } from '../organization/options';
+import { useState } from 'react';
+import { useGetCurrentUserQuery } from '../../api';
+import type { ListQuery, Status } from '../../api/organization';
+import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../../api/resources';
+import type { CourseCategory } from '../../api/resources';
+import { FormEditor } from '../../components/FormEditor';
+import { ListFilters } from '../../components/ListFilters';
+import { QueryError } from '../../components/QueryError';
+import { StatusTag } from '../../components/StatusTag';
+import { confirmDeactivation, statusOptions } from '../../utils/active-status';
 
 function CategoryTable({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
@@ -35,7 +39,7 @@ function CategoryTable({ editable }: { editable: boolean }) {
   return <Space orientation="vertical" style={{ width: '100%' }}>
     {messageContext}
     <div className="eltd-list-toolbar" role="group" aria-label="课程分类筛选与操作">
-      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <ListFilters statusOptions={statusOptions} onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
       {editable && <Button className="eltd-list-action" icon={<PlusOutlined aria-hidden="true" />} type="primary" onClick={() => setEditing('create')}>新增分类</Button>}
     </div>
     <QueryError error={error} />
@@ -52,14 +56,14 @@ function CategoryTable({ editable }: { editable: boolean }) {
         ) }] : []),
       ]}
     />
-    {editable && editing && <Editor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
+    {editable && editing && <FormEditor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
       initial={current ?? {}} close={() => setEditing(undefined)} save={submit}
       confirm={({ status }) => confirmDeactivation(current?.status, status, `「${current?.name}」`, '停用后，新增或调整课程时将无法选择该分类。')}>
       <Form.Item name="name" label="分类名称" rules={[{ required: true, whitespace: true }]}>
         <Input maxLength={120} />
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
   </Space>;
 }
 

@@ -1,3 +1,4 @@
+// 展示培训统计、员工明细及结果导出入口。
 import { Alert, Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
@@ -5,7 +6,7 @@ import { useGetCurrentUserQuery } from '../api';
 import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '../api/analytics';
 import type { AnalyticsMetric, DepartmentSummary } from '../api/analytics';
 import { useCreateResultExportMutation } from '../api/result-exports';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { timeLabel } from './learning-state';
 
 const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;

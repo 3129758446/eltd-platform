@@ -5,7 +5,7 @@ import { Button, Form, Input, Select, Space, Card, Typography } from 'antd';
 import { useState, memo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTemplateCourseOptionsQuery } from '../../../api/templates';
-import { QueryError } from '../../../organization/fields';
+import { QueryError } from '../../../components/QueryError';
 import { selectWritable, editorActions, newRead, selectContent } from '../model/template-editor-state';
 import type { EditorRoot } from '../model/template-editor-state';
 import { selectStageOrder, moveWithArrow } from '../model/template-order';

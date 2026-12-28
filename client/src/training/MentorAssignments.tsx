@@ -1,3 +1,4 @@
+// 展示已授权计划的导师分派并处理替换。
 import { timeLabel } from '../date-time';
 import { Alert, Button, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
@@ -6,7 +7,7 @@ import { BackButton } from '../app/BackButton';
 import { useGetCurrentUserQuery } from '../api';
 import { useMentorAssignmentsQuery, useReassignMentorMutation, useReplacementMentorsQuery } from '../api/plans';
 import type { MentorAssignment } from '../api/plans';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 
 function ReplaceMentor({ member, stale, onClose }: { member: MentorAssignment; stale: boolean; onClose: () => void }) {
   const [page, setPage] = useState(1);

@@ -1,36 +1,12 @@
+// 提供通用表单弹窗、保存反馈及危险变更的二次确认。
+import { Alert, Form, Modal } from 'antd';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
-import { Alert, Form, Input, Modal, Select, Tag } from 'antd';
-import type { ListQuery, Status } from '../api/organization';
-import { statusLabel, statusOptions } from './options';
-
-function errorMessage(error: unknown) {
-  if (error && typeof error === 'object' && 'message' in error && typeof error.message === 'string') {
-    return error.message;
-  }
-  return '操作失败，请重试';
-}
-
-export function QueryError({ error }: { error: unknown }) {
-  return error ? <Alert type="error" showIcon title={errorMessage(error)} /> : null;
-}
-
-export function ListFilters({ onChange }: { onChange: (filter: Partial<ListQuery>) => void }) {
-  return <>
-    <Input.Search className="eltd-list-search" aria-label="搜索关键词" placeholder="搜索关键词" allowClear
-      onSearch={(keyword) => onChange({ keyword: keyword.trim() || undefined })} />
-    <Select aria-label="筛选状态" placeholder="状态" allowClear options={statusOptions} style={{ width: 112 }}
-      onChange={(status: Status | undefined) => onChange({ status })} />
-  </>;
-}
-
-export function StatusTag({ status }: { status: Status }) {
-  return <Tag color={status === 'ACTIVE' ? 'success' : 'default'}>{statusLabel(status)}</Tag>;
-}
+import { QueryError } from './QueryError';
 
 type Confirmation = { title: string; description: string; okText: string };
 
-export function Editor<T extends object>({
+export function FormEditor<T extends object>({
   title, initial, children, close, save, confirm, action, disabled = false,
 }: {
   title: string; initial: Partial<T>; children: ReactNode; close: () => void;
@@ -55,6 +31,7 @@ export function Editor<T extends object>({
       setBusy(false);
     }
   };
+  // 首次提交冻结已校验的表单值，确认后提交这份快照。
   const submit = (value: T) => {
     if (busy || disabled || pending) return;
     const details = confirm?.(value);

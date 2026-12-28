@@ -1,19 +1,18 @@
-import { Button, Popconfirm, Space, Typography, Upload } from 'antd';
-import { useCourseAttachmentQuery, useDownloadCourseAttachmentMutation, useUploadCourseAttachmentMutation } from '../api/resources';
-import { QueryError } from '../organization/fields';
+// 读取课程附件，处理下载、上传及移除确认。
+import { Button, Space, Popconfirm, Typography, Upload } from 'antd';
+import { useCourseAttachmentQuery, useUploadCourseAttachmentMutation } from '../../api/resources';
+import { FileDownloadButton } from '../../components/FileDownloadButton';
+import { QueryError } from '../../components/QueryError';
 
 function AttachmentRow({ id, remove }: { id: string; remove?: () => void }) {
   const { data, error } = useCourseAttachmentQuery(id, { refetchOnMountOrArgChange: true });
-  const [download, downloading] = useDownloadCourseAttachmentMutation();
   return <Space wrap>
     <Typography.Text>{data?.originalName ?? (error ? '附件不可用' : '读取附件…')}</Typography.Text>
-    <Button type="link" disabled={!data || Boolean(error)} loading={downloading.isLoading}
-      onClick={() => { if (data) void download({ id, filename: data.originalName }); }}>下载</Button>
+    <FileDownloadButton file={data} disabled={Boolean(error)} label="下载" />
     {remove && <Popconfirm title="移除附件？" description="保存草稿后，此附件将从该课程版本移除。"
       okText="确认移除" okButtonProps={{ danger: true }} onConfirm={remove}>
       <Button type="link" danger>移除附件</Button>
     </Popconfirm>}
-    <QueryError error={downloading.error} />
   </Space>;
 }
 
@@ -29,6 +28,7 @@ export function CourseAttachments({ identifiers, onChange, onUploading, disabled
       remove={canEdit ? () => onChange?.(identifiers.filter((item) => item !== id)) : undefined} />)}
     {onChange && <Upload accept=".pdf,.png,.jpg,.jpeg" showUploadList={false} disabled={!canEdit || identifiers.length >= 20}
       beforeUpload={(file) => {
+        // 等待上传返回文件 ID 再更新草稿，上传期间阻止提交尚未完整的附件清单。
         onUploading?.(true);
         void upload(file).then((result) => {
           if (result.data) onChange([...identifiers, result.data.id]);

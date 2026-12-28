@@ -7,9 +7,9 @@ import { Link, useBlocker, useParams } from 'react-router-dom';
 import { useChangeLearningTaskMutation, useLearnerPlanQuery, useLearnerPlansQuery, useLearnerSubmissionsQuery,
   useLearnerTaskQuery, useSubmitPracticeMutation, useUploadPracticeMutation } from '../api/learning';
 import type { LearnerPlan, Submission } from '../api/learning';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { WorkspaceDraftContext } from '../workspace-draft';
-import { EvidenceDownload } from './learning-ui';
+import { FileDownloadButton } from '../components/FileDownloadButton';
 import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
 import { statusLabel, timeLabel, useBoundary } from './learning-state';
 
@@ -79,7 +79,7 @@ function History({ records }: { records: Submission[] }) {
       <Space orientation="vertical">
         <Typography.Text strong>第 {record.attemptNo} 次提交 · {timeLabel(record.submittedAt)}</Typography.Text>
         <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{record.content}</Typography.Paragraph>
-        {record.attachment && <EvidenceDownload file={record.attachment} />}
+        {record.attachment && <FileDownloadButton file={record.attachment} />}
         {record.review && <Typography.Text>{record.review.decision === 'APPROVE' ? '已通过' : '已退回'} {record.review.reason}</Typography.Text>}
       </Space>
     </List.Item>} />
@@ -139,7 +139,7 @@ function TaskDetails({ id }: { id: string }) {
     <QueryError error={changing.error ?? submitting.error ?? uploading.error ?? history.error} />
     {task.resource && <Card title={task.resource.title}>
       <ReactMarkdown skipHtml>{task.resource.content}</ReactMarkdown>
-      {task.resource.files.map((file) => <EvidenceDownload key={file.id} file={file} />)}
+      {task.resource.files.map((file) => <FileDownloadButton key={file.id} file={file} />)}
     </Card>}
     {task.practice && <Descriptions items={[
       { key: 'instructions', label: '实践说明', children: task.practice.instructions },

@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useGetCurrentUserQuery } from '../api';
 import { useWorkbenchClosuresQuery, useWorkbenchExpiredReviewsQuery, useWorkbenchTodosQuery } from '../api/workbench';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { PlanScopeFilters } from '../training/plans/components/PlanScopeFilters';
 import { timeLabel } from './learning-state';
 

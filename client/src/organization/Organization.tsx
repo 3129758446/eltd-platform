@@ -1,3 +1,4 @@
+// 按权限组织人员管理标签及审计记录入口。
 import { timeLabel } from '../date-time';
 import { useState } from 'react';
 import { Alert, Input, Space, Table, Tabs } from 'antd';
@@ -6,7 +7,7 @@ import { useGetCurrentUserQuery } from '../api';
 import { useAuditLogsQuery } from '../api/organization';
 import type { AuditEvent } from '../api/organization';
 import { Employees } from './Employees';
-import { QueryError } from './fields';
+import { QueryError } from '../components/QueryError';
 import { Departments, Positions } from './Structure';
 import { Roles } from './System';
 

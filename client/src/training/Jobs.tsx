@@ -1,3 +1,4 @@
+// 展示培训发布作业、执行进度和重试操作。
 import { BackButton } from '../app/BackButton';
 import { timeLabel } from '../date-time';
 import { Alert, Button, Card, Descriptions, Pagination, Popconfirm, Select, Space, Spin, Table, Tag, Typography } from 'antd';
@@ -6,7 +7,7 @@ import { Link, useParams } from 'react-router-dom';
 import { useBatchRetryPublishJobsMutation, usePublishJobItemsQuery, usePublishJobQuery, usePublishJobsQuery,
   useRetryPublishJobMutation } from '../api/plans';
 import type { PublishJob } from '../api/plans';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { failureLabels, jobStatuses } from './publish-job-labels';
 
 const root = '/admin/jobs';

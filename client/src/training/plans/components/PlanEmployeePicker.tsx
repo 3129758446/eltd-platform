@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { useLazyPlanEmployeeOptionsQuery, usePlanEmployeeFiltersQuery } from '../../../api/plans';
 import type { EmployeeSelectionFilter, PlanSelection } from '../../../api/plans';
-import { QueryError } from '../../../organization/fields';
+import { QueryError } from '../../../components/QueryError';
 import { availableStaffPage, changeSelectionPage, pageSelection, sameEmployeeFilter } from '../model/plan-selection';
 
 const pageSize = 20;

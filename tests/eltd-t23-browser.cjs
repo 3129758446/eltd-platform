@@ -363,6 +363,90 @@ async function verifyCourseToolbarAndConfirmation(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyCourseVersionMigration(browser, origin) {
+  const category = { id: 'migration-category', name: '验收分类', status: 'ACTIVE' };
+  const course = { id: 'migration-course', title: '验收课程', categoryId: category.id, status: 'ACTIVE' };
+  const file = { id: 'migration-file', originalName: 'course.pdf', mime: 'application/pdf', sizeBytes: 12 };
+  let version = { id: 'migration-version', courseId: course.id, versionNo: 1, revision: 1, title: course.title,
+    status: 'DRAFT', publishedAt: null, unpublishedAt: null, summary: '', content: '课程正文',
+    estimatedMinutes: 5, fileIds: [], contentBlockedAt: null };
+  const api = '/api/v1/course-versions/' + version.id;
+  const history = '/admin/resources/courses/' + course.id + '/versions';
+  const files = '/api/v1/files';
+  const calls = [];
+  let finishUpload;
+  const uploading = new Promise((resolve) => { finishUpload = resolve; });
+  const respond = async (url, request, send, route) => {
+    if (url === '/api/v1/course-categories') return send(pageData([category]));
+    if (url === '/api/v1/courses/' + course.id) return send(course);
+    if (url === '/api/v1/courses/' + course.id + '/versions') return send(pageData([version]));
+    if (url === api) return send(version);
+    if (url === files && request.method() === 'POST') { await uploading; return send(file); }
+    if (url === files + '/' + file.id) return send(file);
+    if (url === files + '/' + file.id + '/download') return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4 test' });
+    if ([api + '/draft', api + '/publish', api + '/unpublish'].includes(url)) {
+      const data = request.postDataJSON();
+      assert.equal(data.revision, version.revision);
+      const action = url.slice(api.length + 1);
+      calls.push({ action, data });
+      const changes = action === 'draft' ? data : action === 'publish' ? { status: 'PUBLISHED', publishedAt: iso(now) }
+        : { status: 'UNPUBLISHED', unpublishedAt: iso(now) };
+      version = { ...version, ...changes, revision: version.revision + 1 };
+      return send(version);
+    }
+    return route.fulfill({ status: 404, json: { code: 404, msg: 'Unexpected request', requestId: 'course-migration' } });
+  };
+  const viewer = { ...user, permissionCodes: ['workspace:admin', 'resource:read'] };
+  const editor = await browser.newPage();
+  editor.setDefaultTimeout(12000);
+  try {
+    await mockApi(editor, respond, undefined, { ...viewer, globalPermissionCodes: ['resource:course:manage'] });
+    await editor.goto(origin + history);
+    await editor.getByRole('link', { name: '编辑草稿' }).click();
+    const save = editor.getByRole('button', { name: '保存草稿' });
+    const upload = editor.waitForRequest((request) => new URL(request.url()).pathname === files && request.method() === 'POST');
+    await editor.locator('input[type=file]').setInputFiles({ name: file.originalName, mimeType: file.mime, buffer: Buffer.from('%PDF-1.4 test') });
+    await upload;
+    assert.equal(await save.isDisabled(), true);
+    finishUpload();
+    await editor.getByText(file.originalName, { exact: true }).waitFor();
+    const download = editor.waitForEvent('download');
+    await editor.getByRole('button', { name: /^下\s*载$/ }).click();
+    assert.equal((await download).suggestedFilename(), file.originalName);
+    await save.click();
+    await editor.getByText('已保存 · 修订 2').waitFor();
+    await editor.getByRole('button', { name: '移除附件' }).click();
+    await editor.getByRole('button', { name: '确认移除' }).click();
+    await save.click();
+    await editor.getByText('已保存 · 修订 3').waitFor();
+    assert.deepEqual(calls.map(({ data }) => data.fileIds), [[file.id], []]);
+  } finally { finishUpload(); await editor.close(); }
+
+  const publisher = await browser.newPage();
+  publisher.setDefaultTimeout(12000);
+  try {
+    await mockApi(publisher, respond, undefined, { ...viewer, globalPermissionCodes: ['resource:course:publish'] });
+    await publisher.goto(origin + history + '/' + version.id);
+    await publisher.getByRole('button', { name: '发布版本' }).click();
+    await publisher.getByText('发布此版本？', { exact: true }).waitFor();
+    assert.equal(calls.length, 2);
+    await publisher.getByRole('button', { name: /^确\s*定$/ }).click();
+    await publisher.getByText('版本已发布', { exact: true }).waitFor();
+    assert.equal(await publisher.getByText('版本已下架', { exact: true }).count(), 0);
+    // 发布成功后同一页面按最新修订提供下架入口，发布结果不能锁住下一条命令。
+    await publisher.getByRole('button', { name: '下架版本' }).click();
+    const dialog = publisher.getByRole('dialog', { name: '下架版本' });
+    await dialog.getByRole('textbox', { name: '下架理由' }).fill('验收状态流转');
+    await dialog.getByRole('button', { name: '确认下架' }).click();
+    await publisher.getByText('版本已下架', { exact: true }).waitFor();
+    await publisher.getByText('课程正文', { exact: true }).waitFor();
+    assert.deepEqual(calls.slice(-2), [
+      { action: 'publish', data: { revision: 3 } },
+      { action: 'unpublish', data: { revision: 4, reason: '验收状态流转' } },
+    ]);
+  } finally { await publisher.close(); }
+}
+
 async function verifyPlanRoutePermissions(browser, origin) {
   const planRoot = '/admin/plans';
   const cases = [
@@ -831,6 +915,7 @@ async function run() {
     await verifyTemplateEditorMigration(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
+    await verifyCourseVersionMigration(browser, origin);
     await verifyPlanRoutePermissions(browser, origin);
     await verifyQuickPlanMigration(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);

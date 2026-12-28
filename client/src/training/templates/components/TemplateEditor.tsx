@@ -7,7 +7,7 @@ import { eltdSession } from '../../../api/session';
 import { useCopyTemplateVersionMutation, useImportTemplateDraftMutation } from '../../../api/templates';
 import type { TemplateVersion } from '../../../api/templates';
 import { BackButton } from '../../../app/BackButton';
-import { QueryError } from '../../../organization/fields';
+import { QueryError } from '../../../components/QueryError';
 import { WorkspaceDraftContext } from '../../../workspace-draft';
 import { editorActions as actions, selectDraft, selectEditor, selectWritable, validateDraft } from '../model/template-editor-state';
 import type { EditorRoot } from '../model/template-editor-state';

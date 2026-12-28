@@ -3,7 +3,7 @@ import { Form, Input, Select } from 'antd';
 import { memo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useTemplatePositionOptionsQuery } from '../../../api/templates';
-import { QueryError } from '../../../organization/fields';
+import { QueryError } from '../../../components/QueryError';
 import { selectWritable, editorActions, selectContent } from '../model/template-editor-state';
 import type { EditorRoot } from '../model/template-editor-state';
 

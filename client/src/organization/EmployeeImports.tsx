@@ -1,3 +1,4 @@
+// 提供员工导入作业列表、上传和失败报告操作。
 import { BackButton } from '../app/BackButton';
 import { Button, Descriptions, Pagination, Popconfirm, Space, Table, Tag, Typography, Upload } from 'antd';
 import { useRef, useState } from 'react';
@@ -5,8 +6,8 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCreateEmployeeImportMutation, useDownloadEmployeeTemplateMutation, useEmployeeImportQuery, useEmployeeImportsQuery,
   useRetryEmployeeImportMutation, useUploadEmployeeWorkbookMutation } from '../api/employee-import';
 import { timeLabel } from '../learning/learning-state';
-import { EvidenceDownload } from '../learning/learning-ui';
-import { QueryError } from './fields';
+import { FileDownloadButton } from '../components/FileDownloadButton';
+import { QueryError } from '../components/QueryError';
 
 const route = '/admin/jobs/imports';
 const polling = { refetchOnMountOrArgChange: true, pollingInterval: 4000 };
@@ -89,7 +90,7 @@ function ImportDetail({ id }: { id: string }) {
         { key: 'finished', label: '完成时间', children: job.finishedAt ? timeLabel(job.finishedAt) : '—' },
       ]} />
       {job.failureReason && <Typography.Text type="danger">{reasons[job.failureReason] ?? '导入作业失败'}</Typography.Text>}
-      {job.errorFileId && <EvidenceDownload file={{ id: job.errorFileId, originalName: '员工导入失败明细.xlsx' }} />}
+      {job.errorFileId && <FileDownloadButton file={{ id: job.errorFileId, originalName: '员工导入失败明细.xlsx' }} />}
       {job.retryable && <Popconfirm title="重试本次导入？" onConfirm={async () => {
         await retry({ id, expectedAttempt: job.attempt });
       }}><Button loading={retryState.isLoading}>重试导入</Button></Popconfirm>}

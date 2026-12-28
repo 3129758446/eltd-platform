@@ -1,11 +1,12 @@
+// 展示统计导出进度、结果下载及重试。
 import { BackButton } from '../app/BackButton';
 import { Button, Descriptions, Pagination, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useResultExportQuery, useResultExportsQuery, useRetryResultExportMutation } from '../api/result-exports';
-import { EvidenceDownload } from '../learning/learning-ui';
+import { FileDownloadButton } from '../components/FileDownloadButton';
 import { timeLabel } from '../learning/learning-state';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 
 const route = '/admin/jobs/exports';
 const states: Record<string, string> = { QUEUED: '待执行', RETRY_PENDING: '待重试', RUNNING: '生成中', SUCCEEDED: '已完成', FAILED: '导出失败' };
@@ -52,7 +53,7 @@ function ExportDetail({ id }: { id: string }) {
         { key: 'expires', label: '下载有效期', children: date(job.expiresAt) },
       ]} />
       {job.failureReason && <Typography.Text type="danger">{reasons[job.failureReason] ?? '导出作业失败'}</Typography.Text>}
-      {job.resultFileId && job.fileName && <EvidenceDownload file={{ id: job.resultFileId, originalName: job.fileName }} />}
+      {job.resultFileId && job.fileName && <FileDownloadButton file={{ id: job.resultFileId, originalName: job.fileName }} />}
       {job.status === 'SUCCEEDED' && !job.resultFileId && <Typography.Text>当前结果不可下载</Typography.Text>}
       {job.retryable && <Popconfirm title="重试本次导出？" onConfirm={async () => {
         await retry({ id, expectedAttempt: job.attempt });

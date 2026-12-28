@@ -1,11 +1,12 @@
+// 显示本人或授权员工的培训档案与证据。
 import { BackButton } from '../app/BackButton';
 import { Button, Drawer, List, Modal, Pagination, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
 import { useTrainingProfileQuery, useTrainingProfileTasksQuery, useTrainingProfileSubmissionsQuery } from '../api/profile';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { statusLabel, timeLabel } from './learning-state';
-import { EvidenceDownload } from './learning-ui';
+import { FileDownloadButton } from '../components/FileDownloadButton';
 
 const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
 const dateLabel = (date: string | null) => date ? timeLabel(date) : '—';
@@ -22,7 +23,7 @@ function Submissions({ employeeId, planId, task, close }: { employeeId?: string;
       <Space orientation="vertical">
         <Typography.Text strong>第 {item.attemptNo} 次提交 · {timeLabel(item.submittedAt)}</Typography.Text>
         <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{item.content}</Typography.Paragraph>
-        {item.attachment && <EvidenceDownload file={item.attachment} />}
+        {item.attachment && <FileDownloadButton file={item.attachment} />}
         {item.review && <Space wrap>
           <Tag>{item.review.decision === 'APPROVE' ? '已通过' : '已退回'}</Tag>
           <Typography.Text>审核人 {item.review.reviewerName}</Typography.Text>

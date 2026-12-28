@@ -1,9 +1,13 @@
+// 提供部门和岗位的列表及维护入口。
 import { useState } from 'react';
 import { Button, Form, Input, Select, Space, Table } from 'antd';
 import { useDepartmentTreeQuery, usePositionsQuery, useSaveDepartmentMutation, useSavePositionMutation } from '../api/organization';
 import type { Department, DepartmentNode, ListQuery, Position, PositionRow } from '../api/organization';
-import { Editor, ListFilters, QueryError } from './fields';
-import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
+import { FormEditor } from '../components/FormEditor';
+import { ListFilters } from '../components/ListFilters';
+import { QueryError } from '../components/QueryError';
+import { departmentOptions } from './options';
+import { confirmDeactivation, statusLabel, statusOptions } from '../utils/active-status';
 
 export function Departments({ editable }: { editable: boolean }) {
   const { data, isFetching, error } = useDepartmentTreeQuery(undefined, { refetchOnMountOrArgChange: true });
@@ -23,7 +27,7 @@ export function Departments({ editable }: { editable: boolean }) {
           <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
         ) }] : []),
       ]} />
-    {editing && <Editor<Department> title={current ? '编辑部门' : '新增部门'} initial={current ?? {}}
+    {editing && <FormEditor<Department> title={current ? '编辑部门' : '新增部门'} initial={current ?? {}}
       close={() => setEditing(undefined)}
       confirm={({ status }) => confirmDeactivation(current?.status, status, '部门', '停用后，不能将员工新增到该部门或把员工调入该部门。')}
       save={({ name, parentId, status }) => save({ id: current?.id, name, parentId: parentId ?? null, status }).unwrap()}>
@@ -32,7 +36,7 @@ export function Departments({ editable }: { editable: boolean }) {
         <Select allowClear showSearch optionFilterProp="label" options={options} placeholder="留空为顶级部门" />
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
   </Space>;
 }
 
@@ -45,7 +49,7 @@ export function Positions({ editable }: { editable: boolean }) {
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
-      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <ListFilters statusOptions={statusOptions} onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
       {editable && <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增岗位</Button>}
     </div>
     <QueryError error={error} />
@@ -60,7 +64,7 @@ export function Positions({ editable }: { editable: boolean }) {
           <Button type="link" onClick={() => setEditing(row)}>编辑</Button>
         ) }] : []),
       ]} />
-    {editing && <Editor<Position> title={current ? '编辑岗位' : '新增岗位'} initial={current ?? {}}
+    {editing && <FormEditor<Position> title={current ? '编辑岗位' : '新增岗位'} initial={current ?? {}}
       confirm={({ status }) => confirmDeactivation(current?.status, status, '岗位', '停用后，不能再为员工选择该岗位。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="code" label="岗位编码" rules={[{ required: true, whitespace: true }]}>
@@ -68,6 +72,6 @@ export function Positions({ editable }: { editable: boolean }) {
       </Form.Item>
       <Form.Item name="name" label="岗位名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
   </Space>;
 }

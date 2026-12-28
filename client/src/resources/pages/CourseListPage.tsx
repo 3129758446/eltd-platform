@@ -1,16 +1,18 @@
-import { useState } from 'react';
+// 浏览、筛选和维护课程，进入课程版本列表。
 import { PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select, Space, Table, message } from 'antd';
-import { Link, Route, Routes } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../api';
-import type { ListQuery, Status } from '../api/organization';
-import { useCategoryOptionsQuery, useCoursesQuery, useSaveCourseMutation } from '../api/resources';
-import type { Course } from '../api/resources';
-import { Editor, ListFilters, QueryError, StatusTag } from '../organization/fields';
-import { confirmDeactivation, statusOptions } from '../organization/options';
-import { CourseVersionPage, CourseVersionList } from './CourseVersions';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
+import type { ListQuery, Status } from '../../api/organization';
+import { useCategoryOptionsQuery, useCoursesQuery, useSaveCourseMutation } from '../../api/resources';
+import type { Course } from '../../api/resources';
+import { FormEditor } from '../../components/FormEditor';
+import { ListFilters } from '../../components/ListFilters';
+import { QueryError } from '../../components/QueryError';
+import { StatusTag } from '../../components/StatusTag';
+import { confirmDeactivation, statusOptions } from '../../utils/active-status';
 
-function CourseList({ editable }: { editable: boolean }) {
+export default function CourseList({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery & { categoryId?: string }>({ page: 1, pageSize: 20 });
   const { currentData, isFetching, error } = useCoursesQuery(query);
   const { data: categories, error: categoryError } = useCategoryOptionsQuery();
@@ -41,7 +43,7 @@ function CourseList({ editable }: { editable: boolean }) {
   return <Space orientation="vertical" style={{ width: '100%' }}>
     {context}
     <div className="eltd-list-toolbar" role="group" aria-label="课程筛选与操作">
-      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <ListFilters statusOptions={statusOptions} onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
       <Select aria-label="筛选分类" placeholder="筛选分类" allowClear showSearch optionFilterProp="label" options={options}
         style={{ width: 160 }} onChange={(categoryId: string | undefined) => setQuery((old) => ({ ...old, categoryId, page: 1 }))} />
       {editable && <Button className="eltd-list-action" icon={<PlusOutlined aria-hidden="true" />} type="primary" disabled={!active} onClick={() => setEditing('create')}>新增课程</Button>}
@@ -61,7 +63,7 @@ function CourseList({ editable }: { editable: boolean }) {
           {editable && <Button type="link" onClick={() => setEditing(row)}>编辑</Button>}
         </Space> },
       ]} />
-    {editable && editing && <Editor<{ title: string; categoryId: string; status?: Status }>
+    {editable && editing && <FormEditor<{ title: string; categoryId: string; status?: Status }>
       title={current ? '编辑课程' : '新增课程'} initial={current ?? {}} close={() => setEditing(undefined)} save={submit}
       confirm={({ status }) => confirmDeactivation(current?.status, status, `「${current?.title}」`, '停用后，该课程的版本将停止用于新的培训引用。')}>
       <Form.Item name="title" label="课程标题" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>
@@ -71,18 +73,6 @@ function CourseList({ editable }: { editable: boolean }) {
         }))} />
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
   </Space>;
-}
-
-export default function Courses() {
-  const { data: user } = useGetCurrentUserQuery();
-  if (!user?.permissionCodes.includes('resource:read')) return <Alert type="warning" title="没有培训资源查看权限" />;
-  const editable = user.globalPermissionCodes.includes('resource:course:manage');
-  const publisher = user.globalPermissionCodes.includes('resource:course:publish');
-  return <Routes>
-    <Route index element={<CourseList editable={editable} />} />
-    <Route path=":courseId/versions" element={<CourseVersionList editable={editable} />} />
-    <Route path=":courseId/versions/:versionId" element={<CourseVersionPage editable={editable} publisher={publisher} />} />
-  </Routes>;
 }

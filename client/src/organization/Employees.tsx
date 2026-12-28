@@ -1,3 +1,4 @@
+// 维护员工列表、员工账号角色与员工档案入口。
 import { useState } from 'react';
 import { Button, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { Link } from 'react-router-dom';
@@ -5,8 +6,11 @@ import {
   useDeleteEmployeeMutation, useDepartmentTreeQuery, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation,
 } from '../api/organization';
 import type { Employee, EmployeeQuery, EmployeeRow } from '../api/organization';
-import { Editor, ListFilters, QueryError } from './fields';
-import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
+import { FormEditor } from '../components/FormEditor';
+import { ListFilters } from '../components/ListFilters';
+import { QueryError } from '../components/QueryError';
+import { departmentOptions } from './options';
+import { confirmDeactivation, statusLabel, statusOptions } from '../utils/active-status';
 import { GrantsEditor } from './System';
 
 export function Employees({ editable, canDelete, canGrant, currentUserId }: {
@@ -29,7 +33,7 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
-      <ListFilters onChange={patch} />
+      <ListFilters statusOptions={statusOptions} onChange={patch} />
       <Select placeholder="部门" allowClear showSearch optionFilterProp="label" style={{ width: 200 }}
         options={departments.map(({ value, label }) => ({ value, label }))} onChange={(deptId) => patch({ deptId })} />
       <Select placeholder="岗位" allowClear showSearch optionFilterProp="label" style={{ width: 160 }}
@@ -70,7 +74,7 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
           </Popconfirm>}
         </Space> }] : []),
       ]} />
-    {editing && <Editor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
+    {editing && <FormEditor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
       confirm={({ status }) => confirmDeactivation(current?.status, status, '员工', '该员工将从新培训的选人名单中排除，也无法再使用工号登录。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="employeeNo" label="工号" extra={current ? undefined : '初始密码与工号相同。'}
@@ -85,7 +89,7 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
         <Select showSearch optionFilterProp="label" options={positionOptions} />
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
     {granting && <GrantsEditor {...granting} close={() => setGranting(undefined)} />}
   </Space>;
 }

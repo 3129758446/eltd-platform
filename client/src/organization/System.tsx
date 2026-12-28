@@ -1,3 +1,4 @@
+// 管理角色定义与员工的角色授权范围。
 import { useState } from 'react';
 import { Alert, Button, Card, Form, Input, Select, Space, Spin, Table } from 'antd';
 import {
@@ -5,8 +6,11 @@ import {
   useSaveRoleMutation,
 } from '../api/organization';
 import type { ListQuery, Role, RoleGrants } from '../api/organization';
-import { Editor, ListFilters, QueryError } from './fields';
-import { confirmDeactivation, departmentOptions, statusLabel, statusOptions } from './options';
+import { FormEditor } from '../components/FormEditor';
+import { ListFilters } from '../components/ListFilters';
+import { QueryError } from '../components/QueryError';
+import { departmentOptions } from './options';
+import { confirmDeactivation, statusLabel, statusOptions } from '../utils/active-status';
 
 const scopeOptions = [
   { value: 'ALL', label: '全组织' },
@@ -40,7 +44,7 @@ export function GrantsEditor({ userId, displayName, close }: { userId: string; d
     value: role.id, label: role.name, disabled: role.code === 'admin' || role.status === 'INACTIVE',
   }));
   const ready = currentData && !isFetching && !error;
-  return <Editor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${displayName}`}
+  return <FormEditor<RoleGrants> key={ready ? 'ready' : 'loading'} title={`角色授权 · ${displayName}`}
     initial={ready ? currentData : { grants: [] }} close={close} disabled={!ready}
     confirm={() => ({ title: '更新角色授权？', description: '保存将替换该账号的现有角色和数据范围。', okText: '确认更新' })}
     save={({ revision, grants }) => replace({
@@ -84,7 +88,7 @@ export function GrantsEditor({ userId, displayName, close }: { userId: string; d
         <Button onClick={() => add({ scopes: [{ scopeType: 'DEPARTMENT', departmentId: null }] })}>添加角色</Button>
       </Space>}
     </Form.List>}
-  </Editor>;
+  </FormEditor>;
 }
 
 export function Roles() {
@@ -97,7 +101,7 @@ export function Roles() {
   const permissionNames = new Map(permissions?.map(({ code, name }) => [code, name]));
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <div className="eltd-list-toolbar" role="group" aria-label="列表筛选与操作">
-      <ListFilters onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
+      <ListFilters statusOptions={statusOptions} onChange={(filter) => setQuery((old) => ({ ...old, ...filter, page: 1 }))} />
       <Button className="eltd-list-action" type="primary" onClick={() => setEditing('create')}>新增角色</Button>
     </div>
     <QueryError error={error ?? permissionsError} />
@@ -115,7 +119,7 @@ export function Roles() {
         } },
         { title: '操作', width: 80, render: (_, row) => !isSystemRole(row) && <Button type="link" onClick={() => setEditing(row)}>编辑</Button> },
       ]} />
-    {editing && <Editor<Role> title={current ? '编辑角色' : '新增角色'} initial={current ?? { permissionCodes: [] }}
+    {editing && <FormEditor<Role> title={current ? '编辑角色' : '新增角色'} initial={current ?? { permissionCodes: [] }}
       close={() => setEditing(undefined)} disabled={!permissions} save={(value) => save({ ...value, id: current?.id }).unwrap()}
       confirm={({ status, permissionCodes }) => confirmDeactivation(current?.status, status, '角色', '停用后，此角色授予的权限将失效。')
         ?? (current && (permissionCodes.length !== current.permissionCodes.length
@@ -139,6 +143,6 @@ export function Roles() {
         }}
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
-    </Editor>}
+    </FormEditor>}
   </Space>;
 }

@@ -6,10 +6,10 @@ import type { ReactNode } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { useDecidePracticeMutation, usePracticeSubmissionQuery, useReviewPlanOptionsQuery, useReviewQueueQuery } from '../api/learning';
 import type { ReviewGroup } from '../api/learning';
-import { QueryError } from '../organization/fields';
+import { QueryError } from '../components/QueryError';
 import { PlanScopeFilters } from '../training/plans/components/PlanScopeFilters';
 import { usePlanListLocation } from '../training/plans/model/plan-list-location';
-import { EvidenceDownload } from './learning-ui';
+import { FileDownloadButton } from '../components/FileDownloadButton';
 import { statusLabel, timeLabel, useBoundary } from './learning-state';
 
 const root = '/admin/reviews';
@@ -99,7 +99,7 @@ function SubmissionDetails({ id }: { id: string }) {
     ]} />
     <Card title={'第 ' + data.attemptNo + ' 次提交'}>
       <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{data.content}</Typography.Paragraph>
-      {data.attachment && <EvidenceDownload file={data.attachment} />}
+      {data.attachment && <FileDownloadButton file={data.attachment} />}
       {data.review && <Typography.Text>{data.review.decision === 'APPROVE' ? '已通过' : '已退回'} {data.review.reason}</Typography.Text>}
     </Card>
     {reviewable && <Space>
