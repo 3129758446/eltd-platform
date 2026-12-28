@@ -30,9 +30,10 @@ function CourseVersionDetail({ courseId, versionId, editable, publisher }: {
   // 直接访问版本链接时，先用当前会话读取一次，避免复用其他权限下的缓存。
   const version = authorized ? currentData : undefined;
   const checkEligibility = publisher && version?.status === 'DRAFT';
-  const { currentData: course } = useCourseQuery(courseId, { skip: !checkEligibility });
-  const { currentData: categories } = useCategoryOptionsQuery(undefined, { skip: !checkEligibility });
-  const eligible = course?.status === 'ACTIVE' && categories?.some(({ id, status }) => id === course.categoryId && status === 'ACTIVE');
+  const course = useCourseQuery(courseId, { skip: !checkEligibility });
+  const categories = useCategoryOptionsQuery(undefined, { skip: !checkEligibility });
+  const eligible = !course.error && !categories.error && course.currentData?.status === 'ACTIVE' &&
+    categories.currentData?.some(({ id, status }) => id === course.currentData?.categoryId && status === 'ACTIVE');
   const unavailable = error && 'status' in error && [401, 403, 404].includes(Number(error.status));
   const cannotReadDraft = version?.status === 'DRAFT' && !editable && !publisher;
   return <Space orientation="vertical" style={{ width: '100%' }}>

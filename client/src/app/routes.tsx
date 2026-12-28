@@ -9,7 +9,7 @@ import PlanRoutes from '../training/plans/routes';
 import TemplateRoutes from '../training/templates/routes';
 import CourseRoutes from '../resources/routes';
 
-const Organization = lazy(() => import('../organization/Organization'));
+const Organization = lazy(() => import('../organization/pages/OrganizationPage'));
 const AdminHome = lazy(() => import('./AdminHome'));
 const CourseCategories = lazy(() => import('../resources/pages/CourseCategoryPage'));
 const MentorAssignments = lazy(() => import('../training/MentorAssignments'));
@@ -23,7 +23,8 @@ const Workbench = lazy(() => import('../learning/Workbench'));
 const TrainingProfile = lazy(() => import('../learning/TrainingProfile'));
 const TrainingAnalytics = lazy(() => import('../learning/TrainingAnalytics'));
 const ResultExports = lazy(() => import('../training/ResultExports'));
-const EmployeeImports = lazy(() => import('../organization/EmployeeImports'));
+const EmployeeImportList = lazy(() => import('../organization/pages/EmployeeImportListPage'));
+const EmployeeImportDetail = lazy(() => import('../organization/pages/EmployeeImportDetailPage'));
 
 // 路由按工作台分组，业务页面按需加载；现有外部链接仍使用原路径。
 const routes = createRoutesFromElements(
@@ -59,8 +60,8 @@ const routes = createRoutesFromElements(
       <Route path=":id" element={<Suspense fallback={<Spin />}><Jobs /></Suspense>} />
     </Route>
     <Route path="/admin/jobs/imports" element={<Workspace title="作业任务中心" jobs="import" />}>
-      <Route index element={<Suspense fallback={<Spin />}><EmployeeImports /></Suspense>} />
-      <Route path=":id" element={<Suspense fallback={<Spin />}><EmployeeImports /></Suspense>} />
+      <Route index element={<Suspense fallback={<Spin />}><EmployeeImportList /></Suspense>} />
+      <Route path=":id" element={<Suspense fallback={<Spin />}><EmployeeImportDetail /></Suspense>} />
     </Route>
     <Route path="/admin/jobs/exports" element={<Workspace title="作业任务中心" jobs="export" />}>
       <Route index element={<Suspense fallback={<Spin />}><ResultExports /></Suspense>} />

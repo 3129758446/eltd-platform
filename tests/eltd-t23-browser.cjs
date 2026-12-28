@@ -227,18 +227,31 @@ async function verifyEmployeeProfileNavigation(browser, origin) {
         { ...employee, id: 'in-scope', employeeNo: '101', displayName: '授权范围内', canReadTrainingProfile: true },
         { ...employee, id: 'out-of-scope', employeeNo: '102', displayName: '授权范围外', canReadTrainingProfile: false },
       ]));
-      if (path === '/api/v1/departments/tree') return send([]);
-      if (path === '/api/v1/positions') return send(pageData([]));
+      if (path === '/api/v1/departments/tree') return send([{ id: 'department', name: '研发部门', status: 'ACTIVE',
+        parentId: null, activeEmployeeCount: 2, children: [] }]);
+      if (path === '/api/v1/positions') return send(pageData([{ id: 'position', code: 'DEV', name: '研发工程师',
+        status: 'ACTIVE', activeEmployeeCount: 2 }]));
       if (path === profile('/api/v1', 'in-scope')) return send({ ...pageData([]), employeeName: '授权范围内' });
       if (path === profile('/api/v1', 'out-of-scope')) {
         return route.fulfill({ status: 403, json: { code: 403, msg: '没有数据范围权限', data: null, requestId: 't23' } });
       }
-    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'org:read', 'employee:read', 'training:profile:read'] });
+    }, undefined, { ...user, roleCodes: ['eltd:training-hr'], globalPermissionCodes: ['org:read', 'employee:read'],
+      permissionCodes: ['workspace:admin', 'org:read', 'employee:read', 'training:profile:read'] });
     await page.goto(origin + list);
     const scopedRow = page.getByRole('row', { name: /授权范围内/ });
     const otherRow = page.getByRole('row', { name: /授权范围外/ });
     await otherRow.waitFor();
     assert.equal(await otherRow.getByRole('link', { name: '培训档案' }).count(), 0);
+    // HR 可读组织目录，但前端不会展示角色维护、审计或组织写入入口。
+    assert.equal(await page.getByRole('tab', { name: '角色', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('tab', { name: '审计记录', exact: true }).count(), 0);
+    await page.getByRole('tab', { name: '部门', exact: true }).click();
+    await page.getByRole('row', { name: /研发部门/ }).getByRole('cell', { name: '2', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '新增部门' }).isVisible(), false);
+    await page.getByRole('tab', { name: '岗位', exact: true }).click();
+    await page.getByRole('row', { name: /研发工程师/ }).getByRole('cell', { name: '2', exact: true }).waitFor();
+    assert.equal(await page.getByRole('button', { name: '新增岗位' }).isVisible(), false);
+    await page.getByRole('tab', { name: '员工', exact: true }).click();
     await scopedRow.getByRole('link', { name: '培训档案' }).click();
     await page.getByRole('heading', { name: '授权范围内 · 培训档案' }).waitFor();
     const back = page.getByRole('link', { name: '返回员工列表' });
@@ -357,7 +370,11 @@ async function verifyCourseToolbarAndConfirmation(browser, origin) {
     await save.waitFor();
     assert.deepEqual(writes, []);
     await save.click();
-    await dialog.getByRole('button', { name: '确认停用' }).click();
+    // 模拟同一轮事件中的重复确认，确保忙碌样式更新前也只有一次写入。
+    await dialog.getByRole('button', { name: '确认停用' }).evaluate((button) => {
+      button.click();
+      button.click();
+    });
     await row.getByText('停用', { exact: true }).waitFor();
     assert.deepEqual(writes, [{ status: 'INACTIVE' }]);
   } finally { await page.close(); }
@@ -597,6 +614,82 @@ async function verifyDownlistedDraftWarning(browser, origin) {
   } finally { await page.close(); }
 }
 
+async function verifyEmployeeImportMigration(browser, origin) {
+  const path = '/admin/jobs/imports';
+  const api = '/api/v1/jobs/employee-import';
+  const id = 'migration-import-job';
+  const files = '/api/v1/files';
+  const writes = [];
+  let uploads = 0;
+  let attempt = 1;
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  try {
+    await mockApi(page, (url, request, send, route) => {
+      if (url === api + '/template' || url === files + '/migration-report/download') {
+        return route.fulfill({ contentType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', body: 'fixture' });
+      }
+      if (url === files && request.method() === 'POST') {
+        uploads++;
+        return send({ id: 'migration-workbook' });
+      }
+      if (url === api && request.method() === 'POST') {
+        writes.push({ key: request.headers()['idempotency-key'], payload: request.postDataJSON() });
+        if (writes.length === 1) return route.fulfill({ status: 503,
+          json: { code: 50300, msg: '导入提交暂未确认', data: null, requestId: 'migration' } });
+        return send({ jobId: id, status: 'QUEUED', attempt });
+      }
+      if (url === api) return send(pageData([]));
+      if (url === api + '/' + id + '/retry') {
+        assert.deepEqual(request.postDataJSON(), { expectedAttempt: 1 });
+        attempt++;
+        return send({ jobId: id, status: 'RETRY_PENDING', attempt });
+      }
+      if (url === api + '/' + id) return send({ id, type: 'EMPLOYEE_IMPORT', requesterName: user.displayName,
+        fileName: 'migration.xlsx', attempt, status: attempt === 1 ? 'FAILED' : 'RUNNING', expectedCount: 3,
+        successCount: 1, failedCount: 1, failureReason: attempt === 1 ? 'PROCESSING_FAILED' : null,
+        createdAt: iso(now), finishedAt: null, retryable: attempt === 1, errorFileId: attempt === 1 ? 'migration-report' : null });
+    }, undefined, { ...user, permissionCodes: ['employee:manage', 'employee:import', 'job:read'] });
+    await page.goto(origin + path);
+    const template = page.waitForEvent('download');
+    await page.getByRole('button', { name: '下载员工导入模板' }).click();
+    assert.equal((await template).suggestedFilename(), '员工导入模板.xlsx');
+    await page.locator('input[type=file]').setInputFiles({ name: 'migration.xlsx', mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      buffer: Buffer.from('fixture') });
+    const start = page.getByRole('button', { name: '开始导入' });
+    await start.click();
+    await page.getByText('导入提交暂未确认', { exact: true }).waitFor();
+    await start.click();
+    await page.waitForURL(origin + path + '/' + id);
+    // 响应失败后直接重试，复用已上传的工作簿和同一个幂等键。
+    assert.equal(uploads, 1);
+    assert.equal(writes.length, 2);
+    assert.ok(writes[0].key);
+    assert.deepEqual(writes[0].payload, { fileId: 'migration-workbook' });
+    assert.deepEqual(writes[1], writes[0]);
+    const report = page.waitForEvent('download');
+    await page.getByRole('button', { name: /员工导入失败明细.xlsx/ }).click();
+    assert.equal((await report).suggestedFilename(), '员工导入失败明细.xlsx');
+    await page.getByRole('button', { name: '重试导入' }).click();
+    await page.getByText('重试本次导入？', { exact: true }).waitFor();
+    await page.getByRole('button', { name: /^确\s*定$/ }).click();
+    await page.getByText('导入中', { exact: true }).waitFor();
+    await page.getByRole('link', { name: '返回员工导入' }).click();
+    await page.waitForURL(origin + path);
+  } finally { await page.close(); }
+
+  const restricted = await browser.newPage();
+  try {
+    let importsRequested = 0;
+    await mockApi(restricted, (url) => { if (url.startsWith(api)) importsRequested++; }, undefined,
+      { ...user, permissionCodes: ['workspace:admin', 'employee:manage', 'job:read'] });
+    await restricted.goto(origin + path + '/' + id);
+    await restricted.getByText('没有此工作台的访问权限', { exact: true }).waitFor();
+    assert.equal(importsRequested, 0);
+    assert.equal(await restricted.getByRole('link', { name: '员工导入', exact: true }).count(), 0);
+  } finally { await restricted.close(); }
+}
+
 async function verifyImportProgressAfterReload(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -749,6 +842,43 @@ async function verifySystemRoleTypes(browser, origin) {
     await custom.getByRole('cell', { name: '自定义角色', exact: true }).waitFor();
     await custom.getByRole('button', { name: /^编\s*辑$/ }).waitFor();
   } finally { await page.close(); }
+}
+
+async function verifyDirectoryHidesRejectedCache(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  let denied = false;
+  let releaseIdentity;
+  const identityMayRespond = new Promise((resolve) => { releaseIdentity = resolve; });
+  const currentUser = { ...user, permissionCodes: ['workspace:admin', 'org:read'], authorizationVersion: 'initial-scope' };
+  const path = '/admin/organization';
+  const department = { id: 'cache-department', name: '旧范围可见部门', parentId: null, status: 'ACTIVE', children: [] };
+  const errorMessage = '部门读取范围已经撤销';
+  try {
+    await page.route('**/api/v1/**', async (route) => {
+      const endpoint = new URL(route.request().url()).pathname;
+      const ok = (data) => route.fulfill({ json: { code: 0, msg: 'success', data, requestId: 'directory-cache' } });
+      if (endpoint === '/api/v1/auth/me') {
+        if (denied) await identityMayRespond;
+        return ok(currentUser);
+      }
+      if (endpoint === '/api/v1/auth/refresh') return ok({ user: currentUser, accessToken: 'directory-fixture', expiresIn: 3600 });
+      if (endpoint === '/api/v1/departments/tree') return denied
+        ? route.fulfill({ status: 403, json: { code: 403, msg: errorMessage, data: null, requestId: 'directory-cache' } })
+        : ok([department]);
+      return route.fulfill({ status: 404 });
+    });
+    await page.goto(origin + path);
+    const oldRow = page.getByRole('row', { name: /旧范围可见部门/ });
+    await oldRow.waitFor();
+    await page.getByRole('link', { name: '管理端', exact: true }).click();
+    await page.waitForURL(origin + '/admin');
+    denied = true;
+    await page.getByRole('link', { name: '组织人员', exact: true }).click();
+    await page.getByText(errorMessage, { exact: true }).waitFor();
+    // 特意延迟会话权限刷新，先验证表格在收到 403 时已经隐藏旧数据。
+    assert.equal(await oldRow.count(), 0);
+  } finally { releaseIdentity(); await page.close(); }
 }
 
 async function verifyPermissionCacheRevalidation(browser, origin) {
@@ -921,8 +1051,10 @@ async function run() {
     await verifyFrozenPlanTaskEstimate(browser, origin);
     await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);
+    await verifyEmployeeImportMigration(browser, origin);
     await verifyPersonalPasswordChange(browser, origin);
     await verifySystemRoleTypes(browser, origin);
+    await verifyDirectoryHidesRejectedCache(browser, origin);
     await verifyPermissionCacheRevalidation(browser, origin);
     await verifyExportReceiptWithoutJobAccess(browser, origin);
     await verifyResponsiveWorkspace(browser, origin);

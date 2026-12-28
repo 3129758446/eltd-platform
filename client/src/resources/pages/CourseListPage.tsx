@@ -14,8 +14,10 @@ import { confirmDeactivation, statusOptions } from '../../utils/active-status';
 
 export default function CourseList({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery & { categoryId?: string }>({ page: 1, pageSize: 20 });
-  const { currentData, isFetching, error } = useCoursesQuery(query);
-  const { data: categories, error: categoryError } = useCategoryOptionsQuery();
+  const { currentData: cachedPage, isFetching, error } = useCoursesQuery(query);
+  const { currentData: cachedCategories, error: categoryError } = useCategoryOptionsQuery();
+  const currentData = error ? undefined : cachedPage;
+  const categories = categoryError ? undefined : cachedCategories;
   const [save] = useSaveCourseMutation();
   const [messages, context] = message.useMessage();
   const [editing, setEditing] = useState<Course | 'create'>();
@@ -63,7 +65,7 @@ export default function CourseList({ editable }: { editable: boolean }) {
           {editable && <Button type="link" onClick={() => setEditing(row)}>编辑</Button>}
         </Space> },
       ]} />
-    {editable && editing && <FormEditor<{ title: string; categoryId: string; status?: Status }>
+    {!error && editable && editing && <FormEditor<{ title: string; categoryId: string; status?: Status }>
       title={current ? '编辑课程' : '新增课程'} initial={current ?? {}} close={() => setEditing(undefined)} save={submit}
       confirm={({ status }) => confirmDeactivation(current?.status, status, `「${current?.title}」`, '停用后，该课程的版本将停止用于新的培训引用。')}>
       <Form.Item name="title" label="课程标题" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>

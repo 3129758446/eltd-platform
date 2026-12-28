@@ -21,8 +21,10 @@ export default function CourseVersionList({ editable }: { editable: boolean }) {
   const categories = useCategoryOptionsQuery(undefined, { skip: !editable });
   const [create, creating] = useCreateCourseVersionMutation();
   const navigate = useNavigate();
-  const category = categories.data?.find(({ id }) => id === course.currentData?.categoryId);
-  const canCreate = editable && course.currentData?.status === 'ACTIVE' && category?.status === 'ACTIVE';
+  const courseData = course.error ? undefined : course.currentData;
+  const versionPage = versions.error ? undefined : versions.currentData;
+  const category = categories.error ? undefined : categories.currentData?.find(({ id }) => id === courseData?.categoryId);
+  const canCreate = editable && courseData?.status === 'ACTIVE' && category?.status === 'ACTIVE';
   const newDraft = async (sourceVersionId?: string) => {
     const result = await create({ courseId, sourceVersionId });
     if (result.data) navigate(`${versionPath(courseId)}/${result.data.id}`);
@@ -30,15 +32,15 @@ export default function CourseVersionList({ editable }: { editable: boolean }) {
 
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <BackButton to={coursesPath} label="返回课程列表" />
-    <Typography.Title level={3}>{course.currentData?.title ?? '课程版本'}</Typography.Title>
+    <Typography.Title level={3}>{courseData?.title ?? '课程版本'}</Typography.Title>
     <QueryError error={course.error ?? versions.error ?? categories.error ?? creating.error} />
-    {editable && course.currentData && <Button type="primary" disabled={!canCreate} loading={creating.isLoading}
+    {editable && courseData && <Button type="primary" disabled={!canCreate} loading={creating.isLoading}
       onClick={() => void newDraft()}>新建草稿</Button>}
-    {editable && course.currentData && category && !canCreate &&
+    {editable && courseData && category && !canCreate &&
       <Alert type="info" title="新建草稿需要在用课程及在用分类" />}
-    <Table<VersionSummary> rowKey="id" dataSource={versions.currentData?.items} loading={versions.isFetching}
+    <Table<VersionSummary> rowKey="id" dataSource={versionPage?.items} loading={versions.isFetching}
       pagination={{
-        current: pagination.page, pageSize: pagination.pageSize, total: versions.currentData?.total,
+        current: pagination.page, pageSize: pagination.pageSize, total: versionPage?.total,
         onChange: (page, pageSize) => setPagination({ page, pageSize }),
       }}
       columns={[

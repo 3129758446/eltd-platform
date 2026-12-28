@@ -1,5 +1,5 @@
-// 将组织部门树展开为带层级路径的选择项。
-import type { DepartmentNode } from '../api/organization';
+// 将部门树展开为带路径及停用标志的选择项。
+import type { DepartmentNode } from '../../api/organization';
 
 export function departmentOptions(nodes: DepartmentNode[], path = ''): { value: string; label: string; disabled: boolean }[] {
   return nodes.flatMap((node) => {

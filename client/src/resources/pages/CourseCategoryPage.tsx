@@ -14,7 +14,8 @@ import { confirmDeactivation, statusOptions } from '../../utils/active-status';
 
 function CategoryTable({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });
-  const { currentData, isFetching, error } = useCourseCategoriesQuery(query);
+  const { currentData: cachedPage, isFetching, error } = useCourseCategoriesQuery(query);
+  const currentData = error ? undefined : cachedPage;
   const [save] = useSaveCourseCategoryMutation();
   const [messages, messageContext] = message.useMessage();
   const [editing, setEditing] = useState<CourseCategory | 'create'>();
@@ -56,7 +57,7 @@ function CategoryTable({ editable }: { editable: boolean }) {
         ) }] : []),
       ]}
     />
-    {editable && editing && <FormEditor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
+    {!error && editable && editing && <FormEditor<{ name: string; status?: Status }> title={current ? '编辑分类' : '新增分类'}
       initial={current ?? {}} close={() => setEditing(undefined)} save={submit}
       confirm={({ status }) => confirmDeactivation(current?.status, status, `「${current?.name}」`, '停用后，新增或调整课程时将无法选择该分类。')}>
       <Form.Item name="name" label="分类名称" rules={[{ required: true, whitespace: true }]}>

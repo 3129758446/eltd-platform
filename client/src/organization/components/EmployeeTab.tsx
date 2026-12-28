@@ -1,23 +1,22 @@
-// 维护员工列表、员工账号角色与员工档案入口。
+// 展示员工和角色，根据服务端授权显示培训档案入口。
+import { Input, Space, Table, Button, Form, Select, Popconfirm, Tag } from 'antd';
 import { useState } from 'react';
-import { Button, Form, Input, Popconfirm, Select, Space, Table, Tag } from 'antd';
 import { Link } from 'react-router-dom';
-import {
-  useDeleteEmployeeMutation, useDepartmentTreeQuery, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation,
-} from '../api/organization';
-import type { Employee, EmployeeQuery, EmployeeRow } from '../api/organization';
-import { FormEditor } from '../components/FormEditor';
-import { ListFilters } from '../components/ListFilters';
-import { QueryError } from '../components/QueryError';
-import { departmentOptions } from './options';
-import { confirmDeactivation, statusLabel, statusOptions } from '../utils/active-status';
-import { GrantsEditor } from './System';
+import { useDepartmentTreeQuery, useDeleteEmployeeMutation, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation } from '../../api/organization';
+import type { Employee, EmployeeQuery, EmployeeRow } from '../../api/organization';
+import { FormEditor } from '../../components/FormEditor';
+import { ListFilters } from '../../components/ListFilters';
+import { QueryError } from '../../components/QueryError';
+import { confirmDeactivation, statusLabel, statusOptions } from '../../utils/active-status';
+import { departmentOptions } from '../model/department-options';
+import { RoleGrantsDialog } from './RoleGrantsDialog';
 
-export function Employees({ editable, canDelete, canGrant, currentUserId }: {
+export function EmployeeTab({ editable, canDelete, canGrant, currentUserId }: {
   editable: boolean; canDelete: boolean; canGrant: boolean; currentUserId?: string;
 }) {
   const [query, setQuery] = useState<EmployeeQuery>({ page: 1, pageSize: 20 });
-  const { currentData, isFetching, error } = useEmployeesQuery(query);
+  const { currentData: cachedPage, isFetching, error } = useEmployeesQuery(query);
+  const currentData = error ? undefined : cachedPage;
   const { data: tree, error: treeError } = useDepartmentTreeQuery();
   const { data: positions, error: positionError } = usePositionOptionsQuery();
   const [save] = useSaveEmployeeMutation();
@@ -25,8 +24,8 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
   const [editing, setEditing] = useState<Employee | 'create'>();
   const [granting, setGranting] = useState<{ userId: string; displayName: string }>();
   const current = editing === 'create' ? undefined : editing;
-  const departments = departmentOptions(tree ?? []);
-  const positionOptions = (positions ?? []).map((position) => ({
+  const departments = departmentOptions(treeError ? [] : tree ?? []);
+  const positionOptions = (positionError ? [] : positions ?? []).map((position) => ({
     value: position.id, label: position.name, disabled: position.status === 'INACTIVE',
   }));
   const patch = (filter: Partial<EmployeeQuery>) => setQuery((old) => ({ ...old, ...filter, page: 1 }));
@@ -74,7 +73,7 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
           </Popconfirm>}
         </Space> }] : []),
       ]} />
-    {editing && <FormEditor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
+    {!error && editable && editing && <FormEditor<Employee> title={current ? '编辑员工' : '新增员工'} initial={current ?? {}}
       confirm={({ status }) => confirmDeactivation(current?.status, status, '员工', '该员工将从新培训的选人名单中排除，也无法再使用工号登录。')}
       close={() => setEditing(undefined)} save={(value) => save({ ...value, id: current?.id }).unwrap()}>
       <Form.Item name="employeeNo" label="工号" extra={current ? undefined : '初始密码与工号相同。'}
@@ -90,6 +89,6 @@ export function Employees({ editable, canDelete, canGrant, currentUserId }: {
       </Form.Item>
       {current && <Form.Item name="status" label="状态"><Select options={statusOptions} /></Form.Item>}
     </FormEditor>}
-    {granting && <GrantsEditor {...granting} close={() => setGranting(undefined)} />}
+    {!error && canGrant && granting && <RoleGrantsDialog {...granting} close={() => setGranting(undefined)} />}
   </Space>;
 }
