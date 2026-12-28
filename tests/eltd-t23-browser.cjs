@@ -197,11 +197,14 @@ async function verifyTemplateEditorMigration(browser, origin) {
   page.setDefaultTimeout(12000);
   const templates = '/api/v1/templates';
   const versions = '/api/v1/template-versions';
-  const makeStage = (id, title, sortOrder) => ({ id, title, sortOrder, suggestedDays: 1,
-    tasks: [{ id: 'task-' + id, sortOrder: 1, title: title + '任务', type: 'PRACTICE', instructions: '提交说明', acceptanceCriteria: '完成验收' }] });
+  // 首两个阶段用于拖拽，第三个阶段补足验收要求的八项任务。
+  const makeStage = (id, title, sortOrder, taskCount = 1) => ({ id, title, sortOrder, suggestedDays: 1,
+    tasks: Array.from({ length: taskCount }, (_, index) => ({ id: `task-${id}-${index + 1}`, sortOrder: index + 1,
+      title: `${title}任务 ${index + 1}`, type: 'PRACTICE', instructions: '提交说明', acceptanceCriteria: '完成验收' })) });
   const original = { id: 'migration-source', templateId: 'migration-template', versionNo: 1, revision: 1, status: 'PUBLISHED',
     name: '模板迁移验收', positionId: null, description: '',
-    stages: [makeStage('migration-stage-a', '第一阶段', 1), makeStage('migration-stage-b', '第二阶段', 2)] };
+    stages: [makeStage('migration-stage-a', '第一阶段', 1), makeStage('migration-stage-b', '第二阶段', 2),
+      makeStage('migration-stage-c', '第三阶段', 3, 6)] };
   let draft = { ...original, id: 'migration-draft', versionNo: 2, status: 'DRAFT' };
   const writes = [];
   const readOrder = () => page.getByRole('textbox', { name: '阶段标题' }).evaluateAll((nodes) => nodes.map(({ value }) => value));
@@ -233,15 +236,15 @@ async function verifyTemplateEditorMigration(browser, origin) {
     await page.getByRole('button', { name: '复制为新草稿' }).click();
     await page.waitForURL(origin + '/admin/templates/version/' + draft.id);
     await page.getByRole('button', { name: '拖动阶段 1' }).press('ArrowDown');
-    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段', '第三阶段']);
     await page.getByRole('button', { name: /^撤\s*销$/ }).click();
-    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段']);
+    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段', '第三阶段']);
     await page.getByRole('button', { name: /^重\s*做$/ }).click();
-    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段', '第三阶段']);
     await page.getByText('草稿已保存', { exact: true }).waitFor();
     await page.reload();
     await page.getByRole('button', { name: '拖动阶段 1' }).waitFor();
-    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段']);
+    assert.deepEqual(await readOrder(), ['第二阶段', '第一阶段', '第三阶段']);
     const source = await page.getByRole('button', { name: '拖动阶段 1' }).boundingBox();
     const target = await page.getByRole('button', { name: '拖动阶段 2' }).boundingBox();
     assert.ok(source && target);
@@ -250,7 +253,7 @@ async function verifyTemplateEditorMigration(browser, origin) {
     await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 15 });
     await page.mouse.up();
     await page.getByText('草稿已保存', { exact: true }).waitFor();
-    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段']);
+    assert.deepEqual(await readOrder(), ['第一阶段', '第二阶段', '第三阶段']);
     // 发布须等待当前编辑保存，并以最新服务端修订执行。
     await page.getByRole('textbox', { name: '模板名称' }).fill('模板迁移发布');
     await page.getByRole('button', { name: '发布模板', exact: true }).click();
@@ -259,7 +262,61 @@ async function verifyTemplateEditorMigration(browser, origin) {
     await page.getByRole('heading', { name: '模板迁移发布 · v2 · 已发布' }).waitFor();
     assert.deepEqual(writes.slice(-2), ['save', 'publish']);
     assert.equal(await page.getByRole('textbox', { name: '模板名称' }).isDisabled(), true);
+    assert.deepEqual(draft.stages.map(({ id, sortOrder, tasks }) => [id, sortOrder, tasks.map((task) => task.id)]),
+      original.stages.map(({ id, sortOrder, tasks }) => [id, sortOrder, tasks.map((task) => task.id)]));
   } finally { await page.close(); }
+}
+
+// 两个独立工作台打开同一修订，第二个窗口收到冲突后只能基于最新修订保存。
+async function verifyTemplateConflictBetweenWindows(browser, origin) {
+  const first = await browser.newPage();
+  const second = await browser.newPage();
+  const versionId = 'closure-template-version';
+  const nameInput = (page) => page.getByRole('textbox', { name: '模板名称' });
+  const save = (page) => page.getByRole('button', { name: '保存草稿' });
+  const editor = { ...user, permissionCodes: ['workspace:admin', 'resource:read', 'training:template:read', 'training:template:manage'],
+    globalPermissionCodes: ['training:template:manage'] };
+  const writes = [];
+  let draft = { id: versionId, templateId: 'closure-template', versionNo: 1, revision: 1, status: 'DRAFT',
+    name: '并行编辑验收', positionId: null, description: '', stages: [] };
+  try {
+    for (const page of [first, second]) {
+      page.setDefaultTimeout(12000);
+      await mockApi(page, (path, request, send, route) => {
+        const base = '/api/v1/template-versions/' + versionId;
+        if (path === '/api/v1/templates/position-options') return send(pageData([]));
+        if (path === base) return send(draft);
+        if (path === base + '/draft') {
+          const data = request.postDataJSON();
+          writes.push([data.revision, data.name]);
+          if (data.revision !== draft.revision) return route.fulfill({ status: 409,
+            json: { code: 409, msg: '模板已更新', data: { reason: 'REVISION_CONFLICT' }, requestId: 'closure' } });
+          draft = { ...draft, ...data, revision: draft.revision + 1 };
+          return send(draft);
+        }
+      }, undefined, editor);
+    }
+    await Promise.all([first, second].map(async (page) => {
+      await page.goto(origin + '/admin/templates/version/' + versionId);
+      await page.getByText('版本号 1').waitFor();
+    }));
+    await nameInput(first).fill('第一个窗口保存');
+    await save(first).click();
+    await first.getByText('版本号 2').waitFor();
+    await nameInput(second).fill('第二个窗口未保存');
+    await save(second).click();
+    await second.getByText('版本冲突，自动保存已暂停').waitFor();
+    assert.equal(await nameInput(second).inputValue(), '第二个窗口未保存');
+    assert.equal(await save(second).isDisabled(), true);
+    await second.getByRole('button', { name: '加载最新版本' }).click();
+    await second.getByRole('button', { name: /^确\s*定$/ }).click();
+    await second.getByText('版本号 2').waitFor();
+    assert.equal(await nameInput(second).inputValue(), '第一个窗口保存');
+    await nameInput(second).fill('第二个窗口再次保存');
+    await save(second).click();
+    await second.getByText('版本号 3').waitFor();
+    assert.deepEqual(writes, [[1, '第一个窗口保存'], [1, '第二个窗口未保存'], [2, '第二个窗口再次保存']]);
+  } finally { await Promise.all([first.close(), second.close()]); }
 }
 
 async function verifyEmployeeProfileNavigation(browser, origin) {
@@ -643,6 +700,47 @@ async function verifyQuickPlanMigration(browser, origin) {
     assert.deepEqual(attempts[0].data, { revision: 2, previewId });
     assert.deepEqual(attempts[1], attempts[0]);
   } finally { await page.close(); }
+}
+
+// 控制接口响应顺序，验证旧筛选退出后无法覆盖新名单、页码和已选员工。
+async function verifyEmployeeSelectionWithOutOfOrderResponses(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const options = '/api/v1/training-plans/employee-options';
+  let releaseOld;
+  const delayed = new Promise((resolve) => { releaseOld = resolve; });
+  const employee = (name) => ({ id: name, displayName: name, employeeNo: name, deptId: 'closure-dept' });
+  const oldTerm = 'older-filter';
+  const newTerm = 'newer-filter';
+  let writes = 0;
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path.endsWith('/employee-filters')) return send({ departments: [], positions: [] });
+      if (path.endsWith('/quick-course-options')) return send(pageData([]));
+      if (path !== options) return;
+      const keyword = new URL(request.url()).searchParams.get('keyword');
+      if (keyword === oldTerm) return delayed.then(() => send(pageData([employee('已过时结果')])).catch(() => {}));
+      return send(pageData(keyword === newTerm ? [employee('当前验收员工')] : []));
+    }, () => { writes++; }, { ...user, permissionCodes: ['training:plan:create', 'training:plan:direct-publish'] });
+    await page.goto(origin + '/admin/plans/new/quick');
+    const search = page.getByRole('textbox', { name: '员工姓名或工号' });
+    const oldSent = page.waitForRequest((request) => new URL(request.url()).searchParams.get('keyword') === oldTerm);
+    await search.fill(oldTerm);
+    const oldRequest = await oldSent;
+    const oldCancelled = page.waitForEvent('requestfailed', { predicate: (request) => request === oldRequest });
+    await search.fill(newTerm);
+    const current = page.getByRole('row', { name: /当前验收员工/ });
+    await current.getByRole('checkbox').check();
+    await oldCancelled;
+    releaseOld();
+    await page.getByText('显式选择 1 人').waitFor();
+    assert.equal(await current.getByRole('checkbox').isChecked(), true);
+    assert.equal(await page.getByText('已过时结果').count(), 0);
+    const params = new URL(page.url()).searchParams;
+    assert.equal(params.get('staffKeyword'), newTerm);
+    assert.equal(params.get('staffPage'), '1');
+    assert.equal(writes, 0);
+  } finally { releaseOld(); await page.close(); }
 }
 
 async function verifyFrozenPlanTaskEstimate(browser, origin) {
@@ -1287,11 +1385,13 @@ async function run() {
     await verifyMentorReplacementConflict(browser, origin);
     await verifyTemplateHistoryNavigation(browser, origin);
     await verifyTemplateEditorMigration(browser, origin);
+    await verifyTemplateConflictBetweenWindows(browser, origin);
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyCourseVersionMigration(browser, origin);
     await verifyPlanRoutePermissions(browser, origin);
     await verifyQuickPlanMigration(browser, origin);
+    await verifyEmployeeSelectionWithOutOfOrderResponses(browser, origin);
     await verifyFrozenPlanTaskEstimate(browser, origin);
     await verifyDownlistedDraftWarning(browser, origin);
     await verifyImportProgressAfterReload(browser, origin);
