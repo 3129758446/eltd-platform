@@ -99,7 +99,7 @@ async function verifyMentorRouteRecovery(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
   const path = '/admin/mentor-assignments';
-  const mentorModule = /\/(?:assets\/MentorAssignments-[^/]+\.js|src\/training\/MentorAssignments\.tsx)(?:\?.*)?$/;
+  const mentorModule = /\/(?:assets\/MentorAssignmentsPage-[^/]+\.js|src\/training\/mentors\/pages\/MentorAssignmentsPage\.tsx)(?:\?.*)?$/;
   try {
     await mockApi(page, (url, _request, send) => {
       if (url === '/api/v1/training-plans/mentor-assignments') return send(pageData([]));
@@ -115,6 +115,52 @@ async function verifyMentorRouteRecovery(browser, origin) {
     await back.click();
     await page.waitForURL(origin + path);
     await back.waitFor({ state: 'detached' });
+  } finally { await page.close(); }
+}
+
+// 候选列表变化和修订冲突都必须阻止再次发送替换命令。
+async function verifyMentorReplacementConflict(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const member = { id: 'fixture-member', planId: 'fixture-plan', planName: '验收计划', employeeName: '验收员工',
+    deptName: '验收部门', mentorName: '当前导师', reviewUntil: iso(cutoff), revision: 4 };
+  const memberPath = `/api/v1/training-plans/${member.planId}/members/${member.id}`;
+  const commands = [];
+  const replacement = { id: 'fixture-mentor', displayName: '候选甲' };
+  try {
+    await mockApi(page, (path, request, send, route) => {
+      if (path.endsWith('/mentor-assignments')) return send(pageData([member]));
+      if (path === memberPath + '/mentor-options') {
+        const keyword = new URL(request.url()).searchParams.get('keyword');
+        return send(pageData(keyword ? [] : [replacement]));
+      }
+      if (path === memberPath + '/reassign-mentor' && request.method() === 'POST') {
+        commands.push(request.postDataJSON());
+        return route.fulfill({ status: 409, json: { code: 409, msg: '验收修订冲突', requestId: 't23' } });
+      }
+    }, undefined, { ...user, permissionCodes: ['training:plan:reassign-mentor'] });
+    await page.goto(origin + '/admin/mentor-assignments?planId=' + member.planId);
+    await page.getByRole('button', { name: '替换导师' }).click();
+    const dialog = page.getByRole('dialog');
+    const search = dialog.getByPlaceholder('搜索候选导师');
+    const candidate = dialog.getByRole('row', { name: /候选甲/ });
+    const confirm = dialog.getByRole('button', { name: '确认替换' });
+    const reason = '原导师已交接';
+    await candidate.getByRole('radio').check();
+    await dialog.getByRole('textbox', { name: '替换原因' }).fill(reason);
+    assert.equal(await confirm.isEnabled(), true);
+    await search.fill('无匹配');
+    await search.press('Enter');
+    await candidate.waitFor({ state: 'detached' });
+    assert.equal(await confirm.isEnabled(), false);
+    assert.equal(commands.length, 0);
+    await search.clear();
+    await search.press('Enter');
+    await candidate.getByRole('radio').check();
+    await confirm.click();
+    await dialog.getByRole('alert').waitFor();
+    assert.equal(await confirm.isEnabled(), false);
+    assert.deepEqual(commands, [{ revision: member.revision, mentorUserId: replacement.id, reason }]);
   } finally { await page.close(); }
 }
 
@@ -297,6 +343,44 @@ async function verifyReviewNavigation(browser, origin) {
     await returnButton.click();
     assert.equal(await page.getByRole('textbox', { name: '退回原因' }).inputValue(), '');
     assert.equal(writes, 0, '切换提交不会发送审核命令');
+  } finally { await page.close(); }
+}
+
+// 待办明细继承汇总范围，并按接口返回的资源权限控制链接。
+async function verifyWorkbenchScopeNavigation(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(12000);
+  const scope = '?planId=fixture-plan&deptId=fixture-dept';
+  const requests = [];
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (!path.startsWith('/api/v1/workbench/')) return;
+      const { searchParams } = new URL(request.url());
+      requests.push({ path, planId: searchParams.get('planId'), deptId: searchParams.get('deptId') });
+      if (path.endsWith('/todos')) return send({ asOf: iso(now), pendingApprovals: 0,
+        pendingReviews: 0, expiredReviews: 1, pendingClosures: 0 });
+      if (path.endsWith('/expired-reviews')) return send({ asOf: iso(now), ...pageData([{
+        id: 'fixture-submission', planId: 'fixture-plan', planName: '受限计划', employeeName: '验收员工',
+        taskTitle: '受限实践', submittedAt: iso(now), reviewUntil: iso(now),
+        canReadPlan: false, canReadSubmission: false,
+      }]) });
+    });
+    await page.goto(origin + '/workbench' + scope);
+    await page.getByRole('link', { name: /审核已截止/ }).click();
+    await page.waitForURL(origin + '/workbench/expired-reviews' + scope);
+    const row = page.getByRole('row', { name: /受限计划.*受限实践/ });
+    await row.waitFor();
+    assert.equal(await row.getByRole('link').count(), 0);
+    await page.getByRole('link', { name: '返回待办工作台' }).click();
+    await page.waitForURL(origin + '/workbench' + scope);
+    await page.getByRole('link', { name: /审核已截止/ }).waitFor();
+    assert.deepEqual([...new Set(requests.map(({ path }) => path))], [
+      '/api/v1/workbench/todos', '/api/v1/workbench/expired-reviews',
+    ]);
+    for (const { planId, deptId } of requests) {
+      assert.equal(planId, 'fixture-plan');
+      assert.equal(deptId, 'fixture-dept');
+    }
   } finally { await page.close(); }
 }
 
@@ -1039,8 +1123,10 @@ async function run() {
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' })); },
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
     await verifyReviewNavigation(browser, origin);
+    await verifyWorkbenchScopeNavigation(browser, origin);
     await verifyEmployeeProfileNavigation(browser, origin);
     await verifyMentorRouteRecovery(browser, origin);
+    await verifyMentorReplacementConflict(browser, origin);
     await verifyTemplateHistoryNavigation(browser, origin);
     await verifyTemplateEditorMigration(browser, origin);
     await verifyScopedWorkspaces(browser, origin);

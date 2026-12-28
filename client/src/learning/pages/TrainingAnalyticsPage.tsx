@@ -1,23 +1,14 @@
-// 展示培训统计、员工明细及结果导出入口。
+// 组合培训统计、明细筛选和受控导出。
 import { Alert, Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../api';
-import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '../api/analytics';
-import type { AnalyticsMetric, DepartmentSummary } from '../api/analytics';
-import { useCreateResultExportMutation } from '../api/result-exports';
-import { QueryError } from '../components/QueryError';
-import { timeLabel } from './learning-state';
-
-const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
-const refreshStatistics = { ...refreshOnOpen, pollingInterval: 15000 };
-const metricLabels: Record<AnalyticsMetric, string> = {
-  ALL: '全部成员', GRADUATED: '已结业', OVERDUE: '逾期合计', OVERDUE_REVIEW_OPEN: '逾期 · 审核窗口开放',
-  OVERDUE_AWAITING_ARCHIVE: '逾期 · 待归档', NOT_GRADUATED: '已归档未结业',
-};
-const percent = (value: number | null) => value === null ? '暂无数据' : new Intl.NumberFormat('zh-CN', {
-  style: 'percent', maximumFractionDigits: 2,
-}).format(value);
+import { useGetCurrentUserQuery } from '../../api';
+import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '../../api/analytics';
+import type { AnalyticsMetric, DepartmentSummary } from '../../api/analytics';
+import { useCreateResultExportMutation } from '../../api/result-exports';
+import { QueryError } from '../../components/QueryError';
+import { timeLabel } from '../../date-time';
+import { refreshStatistics, metricLabels, percent } from '../model/analytics-display';
 
 export default function TrainingAnalytics() {
   const navigate = useNavigate();

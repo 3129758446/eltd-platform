@@ -1,91 +1,25 @@
-// 提供员工学习首页、培训计划详情和阅读或实践任务页面。
-import { BackButton } from '../app/BackButton';
-import { Alert, Button, Card, Descriptions, Input, List, Modal, Pagination, Progress, Space, Spin, Table, Tag, Typography, Upload } from 'antd';
-import { useContext, useEffect, useState } from 'react';
+// 处理员工的阅读、实践、附件提交和截止刷新。
 import ReactMarkdown from 'react-markdown';
-import { Link, useBlocker, useParams } from 'react-router-dom';
-import { useChangeLearningTaskMutation, useLearnerPlanQuery, useLearnerPlansQuery, useLearnerSubmissionsQuery,
-  useLearnerTaskQuery, useSubmitPracticeMutation, useUploadPracticeMutation } from '../api/learning';
-import type { LearnerPlan, Submission } from '../api/learning';
-import { QueryError } from '../components/QueryError';
-import { WorkspaceDraftContext } from '../workspace-draft';
-import { FileDownloadButton } from '../components/FileDownloadButton';
-import { useIdempotencyKey } from '../hooks/useIdempotencyKey';
-import { statusLabel, timeLabel, useBoundary } from './learning-state';
+import { Alert, Button, Card, Descriptions, Input, Modal, Pagination, Space, Spin, Tag, Typography, Upload } from 'antd';
+import { useContext, useEffect, useState } from 'react';
+import { useBlocker, useParams } from 'react-router-dom';
+import {
+  useChangeLearningTaskMutation,
+  useLearnerSubmissionsQuery,
+  useLearnerTaskQuery,
+  useSubmitPracticeMutation,
+  useUploadPracticeMutation,
+} from '../../api/learning';
+import { BackButton } from '../../app/BackButton';
+import { FileDownloadButton } from '../../components/FileDownloadButton';
+import { QueryError } from '../../components/QueryError';
+import { useIdempotencyKey } from '../../hooks/useIdempotencyKey';
+import { WorkspaceDraftContext } from '../../workspace-draft';
+import { ProgressValue } from '../components/LearningProgress';
+import { History } from '../components/PracticeSubmissionHistory';
+import { statusLabel, useBoundary } from '../model/learning-state';
 
-function ProgressValue({ completedCount, totalCount }: Pick<LearnerPlan, 'completedCount' | 'totalCount'>) {
-  return <Progress percent={totalCount ? Math.round(100 * completedCount / totalCount) : 0}
-    format={() => completedCount + ' / ' + totalCount} />;
-}
-
-export function MyPlans() {
-  const [page, setPage] = useState(1);
-  const result = useLearnerPlansQuery({ page }, { refetchOnMountOrArgChange: true });
-  const data = result.error ? undefined : result.currentData;
-  useBoundary(data, result.refetch);
-  const nextTask = data?.nextTask;
-  return <Space orientation="vertical" style={{ width: '100%' }}>
-    <QueryError error={result.error} />
-    {data && <Card title="下一学习任务" extra={nextTask?.dueSoon && <Tag color="warning">24 小时内截止</Tag>}>
-      {nextTask ? <Space orientation="vertical">
-        <Link to={'/learning/tasks/' + nextTask.id}>{nextTask.title}</Link>
-        <Typography.Text type="secondary">{nextTask.planName} · {nextTask.type === 'READ' ? '阅读' : '实践'} · 截止 {timeLabel(nextTask.dueAt)}</Typography.Text>
-      </Space> : <Typography.Text type="secondary">当前暂无可操作任务</Typography.Text>}
-    </Card>}
-    <Typography.Title level={3}>我的培训</Typography.Title>
-    <Button onClick={() => { void result.refetch(); }} loading={result.isFetching}>刷新计划</Button>
-    <Table<LearnerPlan> rowKey="id" dataSource={result.error ? [] : result.currentData?.items} loading={result.isFetching} pagination={false}
-      columns={[
-        { title: '计划', render: (_, plan) => <Link to={'/learning/plans/' + plan.id}>{plan.name}</Link> },
-        { title: '状态', render: (_, plan) => <Tag>{statusLabel[plan.outcome ?? plan.status]}</Tag> },
-        { title: '培训截止', render: (_, plan) => timeLabel(plan.dueAt) },
-        { title: '进度', render: (_, plan) => <ProgressValue {...plan} /> },
-      ]} />
-    <Pagination current={page} total={result.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
-  </Space>;
-}
-
-export function PlanDetails() {
-  const { id = '' } = useParams();
-  const result = useLearnerPlanQuery(id, { refetchOnMountOrArgChange: true });
-  const plan = result.error ? undefined : result.currentData;
-  useBoundary(plan, result.refetch);
-  const back = <BackButton to="/learning" label="返回我的培训" />;
-  if (!plan || result.isFetching) return <Space orientation="vertical" align="start">
-    {back}
-    {result.error ? <QueryError error={result.error} /> : <Spin />}
-  </Space>;
-  return <Space orientation="vertical" style={{ width: '100%' }}>
-    {back}
-    <Typography.Title level={3}>{plan.name}</Typography.Title>
-    <Descriptions items={[
-      { key: 'start', label: '开放时间', children: timeLabel(plan.startAt) },
-      { key: 'due', label: '培训截止', children: timeLabel(plan.dueAt) },
-      { key: 'review', label: '审核截止', children: timeLabel(plan.reviewUntil) },
-      { key: 'state', label: '状态', children: statusLabel[plan.outcome ?? plan.status] },
-    ]} />
-    <ProgressValue {...plan} />
-    {plan.stages.map((stage) => <Card key={stage.order} title={stage.title} extra={stage.completedCount + ' / ' + stage.totalCount}>
-      <List dataSource={stage.tasks} renderItem={(task) => <List.Item>
-        <Link to={'/learning/tasks/' + task.id}>{task.title}</Link><Tag>{statusLabel[task.displayStatus]}</Tag>
-      </List.Item>} />
-    </Card>)}
-  </Space>;
-}
-
-function History({ records }: { records: Submission[] }) {
-  return <Card title="实践提交记录">
-    <List dataSource={records} renderItem={(record) => <List.Item>
-      <Space orientation="vertical">
-        <Typography.Text strong>第 {record.attemptNo} 次提交 · {timeLabel(record.submittedAt)}</Typography.Text>
-        <Typography.Paragraph style={{ whiteSpace: 'pre-wrap' }}>{record.content}</Typography.Paragraph>
-        {record.attachment && <FileDownloadButton file={record.attachment} />}
-        {record.review && <Typography.Text>{record.review.decision === 'APPROVE' ? '已通过' : '已退回'} {record.review.reason}</Typography.Text>}
-      </Space>
-    </List.Item>} />
-  </Card>;
-}
-
+// 操作入口以服务端的允许命令为准，截止刷新后仍保留未提交的文本。
 function TaskDetails({ id }: { id: string }) {
   const result = useLearnerTaskQuery(id, { refetchOnMountOrArgChange: true });
   const task = result.error ? undefined : result.currentData;
@@ -180,8 +114,8 @@ function TaskDetails({ id }: { id: string }) {
   </Space>;
 }
 
-export function TaskRoute() {
+// 任务 ID 变化时重新建立表单与幂等键，避免使用上一条任务的实践草稿。
+export default function TaskRoute() {
   const { id = '' } = useParams();
   return <TaskDetails key={id} id={id} />;
 }
-

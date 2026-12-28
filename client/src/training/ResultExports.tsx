@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useResultExportQuery, useResultExportsQuery, useRetryResultExportMutation } from '../api/result-exports';
 import { FileDownloadButton } from '../components/FileDownloadButton';
-import { timeLabel } from '../learning/learning-state';
+import { timeLabel } from '../date-time';
 import { QueryError } from '../components/QueryError';
 
 const route = '/admin/jobs/exports';
