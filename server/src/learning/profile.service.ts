@@ -1,3 +1,4 @@
+// 查询培训档案和历史证据。计划结果使用冻结或归档信息，读取资格使用当前员工及部门关系。
 import { Injectable } from '@nestjs/common';
 import { forbidden, ListFilter, notFound, OrganizationAccess } from '../organization/organization-access';
 import { PageDto } from '../organization/organization.dto';
@@ -14,6 +15,7 @@ const archivedTask = "JSON_CONTAINS(r.evidence_summary,JSON_QUOTE(t.id),'$.taskI
 
 @Injectable()
 export class TrainingProfileService {
+  // 分页读取可见的已下发计划、进度与完成标签。
   async profile(access: OrganizationAccess, employeeId: string | undefined, pagination: PageDto) {
     const employee = await this.employee(access, employeeId);
     const filter = new ListFilter({}, []);
@@ -46,6 +48,7 @@ export class TrainingProfileService {
       }) };
   }
 
+  // 在已授权学习实例中分页查询任务和提交数量。
   async tasks(access: OrganizationAccess, employeeId: string | undefined, planId: string, pagination: PageDto) {
     const instanceId = await this.instance(access, employeeId, planId);
     const filter = new ListFilter({}, []);
@@ -60,6 +63,7 @@ export class TrainingProfileService {
     return { ...page, items: page.items.map((item) => ({ ...item, submissionCount: Number(item.submissionCount) })) };
   }
 
+  // 限制证据必须属于选定实例的实践任务，返回历史提交和审核。
   async submissions(access: OrganizationAccess, employeeId: string | undefined, planId: string, taskId: string, pagination: PageDto) {
     const instanceId = await this.instance(access, employeeId, planId);
     const [task] = await access.tx.query(`SELECT t.id FROM learning_tasks t JOIN template_tasks k ON k.id=t.template_task_id
@@ -81,6 +85,7 @@ export class TrainingProfileService {
     })) };
   }
 
+  // 先检查员工档案范围，再定位该员工在指定计划中的学习实例。
   private async instance(access: OrganizationAccess, employeeId: string | undefined, planId: string) {
     const employee = await this.employee(access, employeeId);
     const [instance]: { id: string }[] = await access.tx.query(`SELECT i.id FROM ${visiblePlans} WHERE ${visible} AND p.id=?`, [employee.id, planId]);
@@ -88,6 +93,7 @@ export class TrainingProfileService {
     return instance.id;
   }
 
+  // 区分本人工号关联和管理端员工访问，并校验当前部门范围。
   private async employee(access: OrganizationAccess, id?: string) {
     if (!id) {
       const [own]: { id: string; name: string }[] = await access.tx.query(`SELECT id,display_name AS name FROM employees

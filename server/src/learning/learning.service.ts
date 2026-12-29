@@ -1,3 +1,4 @@
+// 负责员工学习流转、实践证据、导师审核和关闭归档。用数据库时间判断操作窗口，并在事务中维护修订、进度和审计。
 import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
@@ -51,6 +52,7 @@ const expiredPractice = `${unprocessedPractice} AND p.review_until<=?`;
 export class LearningService {
   constructor(private readonly plans: PlanService) {}
 
+  // 查询本人可见的培训及建议下一任务，并计算客户端下次刷新时间。
   async list(access: OrganizationAccess, { page = 1, pageSize = 20, status }: LearningPlanListDto) {
     const ownPlan = "e.user_id=? AND e.status='ACTIVE'";
     const actionablePlan = `${ownPlan} AND p.status='ACTIVE' AND r.outcome IS NULL AND i.completed_count<i.total_count`;
@@ -81,6 +83,7 @@ export class LearningService {
       nextTask: next ? { ...next, dueSoon: Boolean(noticeAt && noticeAt <= now) } : null };
   }
 
+  // 读取本人单个计划的阶段和任务状态，按关闭快照展示历史。
   async plan(access: OrganizationAccess, id: string) {
     const [plan]: (Plan & { instanceId: string; templateVersionId: string })[] = await access.tx.query(
       `SELECT ${planFields},i.id AS instanceId,p.template_version_id AS templateVersionId FROM ${joins}
@@ -99,6 +102,7 @@ export class LearningService {
       }) };
   }
 
+  // 校验任务归属后返回其内容与当前允许的学习操作。
   async task(access: OrganizationAccess, id: string) {
     const task = await this.ownedTask(access, id);
     const now = await this.now(access);
@@ -116,6 +120,7 @@ export class LearningService {
       serverNow: now, nextBoundaryAt: this.boundary(task.planStatus, now, task.startAt, task.dueAt, task.reviewUntil) };
   }
 
+  // 确认任务归属、窗口和修订后，将可开始的任务置为学习中。
   async start(access: OrganizationAccess, id: string, { revision }: TaskRevisionDto, requestId: string) {
     const task = await this.ownedTask(access, id, true);
     this.employeeWindow(task, await this.now(access));
@@ -144,6 +149,7 @@ export class LearningService {
     return this.task(access, id);
   }
 
+  // 校验员工、窗口、修订和附件归属，写入本次实践证据并进入待审核。
   async submit(access: OrganizationAccess, id: string, dto: PracticeSubmissionDto, key: string | undefined, requestId: string) {
     const task = await this.ownedTask(access, id, true);
     const attachmentId = dto.attachmentId ?? null;
@@ -170,6 +176,7 @@ export class LearningService {
     return { data: await this.submission(access, submissionId), replay: false };
   }
 
+  // 分页读取本人指定任务全部实践提交及对应审核。
   async history(access: OrganizationAccess, taskId: string, { page = 1, pageSize = 20 }: PageDto) {
     const task = await this.ownedTask(access, taskId);
     const now = await this.now(access);
@@ -182,6 +189,7 @@ export class LearningService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 对提交详情按员工本人、导师或历史审核关系判定可见性。
   async submission(access: OrganizationAccess, id: string) {
     const evidence = await this.findSubmission(access, id);
     const task = await this.getTask(access, evidence.taskId);
@@ -198,6 +206,7 @@ export class LearningService {
       !own && currentMentor && !evidence.reviewId && latest && this.canReview(task, evidence.submittedAt, now));
   }
 
+  // 按导师权限、审核分组和部门条件查询可见实践记录。
   async reviews(access: OrganizationAccess, { page = 1, pageSize = 20, group = 'PENDING', planId, deptId }: ReviewListDto) {
     const scope = await access.departments(reviewPermission);
     const now = await this.now(access);
@@ -232,6 +241,7 @@ export class LearningService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 在同一统计时点计算审批、审核、过期待归档和关闭待办。
   async workbench(access: OrganizationAccess, query: WorkbenchFiltersDto) {
     const asOf = await this.now(access);
     const [approval, review, management, closing] = await Promise.all([access.departmentScope(approvePermission),
@@ -253,6 +263,7 @@ export class LearningService {
     return { asOf, pendingApprovals, pendingReviews, expiredReviews, pendingClosures };
   }
 
+  // 复用关闭候选条件分页列出当前操作者有权关闭的计划。
   async workbenchClosures(access: OrganizationAccess, query: WorkbenchPageDto) {
     const management = await access.departments(planManagePermission);
     const closing = await access.departments(closePermission);
@@ -262,6 +273,7 @@ export class LearningService {
     return { ...page, asOf };
   }
 
+  // 查询授权范围内的过期审核，并逐条计算计划与提交入口权限。
   async workbenchExpiredReviews(access: OrganizationAccess, query: WorkbenchPageDto) {
     const [review, management] = await Promise.all([access.departmentScope(reviewPermission), access.departmentScope(planManagePermission)]);
     if (review === undefined && management === undefined) forbidden();
@@ -282,12 +294,14 @@ export class LearningService {
     if (query.deptId) filter.add('e.dept_id=?', query.deptId);
   }
 
+  // 构造符合当前导师归属和授权范围的审核查询条件。
   private mentorScopePredicate(access: OrganizationAccess, scope: Scope) {
     if (scope === undefined || scope?.size === 0) return { sql: 'FALSE', args: [] };
     return { sql: `${mentorReviewScope}${scope ? ` AND e.dept_id IN (${[...scope].map(() => '?').join(',')})` : ''}`,
       args: [access.actorId, ...(scope ?? [])] };
   }
 
+  // 定义已到期未归档记录的筛选口径，并限制导师或计划管理范围。
   private expiredReviewFilter(access: OrganizationAccess, query: WorkbenchFiltersDto, asOf: Date, review: Scope, management: Scope) {
     const filter = new ListFilter({}, []);
     const mentor = this.mentorScopePredicate(access, review);
@@ -302,6 +316,7 @@ export class LearningService {
     return { filter, manager };
   }
 
+  // 从当前待办和可见历史审核记录中提取计划筛选选项。
   async reviewPlanOptions(access: OrganizationAccess, { page = 1, pageSize = 20, keyword }: ReviewPlanOptionsDto) {
     const scope = await access.departments(reviewPermission);
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
@@ -369,14 +384,17 @@ export class LearningService {
     return this.plans.get(access, id);
   }
 
+  // 使用数据库时间统一业务截止判断。
   private async now(access: OrganizationAccess): Promise<Date> {
     return (await access.tx.query('SELECT UTC_TIMESTAMP(3) AS now'))[0].now;
   }
 
+  // 选取当前状态下尚未到达的最早业务时间点。
   private boundary(status: Plan['status'], now: Date, ...times: Date[]) {
     return status === 'ACTIVE' ? times.find((time) => time > now) ?? null : null;
   }
 
+  // 推导任务的界面状态、可用命令及客户端刷新时间。
   private summary(task: Task, now: Date) {
     const { id, type, title, status, revision } = task;
     let displayStatus: string = status;
@@ -391,6 +409,7 @@ export class LearningService {
       allowedCommands: command && task.planStatus === 'ACTIVE' && now >= task.startAt && now < task.dueAt ? [command] : [] };
   }
 
+  // 关联读取任务、计划、模板定义和成员信息，写操作可选择加锁。
   private async getTask(access: OrganizationAccess, id: string, lock = false): Promise<Task> {
     if (lock) {
       const [target] = await access.tx.query(`SELECT p.id AS planId,i.id AS instanceId FROM learning_tasks t
@@ -407,41 +426,48 @@ export class LearningService {
     return task;
   }
 
+  // 查验任务成员是否仍绑定当前有效员工账号。
   private async isLearner(access: OrganizationAccess, task: Task) {
     if (task.userId !== access.actorId) return false;
     const [employee] = await access.tx.query("SELECT id FROM employees WHERE id=? AND status='ACTIVE' AND user_id=?", [task.employeeId, access.actorId]);
     return Boolean(employee);
   }
 
+  // 将员工任务读取收敛到本人所属且可见的任务。
   private async ownedTask(access: OrganizationAccess, id: string, lock = false) {
     const task = await this.getTask(access, id, lock);
     if (!await this.isLearner(access, task)) notFound();
     return task;
   }
 
+  // 核对当前账号是任务的现任导师并具备审核范围。
   private async requireMentor(access: OrganizationAccess, task: Task) {
     if (task.mentorId !== access.actorId) notFound();
     await this.requireReviewScope(access, task);
   }
 
+  // 按实践审核权限和实时组织范围检查访问。
   private async requireReviewScope(access: OrganizationAccess, task: Task) {
     if (task.userId === access.actorId) forbidden();
     const scope = await access.departments(reviewPermission);
     if (scope && !scope.has(task.deptId)) forbidden();
   }
 
+  // 验证计划已激活且当前仍在员工学习操作时段内。
   private employeeWindow(task: Task, now: Date) {
     if (task.planStatus !== 'ACTIVE' || now < task.startAt || now >= task.dueAt) {
       throw apiError(409, 'TRAINING_WINDOW_CLOSED', '当前已超出员工学习窗口');
     }
   }
 
+  // 判断本次提交是否符合独立的审核截止窗口。
   private canReview(task: Task, submittedAt: Date, now: Date) {
     return task.type === 'PRACTICE' && task.planStatus === 'ACTIVE' && task.status === 'SUBMITTED'
       && task.revision < 4294967295 && now >= task.startAt && now < task.reviewUntil
       && submittedAt >= task.startAt && submittedAt < task.dueAt;
   }
 
+  // 拒绝基于旧任务修订的状态变更。
   private checkRevision(task: Task, revision: number) {
     if (task.revision !== revision) throw apiError(409, 'VERSION_CONFLICT', '任务已更新，请重新加载', 40901);
     if (revision >= 4294967295) conflict('任务修订数已达上限');
@@ -451,6 +477,7 @@ export class LearningService {
     return access.tx.query('UPDATE learning_tasks SET status=?,revision=revision+1,completed_at=? WHERE id=?', [status, at, task.id]);
   }
 
+  // 完成当前任务，刷新实例进度并解锁符合顺序条件的后续任务。
   private async finish(access: OrganizationAccess, task: Task, now: Date) {
     await this.updateTask(access, task, 'DONE', now);
     const rows: { id: string; stageOrder: number; status: Task['status'] }[] = await access.tx.query(
@@ -474,6 +501,7 @@ export class LearningService {
     return createHash('sha256').update(JSON.stringify(payload)).digest();
   }
 
+  // 查询当前命令的幂等记录，阻止同一键提交不同内容。
   private async replay(access: OrganizationAccess, command: string, id: string, key: string, digest: Buffer) {
     const [row]: { payload: Buffer; ref: string }[] = await access.tx.query(`SELECT payload_hash AS payload,response_ref AS ref
       FROM idempotency_records WHERE actor_id=? AND command=? AND resource_key=? AND idempotency_key=?`,
@@ -482,11 +510,13 @@ export class LearningService {
     return row?.ref;
   }
 
+  // 在同一事务写入幂等结果引用，供重试返回原结果。
   private remember(access: OrganizationAccess, command: string, id: string, key: string, digest: Buffer, ref: string, now: Date) {
     return access.tx.query(`INSERT INTO idempotency_records (id,actor_id,command,resource_key,idempotency_key,payload_hash,response_ref,created_at)
       VALUES (?,?,?,?,?,?,?,?)`, [randomUUID(), access.actorId, command, id, key, digest, ref, now]);
   }
 
+  // 读取学习实例已引用的课程版本及可见附件。
   private async resource(access: OrganizationAccess, id: string) {
     const [resource] = await access.tx.query(`SELECT cv.id AS versionId,cv.title,cv.content FROM course_versions cv WHERE cv.id=?
       AND ${readableVersion}`, [id]);
@@ -505,11 +535,13 @@ export class LearningService {
     return row;
   }
 
+  // 检查当前实践是否为任务的最后一次提交。
   private async latest(access: OrganizationAccess, taskId: string, submissionId: string) {
     const [latest] = await access.tx.query('SELECT id FROM practice_submissions WHERE task_id=? ORDER BY attempt_no DESC LIMIT 1', [taskId]);
     return latest?.id === submissionId;
   }
 
+  // 组装实践正文、审核与附件，并根据权限返回可操作状态。
   private async submissionView(access: OrganizationAccess, task: Task, evidence: Submission, now: Date, reviewable: boolean) {
     const { id, taskId, attemptNo, content, submittedAt, reviewId, reviewerId, decision, reason, reviewedAt } = evidence;
     const [file] = evidence.attachmentId ? await access.tx.query(`SELECT ${fileFields} FROM files f WHERE f.id=?
