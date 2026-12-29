@@ -1,3 +1,4 @@
+// 负责部门树、岗位、员工目录及员工生命周期。写入依据组织维护权限或员工管理范围，员工与登录账号的变更一并处理。
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { recordAudit } from '../common/audit';
@@ -26,6 +27,7 @@ const sortColumns = { employeeNo: 'employee_no', displayName: 'display_name', cr
 
 @Injectable()
 export class OrganizationService {
+  // 读取授权范围内的部门树，并为可读范围补充员工数。
   async tree(access: OrganizationAccess) {
     const departments: Department[] = await access.tx.query(departmentSql + ' ORDER BY name, id');
     const scope = await access.departments('org:read', departments);
@@ -65,6 +67,7 @@ export class OrganizationService {
     return roots;
   }
 
+  // 要求全组织维护权限，校验父级和树结构后新增部门。
   async createDepartment(access: OrganizationAccess, dto: CreateDepartmentDto) {
     await access.requireAll('org:manage');
     const department: Department = { ...dto, id: randomUUID(), status: 'ACTIVE' };
@@ -74,6 +77,7 @@ export class OrganizationService {
     return department;
   }
 
+  // 更新部门资料或归属，检查树结构、启停约束和重名。
   async updateDepartment(access: OrganizationAccess, id: string, dto: UpdateDepartmentDto) {
     await access.requireAll('org:manage');
     validate(Object.keys(dto).some((key) => dto[key as keyof UpdateDepartmentDto] !== undefined), '至少提供一个修改字段');
@@ -96,6 +100,7 @@ export class OrganizationService {
     return department;
   }
 
+  // 确认父级、状态和层级关系，阻止循环或无效挂载。
   private async validateTree(tx: EntityManager, next: Department) {
     const rows: Department[] = await tx.query(departmentSql);
     const byId = new Map(rows.map((d) => [d.id, d]));
@@ -116,6 +121,7 @@ export class OrganizationService {
     }
   }
 
+  // 查询岗位分页，根据当前员工读取范围返回人数。
   async positions(access: OrganizationAccess, query: ListDto) {
     await access.requirePermission('org:read');
     const page = await new ListFilter(query, ['code', 'name']).page<Position>(access.tx, 'id, code, name, status', 'positions', 'code', query);
@@ -126,6 +132,7 @@ export class OrganizationService {
     })) };
   }
 
+  // 按部门或岗位汇总授权范围内在用员工，区分无权限与人数为零。
   private async activeEmployeeCounts(
     tx: EntityManager, groupBy: 'dept_id' | 'position_id', scope: Set<string> | null | undefined, ids?: string[],
   ) {
@@ -138,6 +145,7 @@ export class OrganizationService {
     return new Map(rows.map(({ id, total }) => [id, Number(total)]));
   }
 
+  // 要求全组织维护权限，为新岗位写入唯一编码。
   async createPosition(access: OrganizationAccess, dto: CreatePositionDto) {
     await access.requireAll('org:manage');
     const id = randomUUID();
@@ -145,6 +153,7 @@ export class OrganizationService {
     return { ...dto, id, status: 'ACTIVE' as const };
   }
 
+  // 校验岗位维护权限后更新名称或启停状态。
   async updatePosition(access: OrganizationAccess, id: string, dto: UpdatePositionDto) {
     await access.requireAll('org:manage');
     validate(dto.name !== undefined || dto.status !== undefined, '至少提供一个修改字段');
@@ -159,6 +168,7 @@ export class OrganizationService {
     return position;
   }
 
+  // 按员工读取范围筛选目录，返回角色摘要和档案可读标记。
   async employees(access: OrganizationAccess, query: EmployeeListDto) {
     const scope = await access.departments('employee:read');
     const filter = new ListFilter(query, ['employee_no', 'display_name']);
@@ -189,6 +199,7 @@ export class OrganizationService {
     })) };
   }
 
+  // 按员工当前部门校验单条资料的可见范围。
   async employee(access: OrganizationAccess, id: string) {
     const scope = await access.departments('employee:read');
     const employee = await this.findEmployee(access.tx, id);
@@ -196,6 +207,7 @@ export class OrganizationService {
     return employee;
   }
 
+  // 校验操作者覆盖目标部门、部门岗位在用及工号可用，再原子创建员工和登录账号。
   async createEmployee(access: OrganizationAccess, dto: CreateEmployeeDto, duplicateReason?: string) {
     const scope = await access.departments('employee:manage');
     if (scope && !scope.has(dto.deptId)) forbidden();
@@ -210,6 +222,7 @@ export class OrganizationService {
     return { ...dto, id, status: 'ACTIVE' as const, userId };
   }
 
+  // 校验原部门和目标部门及账号控制条件，按需同步账号状态并撤销会话。
   async updateEmployee(access: OrganizationAccess, id: string, dto: UpdateEmployeeDto) {
     const scope = await access.departments('employee:manage');
     validate(Object.keys(dto).some((key) => dto[key as keyof UpdateEmployeeDto] !== undefined), '至少提供一个修改字段');
@@ -234,6 +247,7 @@ export class OrganizationService {
     return employee;
   }
 
+  // 要求有效系统管理员，检查业务引用和受保护账号后再删除并审计。
   async deleteEmployee(access: OrganizationAccess, id: string, requestId: string) {
     if (!await access.hasSystemAdmin()) forbidden();
     await access.requireAll('employee:manage');
@@ -256,12 +270,14 @@ export class OrganizationService {
     return { id };
   }
 
+  // 取得员工基础记录，供有权限的读写流程定位。
   private async findEmployee(tx: EntityManager, id: string) {
     const [employee]: Employee[] = await tx.query(`SELECT ${employeeFields} FROM employees WHERE id = ?`, [id]);
     if (!employee) notFound();
     return employee;
   }
 
+  // 确认员工新分配的部门及岗位均处于在用状态。
   private async assertActiveAssignment(tx: EntityManager, deptId: string, positionId: string) {
     const [dept] = await tx.query('SELECT status FROM departments WHERE id = ?', [deptId]);
     const [position] = await tx.query('SELECT status FROM positions WHERE id = ?', [positionId]);

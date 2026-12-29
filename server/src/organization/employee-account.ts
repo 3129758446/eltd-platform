@@ -1,14 +1,17 @@
+// 管理员工工号登录的共用写入，包括账号创建、默认凭据和重置时的会话撤销。
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
 import { adminIdentity } from '../auth/admin-identity';
 import { employeeDefaultCredential } from '../auth/password';
 import { conflict, revokeAccountSessions } from './organization-access';
 
+// 检查工号是否与系统管理员用户名冲突，员工工号唯一性由数据库约束保障。
 export async function requireAvailableEmployeeNo(tx: EntityManager, employeeNo: string, reason?: string) {
   const [admin] = await tx.query(`SELECT u.id FROM users u WHERE u.username = ? AND ${adminIdentity}`, [employeeNo]);
   if (admin) conflict('工号与系统管理员用户名冲突', reason);
 }
 
+// 为新增员工创建以工号登录的账号，供员工记录绑定。
 export async function createEmployeeLogin(tx: EntityManager, employee: { id: string; displayName: string }) {
   const userId = randomUUID();
   await tx.query('INSERT INTO users (id, username, password_hash, display_name) VALUES (?, ?, ?, ?)',
@@ -21,6 +24,7 @@ export async function createEmployeeLogin(tx: EntityManager, employee: { id: str
   return userId;
 }
 
+// 重置为员工默认凭据并使当前会话失效。
 export async function resetEmployeeLogin(tx: EntityManager, employee: { id: string; displayName: string; userId: string | null }) {
   if (!employee.userId) {
     await createEmployeeLogin(tx, employee);

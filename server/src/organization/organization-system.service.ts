@@ -1,3 +1,4 @@
+// 维护角色权限字典、账号授权及审计查询。系统预置角色受保护，自定义角色与目标账号授权都校验转授范围。
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
@@ -14,6 +15,7 @@ const sharedWrites = ['resource:category:manage', 'resource:course:manage', 'res
   'training:template:manage', 'training:template:publish'];
 const sharedRolePermissions = new Set([...sharedWrites, 'workspace:admin', 'resource:read', 'training:template:read']);
 
+// 校验共享业务权限的组合约束。
 function validateSharedRole(permissions: string[]) {
   if (permissions.some((code) => sharedWrites.includes(code))) {
     validate(permissions.every((code) => sharedRolePermissions.has(code)), '共享课程与模板维护权限须放在独立角色中');
@@ -22,6 +24,7 @@ function validateSharedRole(permissions: string[]) {
 
 @Injectable()
 export class OrganizationSystemService {
+  // 要求全组织审计读取权限，按操作者、动作、资源及时间分页查询。
   async auditLogs(access: OrganizationAccess, query: AuditListDto) {
     await access.requireAll('system:audit:read');
     const filter = new ListFilter(query, []);
@@ -40,6 +43,7 @@ export class OrganizationSystemService {
       'audit_logs', 'created_at DESC', query);
   }
 
+  // 读取可管理角色及各自包含的权限码。
   async roles(access: OrganizationAccess, query: ListDto) {
     await access.requireAll('system:roles');
     const results = await new ListFilter(query, ['code', 'name']).page<Role>(access.tx, roleFields, 'roles', 'code', query);
@@ -49,11 +53,13 @@ export class OrganizationSystemService {
     })) };
   }
 
+  // 在角色维护授权下读取权限字典。
   async permissions(access: OrganizationAccess) {
     await access.requireAll('system:roles');
     return access.tx.query('SELECT code, name FROM permissions ORDER BY code');
   }
 
+  // 校验角色编码及可转授的权限后创建自定义角色并记审计。
   async createRole(access: OrganizationAccess, dto: CreateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     const { code, name, permissionCodes } = dto;
@@ -66,6 +72,7 @@ export class OrganizationSystemService {
     return { id, code, name, status: 'ACTIVE' as const, system: false, permissionCodes };
   }
 
+  // 保护系统角色，仅允许符合转授边界的自定义角色更新。
   async updateRole(access: OrganizationAccess, id: string, dto: UpdateRoleDto, requestId: string) {
     await access.requireAll('system:roles');
     validate(dto.name !== undefined || dto.status !== undefined || dto.permissionCodes !== undefined, '至少提供一个修改字段');
@@ -86,6 +93,7 @@ export class OrganizationSystemService {
     return { ...updated, system: false, permissionCodes: dto.permissionCodes ?? currentPermissions };
   }
 
+  // 读取指定账号当前角色范围与授权修订。
   async grants(access: OrganizationAccess, id: string) {
     await access.requireAll('system:roles');
     const [{ revision } = {}]: { revision?: number }[] = await access.tx.query(
@@ -106,6 +114,7 @@ export class OrganizationSystemService {
     return { revision, grants: [...grants].map(([roleId, scopes]) => ({ roleId, scopes })) };
   }
 
+  // 校验修订、角色、范围和操作者转授权限，整组替换并记录审计。
   async replaceGrants(access: OrganizationAccess, id: string, dto: RoleGrantsDto, requestId: string) {
     await access.requireAll('system:roles');
     if (id === access.actorId || await isBootstrapAdmin(access.tx, id)) forbidden();
@@ -158,6 +167,7 @@ export class OrganizationSystemService {
     return role;
   }
 
+  // 把允许分配的权限码解析为数据库 ID。
   private async resolvePermissions(access: OrganizationAccess, codes: string[]) {
     if (codes.includes('analytics:export:manage')) forbidden();
     validateSharedRole(codes);
@@ -168,6 +178,7 @@ export class OrganizationSystemService {
     return rows.map(({ id }) => id);
   }
 
+  // 批量读取多个角色的权限码，用于列表和转授检查。
   private async rolePermissions(tx: EntityManager, roleIds: string[]) {
     const result = new Map<string, string[]>();
     if (!roleIds.length) return result;
@@ -183,6 +194,7 @@ export class OrganizationSystemService {
     return result;
   }
 
+  // 在调用方事务内替换自定义角色的权限关联。
   private async replacePermissions(tx: EntityManager, roleId: string, permissionIds: string[]) {
     await tx.query('DELETE FROM role_permissions WHERE role_id = ?', [roleId]);
     if (permissionIds.length) await tx.query('INSERT INTO role_permissions (role_id, permission_id) VALUES ?',

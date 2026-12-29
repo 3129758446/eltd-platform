@@ -1,9 +1,11 @@
+// 集中声明系统角色，并计算 HR 目录读取权限的有效范围。
 import type { ScopeDto } from './organization.dto';
 
 const trainingHr = 'eltd:training-hr';
 const systemRoleCodes = new Set(['admin', trainingHr, 'eltd:department-lead', 'eltd:mentor', 'eltd:employee']);
 const directoryReadPermissions = new Set(['org:read', 'employee:read']);
 
+// 按规范化编码识别应受保护的系统预置角色。
 export function isSystemRole(code: string) {
   return systemRoleCodes.has(code.toLowerCase());
 }
