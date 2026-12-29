@@ -1,3 +1,4 @@
+// 解析员工导入工作簿并检查压缩内容、表头及单元格，返回可处理的员工或逐行校验错误。
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { Workbook } from 'exceljs';
@@ -13,6 +14,7 @@ const maxExpanded = 24 * 1024 * 1024;
 const invalidWorkbook = () => apiError(422, 'IMPORT_INVALID_WORKBOOK', '请使用员工导入模板，最多填写 5000 行');
 export type ImportRow = { line: number; values: string[]; employee?: CreateEmployeeDto };
 
+// 以受控方式打开工作簿的 ZIP 容器。
 function openArchive(bytes: Buffer) {
   return new Promise<ZipFile>((resolve, reject) => {
     fromBuffer(bytes, { lazyEntries: true, validateEntrySizes: true, strictFileNames: true }, (error, zip) => {
@@ -22,6 +24,7 @@ function openArchive(bytes: Buffer) {
   });
 }
 
+// 先验证归档条目和解压规模，再交给工作簿解析器。
 async function verifyArchive(bytes: Buffer) {
   const zip = await openArchive(bytes);
   try {
@@ -55,6 +58,7 @@ async function verifyArchive(bytes: Buffer) {
   } finally { zip.close(); }
 }
 
+// 读取约定工作表和字段，将其转换成导入 Worker 可处理的行。
 export async function readEmployeeWorkbook(bytes: Buffer): Promise<ImportRow[]> {
   try {
     await verifyArchive(bytes);

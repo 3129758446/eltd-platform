@@ -1,3 +1,4 @@
+// 负责员工导入模板、作业受理、失败报告读取和运行中权限检查。行处理和文件生成由导入 Worker 完成。
 import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { Workbook } from 'exceljs';
@@ -26,17 +27,20 @@ const jobs = `async_jobs j JOIN users u ON u.id=j.requester_id JOIN files f ON f
 
 @Injectable()
 export class EmployeeImportService {
+  // 计算员工维护、员工导入两个权限同时覆盖的部门。
   async importScope(access: OrganizationAccess) {
     const scope = await access.sharedDepartments('employee:manage', importPermission);
     if (scope?.size === 0) forbidden();
     return scope;
   }
 
+  // 在导入权限范围上叠加作业读取范围。
   private async jobScope(access: OrganizationAccess) {
     const [imports, jobs] = await Promise.all([this.importScope(access), access.departments(jobReadPermission)]);
     return imports === null ? jobs : jobs === null ? imports : new Set([...imports].filter((id) => jobs.has(id)));
   }
 
+  // 生成工作簿模板，并提供授权部门和在用岗位的参照数据。
   async template(access: OrganizationAccess) {
     const scope = await this.importScope(access);
     const [departments, positions]: [{ id: string; name: string }[], { id: string; code: string; name: string }[]] = await Promise.all([
@@ -56,6 +60,7 @@ export class EmployeeImportService {
     return Buffer.from(await workbook.xlsx.writeBuffer());
   }
 
+  // 校验工作簿用途、归属和幂等键，保存导入范围及作业。
   async submit(access: OrganizationAccess, fileId: string, key: string | undefined, requestId: string) {
     const scope = await this.importScope(access);
     validate(typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
@@ -85,6 +90,7 @@ export class EmployeeImportService {
     return { replay: Boolean(previous), receipt: this.receipt(job) };
   }
 
+  // 在当前读取范围内分页查询导入历史。
   async list(access: OrganizationAccess, { page = 1, pageSize = 20 }: PageDto) {
     const scope = await this.jobScope(access);
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
@@ -100,12 +106,14 @@ export class EmployeeImportService {
     return { items: (rows as ImportJob[]).map((job) => this.view(access, job, scope)), total: Number(total), page, pageSize };
   }
 
+  // 核对作业可见性，再返回轮次、进度和失败报告。
   async detail(access: OrganizationAccess, id: string) {
     const scope = await this.jobScope(access);
     const job = await this.get(access, id, scope);
     return { ...this.view(access, job, scope), errorFileId: job.reportAvailable && this.covers(scope, job.input) ? job.errorFileId : null };
   }
 
+  // 核对待重试轮次、文件及当前权限，恢复原导入作业。
   async retry(access: OrganizationAccess, id: string, expected: number, requestId: string) {
     const scope = await this.importScope(access);
     const job = await this.get(access, id, scope, true);
@@ -118,6 +126,7 @@ export class EmployeeImportService {
     return this.receipt({ id, status: 'RETRY_PENDING', attempt: expected + 1 });
   }
 
+  // 将报告文件与对应导入作业关联，重新核对读取数据范围。
   async authorizeReport(access: OrganizationAccess, id: string) {
     const scope = await this.jobScope(access);
     const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs}
@@ -126,15 +135,18 @@ export class EmployeeImportService {
     if (!this.covers(scope, job.input)) forbidden();
   }
 
+  // 按当前账号和业务权限为 Worker 建立导入执行上下文。
   async workerAccess(access: OrganizationAccess, input: ImportInput) {
     const [active] = await access.tx.query(`SELECT u.id FROM users u WHERE u.id=? AND ${usableAccount}`, [access.actorId]);
     if (!active || !this.covers(await this.importScope(access), input)) forbidden();
   }
 
+  // 检查当前部门授权是否覆盖导入作业的数据范围。
   private covers(scope: Scope, input: ImportInput) {
     return scope === null || input.departments !== null && input.departments.every((id) => scope.has(id));
   }
 
+  // 读取指定导入作业，检查访问和范围条件。
   private async get(access: OrganizationAccess, id: string, scope: Scope, lock = false) {
     const [job]: ImportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs} WHERE j.id=? AND j.type='EMPLOYEE_IMPORT'
       ${lock ? 'FOR UPDATE' : ''}`, [id]);
@@ -143,10 +155,12 @@ export class EmployeeImportService {
     return job;
   }
 
+  // 在受理或恢复前检查作业队列配置。
   private requireQueue() {
     if (!process.env.ELTD_REDIS_URL?.trim()) throw apiError(503, 'QUEUE_UNAVAILABLE', '员工导入队列尚未配置');
   }
 
+  // 按作业状态和失败原因判断能否再次运行。
   private retryable(access: OrganizationAccess, job: ImportJob, scope: Scope) {
     return job.requesterId === access.actorId && job.status === 'FAILED' && Boolean(job.inputAvailable)
       && job.attempt < 4294967295 && this.covers(scope, job.input)

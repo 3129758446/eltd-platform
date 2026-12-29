@@ -1,3 +1,4 @@
+// 读取员工工作簿、分批登记导入结果、生成失败报告并清理过期文件。以持久化行检查点支持同一作业恢复。
 import { HttpException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Workbook } from 'exceljs';
 import { randomUUID } from 'node:crypto';
@@ -33,6 +34,7 @@ export class EmployeeImportWorker implements OnModuleInit, OnModuleDestroy {
     this.queue = new DurableFileQueue(database, 'EMPLOYEE_IMPORT', importQueueName, (ref) => this.run(ref));
   }
 
+  // 启动员工导入队列及周期文件清理。
   onModuleInit() {
     if (!this.queue.start()) return;
     const clean = () => {
@@ -44,6 +46,7 @@ export class EmployeeImportWorker implements OnModuleInit, OnModuleDestroy {
     this.interval.unref();
   }
 
+  // 停止清理轮询，等待队列与当前清理工作结束。
   async onModuleDestroy() {
     if (this.interval) clearInterval(this.interval);
     await Promise.all([this.queue.stop(), this.cleaning]);
@@ -143,6 +146,7 @@ export class EmployeeImportWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // 只加载当前正在运行的执行轮次，写入阶段同时按组织锁规则核对作业。
   private async current(tx: EntityManager, ref: FileDispatch, lock = false): Promise<Context | undefined> {
     if (lock) await tx.query('SELECT id FROM organization_write_lock WHERE id=1 FOR UPDATE');
     const [job]: Context[] = await tx.query(`SELECT requester_id AS requesterId,input_json AS input,input_file_id AS inputFileId
@@ -150,6 +154,7 @@ export class EmployeeImportWorker implements OnModuleInit, OnModuleDestroy {
     return job;
   }
 
+  // 验证当前行的部门范围和数据，再复用组织服务创建员工，转换预期的行级错误。
   private async insert(access: OrganizationAccess, row: ImportRow, cap: Set<string> | null) {
     if (!row.employee) return 'INVALID_ROW';
     if (cap && !cap.has(row.employee.deptId)) return 'DEPARTMENT_OUTSIDE_SCOPE';
@@ -165,6 +170,7 @@ export class EmployeeImportWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // 清理过期导入源文件、报告及未登记对象。
   private async cleanup() {
     const db = await this.database.initialize();
     const dir = await eltdFileDirectory(this.database, 'employee-import');
