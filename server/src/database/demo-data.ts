@@ -1,3 +1,4 @@
+// 集中定义软件行业演示部门、岗位、员工和培训资源，供独立演示导入脚本使用。
 export const demoName = (name: string) => `演示｜${name}`;
 
 export const departments = {

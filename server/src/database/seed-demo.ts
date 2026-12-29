@@ -1,3 +1,4 @@
+// 导入演示组织和培训资源的脚本入口，复用业务服务并保留幂等检查。
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { recordAudit } from '../common/audit';
@@ -14,6 +15,7 @@ const action = 'IMPORT_DEMO_DATA';
 const resourceType = 'DEMO_SEED';
 const company = demoName('星桥软件');
 
+// 按部门、岗位、员工、课程和模板之间的依赖顺序导入演示数据。
 async function importDemo(access: OrganizationAccess, requestId: string) {
   const organization = new OrganizationService();
   const categoryService = new EltdCourseCategoryService();
@@ -91,6 +93,7 @@ async function importDemo(access: OrganizationAccess, requestId: string) {
   };
 }
 
+// 检查目标环境和演示导入条件，再开启业务事务并在结束后关闭连接。
 async function main() {
   loadEltdEnv();
   const host = process.env.ELTD_MYSQL_HOST?.trim();

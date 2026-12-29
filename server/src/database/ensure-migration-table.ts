@@ -1,7 +1,9 @@
+// 辅助 MySQL 建表迁移断点续跑，为已存在的表核对关键结构。
 import { QueryRunner } from 'typeorm';
 
 const options = 'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci';
 
+// 表不存在时执行建表定义，已有表则检查列、约束和索引等兼容条件。
 export async function ensureMigrationTable(
   runner: QueryRunner, name: string, columnNames: string, uniqueKeys: string[], foreignKeys: string[], definition: string,
   expectedChecks = 1,

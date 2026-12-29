@@ -1,3 +1,4 @@
+// 管理连接池的延迟初始化、就绪检查和关闭流程。
 import { Injectable, OnApplicationShutdown } from '@nestjs/common';
 import { DataSource } from 'typeorm';
 import { ELTD_MIGRATIONS_TABLE } from './config';
@@ -8,6 +9,7 @@ export class EltdDatabaseService implements OnApplicationShutdown {
 
   constructor(private readonly source: DataSource) {}
 
+  // 并发调用共享同一次数据库连接初始化，供请求和 Worker 复用。
   initialize() {
     if (this.initialization) return this.initialization;
     if (this.source.isInitialized) return Promise.resolve(this.source);
@@ -18,6 +20,7 @@ export class EltdDatabaseService implements OnApplicationShutdown {
     return this.initialization;
   }
 
+  // 检查连接和迁移记录，仅在所需迁移已完成时报告就绪。
   async isReady() {
     try {
       const source = await this.initialize();
@@ -35,6 +38,7 @@ export class EltdDatabaseService implements OnApplicationShutdown {
     }
   }
 
+  // 等待初始化结束并释放已建立的连接池。
   async onApplicationShutdown() {
     await this.initialization?.catch(() => undefined);
     if (this.source.isInitialized) await this.source.destroy();

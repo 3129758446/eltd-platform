@@ -1,3 +1,4 @@
+// 受控重置员工工号登录凭据的脚本入口，与业务账号维护共用重置逻辑。
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { adminIdentity } from '../auth/admin-identity';
@@ -6,6 +7,7 @@ import { resetEmployeeLogin } from '../organization/employee-account';
 import { OrganizationAccess } from '../organization/organization-access';
 import { createEltdDataSource, loadEltdEnv } from './config';
 
+// 检查运行环境与执行参数，按员工记录处理默认凭据和会话撤销。
 async function main() {
   loadEltdEnv();
   const local = ['localhost', '127.0.0.1', '::1'].includes(process.env.ELTD_MYSQL_HOST?.trim() ?? '');
