@@ -1,8 +1,10 @@
+// 系统管理员初始化脚本入口。本地自动初始化仅在尚无管理员时创建账号，显式开户使用部署配置。
 import 'reflect-metadata';
 import { randomUUID } from 'node:crypto';
 import { createEltdDataSource, loadEltdEnv } from '../database/config';
 import { hashPassword } from './password';
 
+// 核对环境与输入，在数据库中建立系统管理员及其授权。
 async function bootstrapAdmin() {
   loadEltdEnv();
   const autoLocalAdmin = process.argv.includes('--auto-local-admin');

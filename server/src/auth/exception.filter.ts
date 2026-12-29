@@ -1,3 +1,4 @@
+// 统一输出服务端的异常响应，内部异常在日志里关联请求 ID。
 import { ArgumentsHost, Catch, ExceptionFilter, HttpException, Logger } from '@nestjs/common';
 import { Response } from 'express';
 import { apiError } from './auth.errors';
@@ -6,6 +7,7 @@ import { apiError } from './auth.errors';
 export class EltdExceptionFilter implements ExceptionFilter {
   private readonly logger = new Logger(EltdExceptionFilter.name);
 
+  // 保留已规范的业务错误，将其他异常转换为统一响应。
   catch(exception: unknown, host: ArgumentsHost) {
     const response = host.switchToHttp().getResponse<Response>();
     if (exception instanceof HttpException) {

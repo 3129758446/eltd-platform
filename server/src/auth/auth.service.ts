@@ -1,3 +1,4 @@
+// 实现登录身份、访问令牌验证、续期轮换、登出及个人改密。组织与业务授权通过当前账号和事务交给各业务层。
 import { Inject, Injectable } from '@nestjs/common';
 import { randomBytes, randomUUID } from 'node:crypto';
 import jwt from 'jsonwebtoken';
@@ -38,6 +39,7 @@ export class EltdAuthService {
     @Inject(ELTD_AUTH_CONFIG) private readonly config: EltdAuthConfig,
   ) {}
 
+  // 验证工号或管理员身份和密码，持账号锁复查状态后建立新会话。
   async login(identifier: string, password: string) {
     const db = await this.database.initialize();
     const candidate = await this.findLogin(db.manager, identifier);
@@ -90,6 +92,7 @@ export class EltdAuthService {
     return result;
   }
 
+  // 校验续期凭据的账号归属，并撤销当前会话族。
   async logout(token: string, expectedUserId?: string) {
     if (!tokenPattern.test(token)) return;
     const db = await this.database.initialize();
@@ -102,22 +105,26 @@ export class EltdAuthService {
     });
   }
 
+  // 核对标签页绑定的账号，避免将共享 Cookie 对应的其他身份用于本次操作。
   private requireExpectedUser(actualUserId: string, expectedUserId?: string) {
     if (expectedUserId !== undefined && actualUserId !== expectedUserId) {
       throw apiError(401, 'SESSION_CHANGED', '浏览器账号已切换，请重新登录');
     }
   }
 
+  // 读取当前有效会话的公开身份和权限快照。
   async me(authorization?: string, manager?: EntityManager) {
     const actor = this.accessClaims(authorization);
     const tx = manager ?? (await this.database.initialize()).manager;
     return this.publicUser(tx, await this.activeAccount(actor, tx));
   }
 
+  // 验证访问令牌和活跃会话，返回事务里的实际操作者 ID。
   async authenticatedUserId(authorization: string | undefined, manager: EntityManager) {
     return (await this.activeAccount(this.accessClaims(authorization), manager)).id;
   }
 
+  // 核对账号状态、登录资格和会话族是否仍可用。
   private async activeAccount(actor: { userId: string; familyId: string }, tx: EntityManager) {
     const [account]: Account[] = await tx.query(
       `SELECT u.* FROM users u
@@ -130,6 +137,7 @@ export class EltdAuthService {
     return account;
   }
 
+  // 核对旧密码后更新凭据并撤销该账号的活跃会话，同时判断请求 Cookie 是否属于该账号。
   async changePassword(authorization: string | undefined, oldPassword: string, newPassword: string, refreshToken: string) {
     const actor = this.accessClaims(authorization);
     const db = await this.database.initialize();
@@ -157,6 +165,7 @@ export class EltdAuthService {
     });
   }
 
+  // 验证 Bearer 访问令牌的签名和限定声明，解析账号和会话族。
   private accessClaims(authorization?: string) {
     const token = /^Bearer (\S+)$/i.exec(authorization ?? '')?.[1];
     if (token) {
@@ -174,15 +183,18 @@ export class EltdAuthService {
     throw apiError(401, 'UNAUTHENTICATED', '请重新登录');
   }
 
+  // 锁定账号记录，让同一账号的认证写操作按固定顺序执行。
   private async lockAccount(tx: EntityManager, id: string) {
     const [account]: Account[] = await tx.query('SELECT * FROM users WHERE id = ? FOR UPDATE', [id]);
     return account;
   }
 
+  // 统一撤销同一会话族的活跃续期记录。
   private revokeFamily(tx: EntityManager, familyId: string, now: Date) {
     return tx.query("UPDATE refresh_tokens SET status = 'REVOKED', revoked_at = ? WHERE family_id = ? AND status = 'ACTIVE'", [now, familyId]);
   }
 
+  // 先识别系统管理员用户名，其余员工按有效工号查登录账号。
   private async findLogin(tx: EntityManager, identifier: string): Promise<Account | undefined> {
     const [admin]: Account[] = await tx.query(`SELECT u.* FROM users u WHERE u.username = ? AND ${adminIdentity}`, [identifier]);
     if (admin) return admin;
@@ -191,11 +203,13 @@ export class EltdAuthService {
     return employee;
   }
 
+  // 按当前账号与员工状态判断是否仍具有登录资格。
   private async canSignIn(tx: EntityManager, userId: string) {
     const [account] = await tx.query(`SELECT u.id FROM users u WHERE u.id = ? AND ${usableAccount}`, [userId]);
     return Boolean(account);
   }
 
+  // 生成续期凭据，数据库中只保存用于校验的摘要。
   private async createRefresh(tx: EntityManager, userId: string, familyId: string, now: Date, expiresAt: Date) {
     const id = randomUUID();
     const token = randomBytes(32).toString('base64url');
@@ -206,6 +220,7 @@ export class EltdAuthService {
     return { id, token };
   }
 
+  // 生成访问令牌并组装认证响应所需的会话与身份信息。
   private async session(tx: EntityManager, account: Account, familyId: string, refreshToken: string, expiresAt: Date) {
     return {
       accessToken: jwt.sign({ sid: familyId }, this.config.secret, {
@@ -218,6 +233,7 @@ export class EltdAuthService {
     };
   }
 
+  // 组装角色、权限及全组织权限，并计算包含部门范围变化的授权版本。
   private async publicUser(tx: EntityManager, account: Account) {
     const grants: (PermissionGrant & { scopeKey: string })[] = await tx.query(
       `SELECT r.code AS roleCode,p.code AS permissionCode,s.scope_key AS scopeKey,s.scope_type AS scopeType

@@ -1,3 +1,4 @@
+// 处理登录、续期、登出、身份查询和改密的 HTTP 请求。负责来源检查、登录限流与会话 Cookie，身份和密码规则交由认证服务。
 import { Body, Controller, Get, Header, Headers, HttpCode, HttpException, Inject, Patch, Post, Req, Res, UsePipes, ValidationPipe } from '@nestjs/common';
 import { Request, Response } from 'express';
 import { ELTD_AUTH_CONFIG, ELTD_REFRESH_COOKIE, EltdAuthConfig } from './auth.config';
@@ -23,6 +24,7 @@ export class EltdAuthController {
     @Inject(ELTD_AUTH_CONFIG) private readonly config: EltdAuthConfig,
   ) {}
 
+  // POST /api/v1/auth/login。使用工号或管理员用户名登录，设置续期 Cookie，并返回访问令牌和用户信息。
   @Post('login')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
@@ -34,6 +36,7 @@ export class EltdAuthController {
     return success({ ...session, sessionExpiresAt: expiresAt.toISOString() });
   }
 
+  // POST /api/v1/auth/refresh。读取续期 Cookie，核对请求绑定的账号并轮换会话。
   @Post('refresh')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
@@ -52,6 +55,7 @@ export class EltdAuthController {
     }
   }
 
+  // POST /api/v1/auth/logout。撤销续期会话并清理 Cookie。
   @Post('logout')
   @HttpCode(200)
   @Header('Cache-Control', 'no-store')
@@ -62,12 +66,14 @@ export class EltdAuthController {
     return success(null);
   }
 
+  // GET /api/v1/auth/me。解析访问令牌并返回当前身份和最新权限。
   @Get('me')
   @Header('Cache-Control', 'no-store')
   async me(@Headers('authorization') authorization?: string) {
     return success(await this.auth.me(authorization));
   }
 
+  // PATCH /api/v1/auth/password。提交原密码和新密码，成功后仅在该 Cookie 属于当前账号时清除。
   @Patch('password')
   @Header('Cache-Control', 'no-store')
   async changePassword(
@@ -81,22 +87,26 @@ export class EltdAuthController {
     return success(null);
   }
 
+  // 限制会修改浏览器会话的请求来源。
   private requireOrigin(request: Request) {
     if (request.get('origin') !== this.config.webOrigin) {
       throw apiError(403, 'FORBIDDEN', '请求来源未获授权');
     }
   }
 
+  // 从请求 Cookie 提取续期凭据，供认证服务验证。
   private readRefresh(request: Request) {
     return request.get('cookie')?.split(';').map((cookie) => cookie.trim())
       .find((cookie) => cookie.startsWith(`${ELTD_REFRESH_COOKIE}=`))
       ?.slice(ELTD_REFRESH_COOKIE.length + 1) ?? '';
   }
 
+  // 集中设置会话 Cookie 的有效范围与安全属性。
   private cookieOptions() {
     return { httpOnly: true, secure: this.config.secureCookies, sameSite: 'lax' as const, path: authPath };
   }
 
+  // 按请求 IP 记录当前进程内的登录尝试，超出窗口限额时返回 429。
   private checkLoginRate(key: string) {
     const now = Date.now();
     if (this.attempts.size >= 1000) {

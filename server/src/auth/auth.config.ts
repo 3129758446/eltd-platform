@@ -1,3 +1,4 @@
+// 装配认证模块使用的会话期限、访问令牌配置和 Cookie 环境参数。
 export const ELTD_AUTH_CONFIG = Symbol('ELTD_AUTH_CONFIG');
 export const ELTD_REFRESH_COOKIE = 'eltd_refresh';
 export const ACCESS_TTL = 15 * 60;
@@ -9,6 +10,7 @@ export interface EltdAuthConfig {
   secureCookies: boolean;
 }
 
+// 读取并校验认证环境配置，缺少必要值时在启动阶段报告错误。
 export function readEltdAuthConfig(env = process.env): EltdAuthConfig {
   const secret = env.ELTD_AUTH_SECRET;
   if (!secret || Buffer.byteLength(secret) < 32) {
