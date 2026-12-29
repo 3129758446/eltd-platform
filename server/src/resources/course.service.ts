@@ -1,3 +1,4 @@
+// 负责课程目录和版本状态。草稿更新受修订控制，发布和下架与审计同事务写入。
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
@@ -27,6 +28,7 @@ const versionDetail = versionFields + ', summary, content, estimated_minutes AS 
 
 @Injectable()
 export class EltdCourseService {
+  // 按资源读取权限、课程标题、状态和分类查询目录。
   async list(access: OrganizationAccess, query: CourseListDto) {
     await access.requirePermission('resource:read');
     const filter = new ListFilter(query, ['title']);
@@ -34,11 +36,13 @@ export class EltdCourseService {
     return filter.page<Course>(access.tx, courseFields, 'courses', 'title', query);
   }
 
+  // 校验资源读取权限后加载课程基础记录。
   async get(access: OrganizationAccess, id: string) {
     await access.requirePermission('resource:read');
     return this.findCourse(access, id);
   }
 
+  // 要求课程维护权限并确认分类在用，创建课程基础记录。
   async create(access: OrganizationAccess, dto: CreateCourseDto): Promise<Course> {
     await access.requireAll(managePermission);
     await this.requireActiveCategory(access, dto.categoryId);
@@ -48,6 +52,7 @@ export class EltdCourseService {
     return { id, title: dto.title, categoryId: dto.categoryId, status: 'ACTIVE' };
   }
 
+  // 按维护权限更新课程资料，校验归类变化和状态。
   async update(access: OrganizationAccess, id: string, dto: UpdateCourseDto): Promise<Course> {
     await access.requireAll(managePermission);
     validate(dto.title !== undefined || dto.categoryId !== undefined || dto.status !== undefined, '至少提供一个修改字段');
@@ -62,6 +67,7 @@ export class EltdCourseService {
     return next;
   }
 
+  // 列出指定课程的版本，对草稿使用额外权限过滤。
   async versions(access: OrganizationAccess, courseId: string, query: PageDto) {
     await access.requirePermission('resource:read');
     await this.findCourse(access, courseId);
@@ -73,6 +79,7 @@ export class EltdCourseService {
     return filter.page<VersionSummary>(access.tx, versionFields, 'course_versions', 'version_no DESC', query);
   }
 
+  // 读取版本正文和附件标识，区分草稿与历史版本的访问规则。
   async version(access: OrganizationAccess, id: string) {
     await access.requirePermission('resource:read');
     const version = await this.findVersion(access, id);
@@ -81,6 +88,7 @@ export class EltdCourseService {
     return version;
   }
 
+  // 锁定所属课程分配新版本号，按需复制本课程内原版本和附件。
   async createVersion(access: OrganizationAccess, courseId: string, dto: CreateCourseVersionDto) {
     await this.requireDraftAccess(access);
     const course = await this.findCourse(access, courseId, true);
@@ -104,6 +112,7 @@ export class EltdCourseService {
     return this.findVersion(access, id);
   }
 
+  // 核对修订、草稿状态和附件有效性，再更新正文和附件关联。
   async saveDraft(access: OrganizationAccess, id: string, dto: SaveCourseDraftDto) {
     await this.requireDraftAccess(access);
     const current = await this.findVersion(access, id);
@@ -135,6 +144,7 @@ export class EltdCourseService {
     return this.applyPublication(access, current, 'PUBLISHED', requestId, null);
   }
 
+  // 校验发布权限和修订后记录下架原因，保留历史版本的数据。
   async unpublish(access: OrganizationAccess, id: string, dto: UnpublishCourseVersionDto, requestId: string) {
     await access.requirePermission('resource:read');
     await access.requireAll(publicationPermission);
@@ -144,6 +154,7 @@ export class EltdCourseService {
     return this.applyPublication(access, current, 'UNPUBLISHED', requestId, dto.reason);
   }
 
+  // 提交版本状态、修订和审计记录，并返回更新后的版本。
   private async applyPublication(
     access: OrganizationAccess, current: Version, status: 'PUBLISHED' | 'UNPUBLISHED', requestId: string, reason: string | null,
   ) {
@@ -160,6 +171,7 @@ export class EltdCourseService {
     return this.findVersion(access, current.id);
   }
 
+  // 校验并发修订并保护修订号上限。
   private requireRevision(current: Version, revision: number) {
     if (current.revision !== revision) this.versionConflict();
     if (current.revision >= 4294967295) conflict('版本修订数已达到上限');
@@ -177,11 +189,13 @@ export class EltdCourseService {
     return course;
   }
 
+  // 写草稿要求同时具备资源读取和全组织课程维护权限。
   private async requireDraftAccess(access: OrganizationAccess) {
     await access.requirePermission('resource:read');
     await access.requireAll(managePermission);
   }
 
+  // 按版本及可选课程归属读取详情，并加载附件 ID。
   private async findVersion(access: OrganizationAccess, id: string, { courseId, lock }: { courseId?: string; lock?: boolean } = {}) {
     const [version]: Omit<Version, 'fileIds'>[] = await access.tx.query(
       `SELECT ${versionDetail} FROM course_versions WHERE id = ?` + (courseId ? ' AND course_id = ?' : '') + (lock ? ' FOR UPDATE' : ''),
@@ -191,6 +205,7 @@ export class EltdCourseService {
     return { ...version, fileIds: await courseVersionFileIds(access, version.id) };
   }
 
+  // 确认目标分类存在且在用，写流程锁定分类状态。
   private async requireActiveCategory(access: OrganizationAccess, id: string) {
     const [category]: { status: Status }[] = await access.tx.query('SELECT status FROM course_categories WHERE id = ? FOR UPDATE', [id]);
     if (!category) notFound();

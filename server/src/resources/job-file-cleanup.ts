@@ -1,3 +1,4 @@
+// 处理异步作业生成文件的清理，避免影响仍被数据库有效引用的文件。
 import { opendir, stat, unlink } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { DataSource } from 'typeorm';
@@ -5,6 +6,7 @@ import { DataSource } from 'typeorm';
 export const fileObjectName = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const orphanAge = 24 * 60 * 60 * 1000;
 
+// 分批核对数据库引用以及文件年龄，清理符合条件的孤立文件。
 export async function clearOrphanedJobFiles(db: DataSource, directory: string) {
   const entries = await opendir(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;

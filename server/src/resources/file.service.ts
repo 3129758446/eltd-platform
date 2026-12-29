@@ -1,3 +1,4 @@
+// 处理文件用途授权、上传落盘、元数据和下载。下载每次都按调用者与关联资源的当前关系判断。
 import { HttpException, Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, unlink, writeFile } from 'node:fs/promises';
@@ -20,6 +21,7 @@ type DownloadRow = {
   purpose: FileUploadPurpose | 'RESULT_EXPORT' | 'ERROR_REPORT'; status: 'AVAILABLE';
 };
 
+// 核对允许的文件内容类型，避免只凭文件名判断格式。
 function validType(extension: string, mime: string, bytes: Buffer) {
   if (extension === '.pdf' && mime === 'application/pdf') {
     return /^%PDF-[12]\.\d/.test(bytes.subarray(0, 8).toString('ascii'))
@@ -38,6 +40,7 @@ export class EltdFileService {
   constructor(private readonly work: OrganizationTransactions, private readonly database: EltdDatabaseService,
     private readonly exports: ResultExportService, private readonly imports: EmployeeImportService) {}
 
+  // 按已知用途校验对应业务的上传资格。
   async authorizeUpload(access: OrganizationAccess, purpose?: FileUploadPurpose) {
     if (purpose === 'EMPLOYEE_IMPORT') { await this.imports.importScope(access); return; }
     if (purpose !== 'PRACTICE_ATTACHMENT' && await access.hasAll(COURSE_MANAGE_PERMISSION) && await this.hasResourceRead(access)) return;
@@ -49,6 +52,7 @@ export class EltdFileService {
     forbidden();
   }
 
+  // 校验文件与用途后保存文件和元数据，出错时按持久化结果清理。
   async upload(authorization: string | undefined, file: UploadedAttachment | undefined, purpose: FileUploadPurpose) {
     validate(file && file.buffer.length > 0 && file.buffer.length <= maxUploadBytes, '请选择不超过 5 MiB 的文件');
     const utf8 = Buffer.from(file.originalname, 'latin1').toString('utf8');
@@ -91,6 +95,7 @@ export class EltdFileService {
     }
   }
 
+  // 重新验证文件访问权及文件状态，按用途返回字节或流。
   async download(authorization: string | undefined, id: string) {
     const file = await this.work.run(authorization, false, (access) => this.readable(access, id));
     try {
@@ -115,6 +120,7 @@ export class EltdFileService {
     }
   }
 
+  // 复用文件读取权限返回可用文件的元数据。
   async metadata(authorization: string | undefined, id: string) {
     return this.work.run(authorization, false, async (access) => {
       const { originalName, mime, sizeBytes, purpose, status } = await this.readable(access, id);
@@ -122,6 +128,7 @@ export class EltdFileService {
     });
   }
 
+  // 结合文件用途、有效期、资源关联与账号部门范围判断可读性。
   private async readable(access: OrganizationAccess, id: string) {
     const [file]: DownloadRow[] = await access.tx.query(
       `SELECT object_key AS objectKey, original_name AS originalName, owner_id AS ownerId, size_bytes AS sizeBytes,
@@ -168,6 +175,7 @@ export class EltdFileService {
     return file;
   }
 
+  // 检查当前账号是否具备资源读取权限。
   private async hasResourceRead(access: OrganizationAccess) {
     try { await access.requirePermission('resource:read'); return true; }
     catch (error) {
@@ -176,11 +184,13 @@ export class EltdFileService {
     }
   }
 
+  // 核对当前账号与目标员工的在用绑定。
   private async isEmployee(access: OrganizationAccess) {
     const [employee] = await access.tx.query("SELECT id FROM employees WHERE user_id=? AND status='ACTIVE'", [access.actorId]);
     return Boolean(employee);
   }
 
+  // 检查课程维护相关权限能否读取指定课程版本附件。
   private async courseManagerCanRead(access: OrganizationAccess, file: DownloadRow, id: string) {
     const manager = await access.hasAll(COURSE_MANAGE_PERMISSION);
     const canReadDraft = manager || await access.hasAll(COURSE_PUBLISH_PERMISSION);
