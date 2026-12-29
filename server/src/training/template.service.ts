@@ -1,3 +1,4 @@
+// 负责可复用培养模板及版本生命周期。一次草稿保存同时校验修订、岗位、阶段任务和课程引用。
 import { Injectable } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { EntityManager } from 'typeorm';
@@ -20,6 +21,7 @@ const publish = 'training:template:publish';
 
 @Injectable()
 export class TemplateService {
+  // 查询可复用模板及最新发布版本的适用性，标记不可作为新计划来源的课程引用。
   async list(access: OrganizationAccess, query: TemplateListDto) {
     await access.requirePermission(read);
     const filter = new ListFilter(query, ['name']);
@@ -50,6 +52,7 @@ export class TemplateService {
     })) };
   }
 
+  // 校验模板维护权限和岗位后生成模板与首个草稿。
   async create(access: OrganizationAccess, dto: TemplateCreateDto) {
     await this.requireMutation(access, manage);
     await this.validatePosition(access.tx, dto.positionId);
@@ -58,6 +61,7 @@ export class TemplateService {
     return this.insertVersion(access.tx, templateId, 1, dto);
   }
 
+  // 重建导入内容的阶段和任务 ID，生成可独立编辑的草稿。
   async importDraft(access: OrganizationAccess, dto: TemplateContentDto) {
     const created = await this.create(access, dto);
     this.validateStructure(dto.stages);
@@ -67,6 +71,7 @@ export class TemplateService {
     return created;
   }
 
+  // 分页读取模板版本，对草稿应用额外读取权限。
   async history(access: OrganizationAccess, templateId: string, query: PageDto) {
     await access.requirePermission(read);
     await this.getTemplate(access.tx, templateId);
@@ -76,6 +81,7 @@ export class TemplateService {
     return filter.page<Version>(access.tx, versions, 'template_versions', 'version_no DESC', query);
   }
 
+  // 读取完整编排结构，草稿按维护或发布权限开放。
   async version(access: OrganizationAccess, id: string) {
     await access.requirePermission(read);
     const version = await this.getVersion(access.tx, id);
@@ -83,6 +89,7 @@ export class TemplateService {
     return { ...version, stages: await this.structure(access.tx, id) };
   }
 
+  // 按模板和资源读取权限提供可引用的课程版本。
   async choices(access: OrganizationAccess, query: TemplateCourseOptionsDto) {
     await access.requirePermission(read);
     await access.requirePermission('resource:read');
@@ -99,6 +106,7 @@ export class TemplateService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 提供模板读取者使用的岗位选项，避免开放完整组织维护数据。
   async positions(access: OrganizationAccess, query: PageDto) {
     await access.requirePermission(read);
     return new ListFilter({}, []).page<{
@@ -106,6 +114,7 @@ export class TemplateService {
     }>(access.tx, 'id, name, status', 'positions', 'name', query);
   }
 
+  // 在事务中锁定当前草稿，按修订校验后写入基本资料和阶段任务。
   async save(access: OrganizationAccess, id: string, dto: TemplateDraftDto) {
     await this.requireMutation(access, manage);
     const version = await this.getVersion(access.tx, id, true);
@@ -147,6 +156,7 @@ export class TemplateService {
     return this.version(access, id);
   }
 
+  // 从同一模板的指定来源复制内容，为新草稿分配独立的阶段和任务 ID。
   async copy(access: OrganizationAccess, templateId: string, sourceId: string) {
     await this.requireMutation(access, manage);
     await this.getTemplate(access.tx, templateId);
@@ -161,18 +171,21 @@ export class TemplateService {
     return created;
   }
 
+  // 为复制和导入的编排内容生成新的实体 ID。
   private freshStageIds(stages: TemplateStageDto[]) {
     return stages.map((stage) => ({
       ...stage, id: randomUUID(), tasks: stage.tasks.map((task) => ({ ...task, id: randomUUID() })),
     }));
   }
 
+  // 组合模板读取、资源读取及对应的全组织写权限。
   private async requireMutation(access: OrganizationAccess, permission: string) {
     await access.requirePermission(read);
     await access.requirePermission('resource:read');
     await access.requireAll(permission);
   }
 
+  // 判断当前账号能否查看尚未发布的模板版本。
   private async canReadDraft(access: OrganizationAccess) {
     return await access.hasAll(manage) || await access.hasAll(publish);
   }
@@ -196,6 +209,7 @@ export class TemplateService {
     return { templateId, versionId, revision: 1 };
   }
 
+  // 避免修改已发布版本以及用旧修订覆盖当前草稿。
   private requireDraft(version: Version, revision: number) {
     if (version.status !== 'DRAFT') conflict('已发布模板版本不可修改');
     if (version.revision !== revision) throw apiError(409, 'VERSION_CONFLICT', '草稿已更新，请重新加载', 40901);
@@ -208,6 +222,7 @@ export class TemplateService {
     validate(position, '请选择有效岗位');
   }
 
+  // 核对阶段和任务的唯一 ID、顺序与按类型填写的内容。
   private validateStructure(stages: TemplateStageDto[]) {
     const stageIds = new Set<string>();
     const taskIds = new Set<string>();
@@ -226,6 +241,7 @@ export class TemplateService {
     validate(taskIds.size <= 100, '一个模板最多配置 100 项任务');
   }
 
+  // 校验阅读任务引用的课程版本，区分沿用的历史引用与新选入的引用。
   private async validateCourses(tx: EntityManager, stages: TemplateStageDto[], previous: TemplateStageDto[] = []) {
     const retained = new Map(previous.flatMap(({ tasks }) => tasks.map(({ id, courseVersionId }) => [id, courseVersionId])));
     const newReferences = stages.flatMap(({ tasks }) => tasks.flatMap(({ id, courseVersionId }) =>
@@ -241,6 +257,7 @@ export class TemplateService {
     if (unavailable.length) conflict('课程版本不可用：' + unavailable.map((row) => `${row.title} v${row.versionNo}`).join('、'));
   }
 
+  // 将阶段和任务表上的数据组装为有序的嵌套编排。
   private async structure(tx: EntityManager, id: string): Promise<TemplateStageDto[]> {
     const stages: Omit<TemplateStageDto, 'tasks'>[] = await tx.query(
       'SELECT id, sort_order AS sortOrder, title, suggested_days AS suggestedDays FROM template_stages WHERE template_version_id = ? ORDER BY sort_order', [id],
@@ -258,6 +275,7 @@ export class TemplateService {
     return stages.map((stage) => ({ ...stage, tasks: tasks.get(stage.id) ?? [] }));
   }
 
+  // 将已校验的阶段和任务写入对应版本。
   private async insertStructure(tx: EntityManager, id: string, stages: TemplateStageDto[]) {
     if (!stages.length) return;
     try {
