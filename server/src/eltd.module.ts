@@ -1,3 +1,4 @@
+// 装配 ELTD 后端各业务的 Controller、Service、数据库、后台 Worker 和统一异常过滤器。
 import { Module } from '@nestjs/common';
 import { APP_FILTER } from '@nestjs/core';
 import { DataSource } from 'typeorm';
