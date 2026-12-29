@@ -1,7 +1,8 @@
 // 维护培养模板列表的筛选、分页及草稿创建入口。
 import { Button, Form, Input, Modal, Pagination, Select, Space, Table } from 'antd';
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import { useCreateTemplateMutation, useTemplatePositionOptionsQuery, useTemplatesQuery } from '@/api/templates';
 import type { TemplateFields } from '@/api/templates';
 import { QueryError } from '@/components/QueryError';
@@ -16,7 +17,7 @@ export default function TemplateList({ edit }: { edit: boolean }) {
   const query = useTemplatesQuery({ page, keyword: keyword || undefined, positionId }, { refetchOnMountOrArgChange: true });
   const positions = useTemplatePositionOptionsQuery();
   const [create, state] = useCreateTemplateMutation();
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   const close = () => { setOpen(false); form.resetFields(); state.reset(); };
   const options = positions.error ? [] : positions.data?.map((p) => ({ value: p.id, label: p.name }));
   const activeOptions = positions.error ? [] : positions.data?.filter((p) => p.status === 'ACTIVE')

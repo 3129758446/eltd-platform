@@ -2,7 +2,8 @@
 import { Alert, Button, Modal, Space, Spin, Popconfirm, Tag, Typography } from 'antd';
 import { useEffect, useState, useContext, useLayoutEffect } from 'react';
 import { useDispatch, useSelector, useStore } from 'react-redux';
-import { Link, useNavigate, useBlocker } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import { eltdSession } from '@/api/session';
 import { useCopyTemplateVersionMutation, useImportTemplateDraftMutation } from '@/api/templates';
 import type { TemplateVersion } from '@/api/templates';
@@ -30,7 +31,7 @@ export function TemplateEditor({ initial, ownerId, edit, publish, historyPath }:
   const writable = useSelector(selectWritable);
   const store = useStore<EditorRoot>();
   const dispatch = useDispatch();
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   const workspace = useContext(WorkspaceDraftContext);
   const [copy, copying] = useCopyTemplateVersionMutation();
   const [importDraft, importing] = useImportTemplateDraftMutation();

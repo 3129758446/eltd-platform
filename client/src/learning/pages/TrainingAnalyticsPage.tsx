@@ -1,7 +1,7 @@
 // 组合培训统计、明细筛选和受控导出。
 import { Alert, Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import { useGetCurrentUserQuery } from '@/api';
 import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '@/api/analytics';
 import type { AnalyticsMetric, DepartmentSummary } from '@/api/analytics';
@@ -11,7 +11,7 @@ import { timeLabel } from '@/utils/date-time';
 import { refreshStatistics, metricLabels, percent } from '../model/analytics-display';
 
 export default function TrainingAnalytics() {
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   const permissions = useGetCurrentUserQuery().data?.permissionCodes ?? [];
   const canExport = permissions.includes('analytics:export');
   const canReadJobs = permissions.includes('job:read');

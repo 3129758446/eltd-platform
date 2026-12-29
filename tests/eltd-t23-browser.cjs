@@ -354,6 +354,11 @@ async function verifyEmployeeProfileNavigation(browser, origin) {
     await page.getByRole('tab', { name: '岗位', exact: true }).click();
     await page.getByRole('row', { name: /研发工程师/ }).getByRole('cell', { name: '2', exact: true }).waitFor();
     assert.equal(await page.getByRole('button', { name: '新增岗位' }).isVisible(), false);
+    assert.equal(new URL(page.url()).searchParams.get('tab'), 'positions');
+    await page.goBack();
+    await page.getByRole('tab', { name: '部门', exact: true, selected: true }).waitFor();
+    await page.goForward();
+    await page.getByRole('tab', { name: '岗位', exact: true, selected: true }).waitFor();
     await page.getByRole('tab', { name: '员工', exact: true }).click();
     await scopedRow.getByRole('link', { name: '培训档案' }).click();
     await page.getByRole('heading', { name: '授权范围内 · 培训档案' }).waitFor();
@@ -404,6 +409,38 @@ async function verifyReviewNavigation(browser, origin) {
 }
 
 // 待办明细继承汇总范围，并按接口返回的资源权限控制链接。
+// 同一轮渲染内的重复确认只能发出一次审核请求。
+async function verifyReviewSingleConfirmation(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const api = '/api/v1/submissions/t23-evidence';
+  const writes = [];
+  let decided = false;
+  let allowReply;
+  const reply = new Promise((resolve) => { allowReply = resolve; });
+  try {
+    await mockApi(page, (path, request, send) => {
+      if (path === api) return send({ ...submission(false), nextBoundaryAt: null, allowedCommands: decided ? [] : ['REVIEW'] });
+      if (path === api + '/review') {
+        writes.push(request.postDataJSON());
+        return reply.then(() => {
+          decided = true;
+          return send({ ...submission(false), allowedCommands: [] });
+        });
+      }
+    });
+    await page.goto(origin + '/admin/reviews/t23-evidence');
+    await page.getByRole('button', { name: /^通\s*过$/ }).click();
+    const sent = page.waitForRequest((request) => new URL(request.url()).pathname === api + '/review');
+    await page.getByRole('dialog').getByRole('button', { name: /^确\s*定$/ })
+      .evaluate((button) => { button.click(); button.click(); });
+    await sent;
+    allowReply();
+    await page.getByRole('button', { name: /^通\s*过$/ }).waitFor({ state: 'hidden' });
+    assert.deepEqual(writes, [{ revision: 4, decision: 'APPROVE' }]);
+  } finally { allowReply(); await page.close(); }
+}
+
 async function verifyWorkbenchScopeNavigation(browser, origin) {
   const page = await browser.newPage();
   page.setDefaultTimeout(12000);
@@ -623,6 +660,40 @@ async function verifyCourseVersionMigration(browser, origin) {
       { action: 'unpublish', data: { revision: 4, reason: '验收状态流转' } },
     ]);
   } finally { await publisher.close(); }
+}
+
+// 接到草稿回执时只在当前课程版本页导航。
+async function verifyCourseDraftResponseAfterLeaving(browser, origin) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(8000);
+  const path = '/api/v1/courses/course-a';
+  const versions = '/admin/resources/courses/course-a/versions';
+  let allowReply;
+  const reply = new Promise((resolve) => { allowReply = resolve; });
+  try {
+    await mockApi(page, (url, request, send) => {
+      if (url === '/api/v1/courses') return send(pageData([]));
+      if (url === '/api/v1/course-categories') return send(pageData([{ id: 'c', name: '分类', status: 'ACTIVE' }]));
+      if (url === path) return send({ id: 'course-a', title: '课程甲', categoryId: 'c', status: 'ACTIVE' });
+      if (url === path + '/versions') {
+        return request.method() === 'POST' ? reply.then(() => send({ id: 'late-draft' })) : send(pageData([]));
+      }
+    }, undefined, { ...user, permissionCodes: ['workspace:admin', 'resource:read'], globalPermissionCodes: ['resource:course:manage'] });
+    await page.goto(origin + versions);
+    const isCreate = (request) => new URL(request.url()).pathname === path + '/versions' && request.method() === 'POST';
+    const sent = page.waitForRequest(isCreate);
+    await page.getByRole('button', { name: '新建草稿' }).click();
+    await sent;
+    await page.getByRole('link', { name: '返回课程列表' }).click();
+    const listing = origin + '/admin/resources/courses';
+    await page.waitForURL(listing);
+    const responded = page.waitForResponse((response) => isCreate(response.request()));
+    allowReply();
+    await (await responded).finished();
+    // 让客户端处理返回结果和导航，再检查是否仍位于用户主动选择的页面。
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.equal(page.url(), listing);
+  } finally { allowReply(); await page.close(); }
 }
 
 async function verifyPlanRoutePermissions(browser, origin) {
@@ -1399,6 +1470,7 @@ async function run() {
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' })); },
       async (page) => { await expectVisible(page, page.getByRole('link', { name: '边界实践' }), false); });
     await verifyReviewNavigation(browser, origin);
+    await verifyReviewSingleConfirmation(browser, origin);
     await verifyWorkbenchScopeNavigation(browser, origin);
     await verifyEmployeeProfileNavigation(browser, origin);
     await verifyMentorRouteRecovery(browser, origin);
@@ -1409,6 +1481,7 @@ async function run() {
     await verifyScopedWorkspaces(browser, origin);
     await verifyCourseToolbarAndConfirmation(browser, origin);
     await verifyCourseVersionMigration(browser, origin);
+    await verifyCourseDraftResponseAfterLeaving(browser, origin);
     await verifyPlanRoutePermissions(browser, origin);
     await verifyQuickPlanMigration(browser, origin);
     await verifyEmployeeSelectionWithOutOfOrderResponses(browser, origin);

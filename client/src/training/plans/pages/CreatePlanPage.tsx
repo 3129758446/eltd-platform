@@ -1,6 +1,6 @@
 // 收集计划名称和模式，创建草稿后进入详情。
 import { Button, Card, Form, Input, Select, Space } from 'antd';
-import { useNavigate } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import { useCreatePlanMutation } from '@/api/plans';
 import type { PlanMode } from '@/api/plans';
 import { BackButton } from '@/app/BackButton';
@@ -9,7 +9,7 @@ import { root, modes } from '../model/plan-display';
 
 export default function CreatePlan() {
   const [create, result] = useCreatePlanMutation();
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   return <Space orientation="vertical">
     <BackButton to={root} label="返回培训计划" />
     <Card title="新建培训计划">

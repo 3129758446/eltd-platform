@@ -1,7 +1,8 @@
 // 按课程列出版本，提供新建或复制草稿入口。
 import { Alert, Button, Space, Table, Typography } from 'antd';
-import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useRef, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import {
   useCategoryOptionsQuery,
   useCourseQuery,
@@ -15,19 +16,31 @@ import { coursesPath, versionPath, statusLabels } from '../model/course-version-
 
 export default function CourseVersionList({ editable }: { editable: boolean }) {
   const { courseId = '' } = useParams();
+  return <CourseVersions key={courseId} courseId={courseId} editable={editable} />;
+}
+
+function CourseVersions({ courseId, editable }: { courseId: string; editable: boolean }) {
   const [pagination, setPagination] = useState({ page: 1, pageSize: 20 });
   const course = useCourseQuery(courseId);
   const versions = useCourseVersionsQuery({ courseId, ...pagination });
   const categories = useCategoryOptionsQuery(undefined, { skip: !editable });
   const [create, creating] = useCreateCourseVersionMutation();
-  const navigate = useNavigate();
+  const draftPending = useRef(false);
+  const navigate = useActivePageNavigation();
   const courseData = course.error ? undefined : course.currentData;
   const versionPage = versions.error ? undefined : versions.currentData;
   const category = categories.error ? undefined : categories.currentData?.find(({ id }) => id === courseData?.categoryId);
   const canCreate = editable && courseData?.status === 'ACTIVE' && category?.status === 'ACTIVE';
   const newDraft = async (sourceVersionId?: string) => {
-    const result = await create({ courseId, sourceVersionId });
-    if (result.data) navigate(`${versionPath(courseId)}/${result.data.id}`);
+    if (!canCreate || draftPending.current) return;
+    draftPending.current = true;
+    try {
+      const result = await create({ courseId, sourceVersionId });
+      // 草稿可以继续创建，旧页面的回执不能改变用户已选择的目的地。
+      if (result.data) void navigate(`${versionPath(courseId)}/${result.data.id}`);
+    } finally {
+      draftPending.current = false;
+    }
   };
 
   return <Space orientation="vertical" style={{ width: '100%' }}>

@@ -1,7 +1,8 @@
 // 配置快速培训，保存草稿并预览员工，确认后直接下发。
 import { Button, Form, Input, List, Modal, Select, Space, Typography } from 'antd';
 import { useContext, useEffect, useRef, useState } from 'react';
-import { Link, useBlocker, useNavigate } from 'react-router-dom';
+import { Link, useBlocker } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import {
   useCreatePlanMutation, usePreviewSelectionMutation, usePublishTrainingPlanMutation, useQuickCourseOptionsQuery,
   useSavePlanDraftMutation,
@@ -19,7 +20,7 @@ import { root } from '../model/plan-display';
 type QuickFields = { name: string; startAt: string; dueAt: string; courseVersionIds: string[]; selection: PlanSelection };
 
 export default function QuickCreatePlan() {
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   const workspace = useContext(WorkspaceDraftContext);
   const dirty = useRef(false);
   const sending = useRef(false);

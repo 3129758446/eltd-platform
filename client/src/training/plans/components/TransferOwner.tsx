@@ -1,7 +1,7 @@
 // 选择并确认新负责人，提交后刷新计划或返回待接管列表。
 import { Alert, Button, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useActivePageNavigation } from '@/hooks/useActivePageNavigation';
 import { usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation } from '@/api/plans';
 import type { PlanDetail } from '@/api/plans';
 import { root } from '../model/plan-display';
@@ -19,7 +19,7 @@ export function TransferOwner({ plan, actorId, onTransition, reload }: {
   const [transfer, state] = useTransferPlanOwnerMutation();
   const options = usePlanOwnerOptionsQuery({ id: plan.id, revision: plan.revision, page, keyword: keyword || undefined },
     { skip: !open, refetchOnMountOrArgChange: true });
-  const navigate = useNavigate();
+  const navigate = useActivePageNavigation();
   const close = () => { setOpen(false); setCandidate(undefined); setReason(''); setPage(1); setKeyword(''); state.reset(); };
   return <>
     <Button onClick={() => setOpen(true)}>接管计划</Button>

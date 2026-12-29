@@ -1,6 +1,6 @@
 // 展示实践证据，并按审核窗口开放验收或退回操作。
 import { Button, Card, Descriptions, Input, Modal, Space, Spin, Tag, Typography } from 'antd';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
 import { useDecidePracticeMutation, usePracticeSubmissionQuery } from '@/api/learning';
 import { BackButton } from '@/app/BackButton';
@@ -22,6 +22,7 @@ function SubmissionDetails({ id }: { id: string }) {
   const [params] = useSearchParams();
   const result = usePracticeSubmissionQuery(id, { refetchOnMountOrArgChange: true });
   const [decide, decision] = useDecidePracticeMutation();
+  const deciding = useRef(false);
   const [action, setAction] = useState<'APPROVE' | 'RETURN'>();
   const [reason, setReason] = useState('');
   const data = result.error ? undefined : result.currentData;
@@ -50,12 +51,19 @@ function SubmissionDetails({ id }: { id: string }) {
       <Button danger onClick={() => setAction('RETURN')}>退回</Button>
     </Space>}
     <Modal title={action === 'RETURN' ? '退回实践成果' : '通过实践验收'} open={reviewable && Boolean(action)} confirmLoading={decision.isLoading}
-      okButtonProps={{ disabled: !reviewable || (action === 'RETURN' && !reason.trim()) }} onCancel={close}
+      okButtonProps={{ disabled: !reviewable || (action === 'RETURN' && !reason.trim()) }}
+      onCancel={() => { if (!deciding.current) close(); }}
       onOk={async () => {
-        if (!action || !reviewable) return;
-        const response = await decide({ id, revision: data.taskRevision, decision: action, ...(action === 'RETURN' ? { reason } : {}) });
-        if (response.data) close();
-        else void result.refetch();
+        // 提交状态更新前的重复确认也只能发出一条命令。
+        if (!action || !reviewable || deciding.current || (action === 'RETURN' && !reason.trim())) return;
+        deciding.current = true;
+        try {
+          const response = await decide({ id, revision: data.taskRevision, decision: action, ...(action === 'RETURN' ? { reason } : {}) });
+          if (response.data) close();
+          else void result.refetch();
+        } finally {
+          deciding.current = false;
+        }
       }}>
       <QueryError error={decision.error} />
       {action === 'RETURN' && <Input.TextArea aria-label="退回原因" maxLength={500} value={reason}
