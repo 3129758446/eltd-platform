@@ -1,8 +1,10 @@
+// 独立后台进程入口。加载与 HTTP 服务相同的业务模块，通过应用上下文运行作业 Worker。
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
 import { loadEltdEnv } from './database/config';
 import { EltdModule } from './eltd.module';
 
+// 检查 Redis 配置，启用 Worker 并注册优雅关闭钩子，不启动 HTTP 监听。
 async function startWorker() {
   loadEltdEnv();
   if (!process.env.ELTD_REDIS_URL?.trim()) throw new Error('缺少 ELTD_REDIS_URL');

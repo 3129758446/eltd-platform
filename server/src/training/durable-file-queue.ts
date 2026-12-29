@@ -1,3 +1,4 @@
+// 为员工导入和结果导出共用 MySQL 作业状态与 BullMQ 派发机制。具体业务处理由各自 Worker 提供。
 import { Logger } from '@nestjs/common';
 import { Queue, Worker } from 'bullmq';
 import { EltdDatabaseService } from '../database/eltd-database.service';
@@ -22,6 +23,7 @@ export class DurableFileQueue {
     this.logger = new Logger(name);
   }
 
+  // 连接队列，接入业务处理函数，并安排数据库轮询。
   start() {
     const url = process.env.ELTD_REDIS_URL?.trim();
     const enabled = process.env.ELTD_PUBLISH_WORKER_ENABLED ?? String(process.env.NODE_ENV !== 'production');
@@ -45,6 +47,7 @@ export class DurableFileQueue {
     return true;
   }
 
+  // 停止轮询，等待在途派发结束并关闭队列。
   async stop() {
     if (this.timer) clearInterval(this.timer);
     await this.dispatching;
@@ -52,6 +55,7 @@ export class DurableFileQueue {
     await this.queue?.close();
   }
 
+  // 按持久化状态和执行轮次领取待处理作业。
   private async claim(ref: FileDispatch) {
     const db = await this.database.initialize();
     // BullMQ 重投失联任务时，数据库只允许每个轮次领取一次。
@@ -61,6 +65,7 @@ export class DurableFileQueue {
     return Boolean(result.affectedRows);
   }
 
+  // 仅在当前轮次仍匹配时写入作业失败状态。
   async fail(ref: FileDispatch, reason: string) {
     const db = await this.database.initialize();
     await db.query(`UPDATE async_jobs SET status='FAILED',last_error_code=?,finished_at=UTC_TIMESTAMP(3),next_dispatch_at=NULL

@@ -1,3 +1,4 @@
+// 负责计划下发的 MySQL 持久化扫描、BullMQ 派发与成员任务生成。以作业轮次作为处理边界，完成后对账并激活计划。
 import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { Job, Queue, UnrecoverableError, Worker } from 'bullmq';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +14,7 @@ const transientFailure = 'TRANSIENT_DEPENDENCY_FAILURE';
 type Failure = 'PUBLISH_DEADLINE_EXCEEDED' | 'PROCESSING_FAILED' | 'INTEGRITY_MISMATCH' | 'DISPATCH_EXHAUSTED' | typeof transientFailure;
 const active = "('QUEUED','RETRY_PENDING','RUNNING')";
 const maxDispatchFailures = 3;
+// 把作业 ID 和执行轮次绑定为派发标识，旧轮次与新轮次分别处理。
 export const dispatchId = (item: Dispatch) => `${item.id}-${item.attempt}`;
 export const queueName = 'training-publish';
 class DeadlineReached extends Error {}
@@ -23,6 +25,7 @@ const transientDatabaseCodes = new Set([
   'PROTOCOL_CONNECTION_LOST', 'ECONNRESET', 'ECONNREFUSED', 'ETIMEDOUT', 'EPIPE',
 ]);
 
+// 为 Worker 处理失败映射业务可识别的错误原因。
 function processingError(error: unknown) {
   const driverError: unknown = error instanceof QueryFailedError ? error.driverError : error;
   if (driverError instanceof Error && 'code' in driverError && typeof driverError.code === 'string'
@@ -30,6 +33,7 @@ function processingError(error: unknown) {
   return new UnrecoverableError('PROCESSING_FAILED');
 }
 
+// 解析配置的 Redis 连接参数，供发布和文件作业使用。
 export function publishConnection(value: string) {
   let url: URL;
   try { url = new URL(value); } catch { throw new Error('ELTD_REDIS_URL 须为 redis 或 rediss 连接地址'); }
@@ -54,6 +58,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly database: EltdDatabaseService) {}
 
+  // 在环境配置允许时初始化队列和 Worker，并安排派发轮询。
   onModuleInit() {
     const url = process.env.ELTD_REDIS_URL?.trim();
     const enabled = process.env.ELTD_PUBLISH_WORKER_ENABLED ?? String(process.env.NODE_ENV !== 'production');
@@ -78,6 +83,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
     this.interval.unref();
   }
 
+  // 停止轮询并释放 Worker 和队列连接。
   async onModuleDestroy() {
     if (this.interval) clearInterval(this.interval);
     await this.dispatching;
@@ -85,6 +91,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
     await this.queue?.close();
   }
 
+  // 从数据库领取待派发作业，将对应轮次投递到 Redis。
   private async poll() {
     const db = await this.database.initialize();
     const rows: (Dispatch & { expired: number; status: Locked['status'] })[] = await db.query(`SELECT j.id,j.plan_id AS planId,j.attempt,j.status,
@@ -125,6 +132,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // 按批次执行发布，区分截止、对账不一致和可重新尝试的处理失败。
   private async run(job: Job<Dispatch>) {
     let reason: Failure;
     try {
@@ -210,6 +218,7 @@ export class PublishQueue implements OnModuleInit, OnModuleDestroy {
       success_count = ?,failed_count = 0,last_error_code = NULL WHERE id = ?`, [job.expectedCount, job.id]);
   }
 
+  // 按当前轮次记录失败，避免旧 Worker 改写重试后的状态。
   private fail(ref: Dispatch, reason: Failure) {
     return this.withJob(ref, async (tx, current) => {
       const expired = Boolean(Number(current.expired));

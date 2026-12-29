@@ -1,3 +1,5 @@
+// 负责培训计划从草稿、名单冻结和审批到下发的业务流转，并处理接管、换导师和作业重试。
+// 通过 OrganizationAccess 在同一事务中读取当前权限、核对计划修订，再更新计划、成员、作业和审计记录。
 import { HttpException, Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
@@ -58,6 +60,7 @@ const jobFields = `id,type,status,attempt,plan_id AS planId,requester_id AS requ
   success_count AS successCount,failed_count AS failedCount,last_error_code AS failureReason,result_file_id AS resultFileId,
   error_file_id AS errorFileId,started_at AS startedAt,finished_at AS finishedAt,created_at AS createdAt`;
 
+// 整理两种名单表达，供草稿保存与预览比对使用。
 function canonicalSelection(dto: PlanSelectionDto): PlanSelection {
   if (dto.mode === 'EXPLICIT') {
     validate(dto.ids && dto.filter === undefined && dto.excludedIds === undefined, '显式名单只允许填写员工 ID');
@@ -67,10 +70,12 @@ function canonicalSelection(dto: PlanSelectionDto): PlanSelection {
   return { mode: 'ALL_MATCHING', filter: canonicalFilter(dto.filter), excludedIds: [...dto.excludedIds].sort() };
 }
 
+// 生成供比对使用的员工筛选条件。
 function canonicalFilter({ deptId, positionId, keyword }: EmployeeSelectionFilterDto): EmployeeSelectionFilterDto {
   return { deptId, positionId, keyword, status: 'ACTIVE' };
 }
 
+// 将筛选条件转换成员工查询条件，并按需要保留部门约束。
 function rosterFilter({ deptId, positionId, keyword }: EmployeeSelectionFilterDto, scope: Scope, excludedIds: string[] = []) {
   const predicates = ["e.status = 'ACTIVE'"];
   const values: (string | string[])[] = [];
@@ -118,6 +123,7 @@ function ownerOperation(plan: Pick<Plan, 'mode' | 'status'>) {
   return plan.mode === 'QUICK' ? directPublishPermission : publishPermission;
 }
 
+// 逐批核对候选资格，返回准确总数并仅保留当前页。
 async function pageEligible<T extends TransferCursor, Item>(page: number, pageSize: number,
   load: (after: TransferCursor | undefined) => Promise<T[]>, filter: (batch: T[]) => Promise<Item[]>) {
   const offset = (page - 1) * pageSize;
@@ -141,6 +147,7 @@ async function pageEligible<T extends TransferCursor, Item>(page: number, pageSi
 
 @Injectable()
 export class PlanService {
+  // 按创建权限、组织范围和过滤条件列出可管理的计划。
   async list(access: OrganizationAccess, query: PlanListDto) {
     const scope = await access.departments(manage);
     const filter = new ListFilter({}, []);
@@ -167,6 +174,7 @@ export class PlanService {
     return { ...page, items: page.items.map((plan) => this.summary(plan, this.ownerCommands(plan))) };
   }
 
+  // 检查创建权限后生成初始草稿，保存最小计划信息。
   async create(access: OrganizationAccess, dto: PlanCreateDto) {
     await access.requirePermission(manage);
     const id = randomUUID();
@@ -176,6 +184,7 @@ export class PlanService {
     return this.detail(access, await this.ownedPlan(access, id, null), true, false);
   }
 
+  // 根据计划归属及审批权限读取详情和当前操作。
   async get(access: OrganizationAccess, id: string) {
     const plan = await this.loadPlan(access, id);
     if (plan.ownerId === access.actorId) {
@@ -191,6 +200,7 @@ export class PlanService {
     return this.detail(access, plan, false, true);
   }
 
+  // 在当前负责人范围内校验修订、模式字段、资源及选人条件，再更新草稿。
   async save(access: OrganizationAccess, id: string, dto: PlanDraftDto) {
     const scope = await access.departments(manage);
     const plan = await this.ownedPlan(access, id, scope);
@@ -239,6 +249,7 @@ export class PlanService {
     return this.detail(access, await this.ownedPlan(access, id, scope), true, false);
   }
 
+  // 根据草稿修订和实时人员计算名单，存储摘要及有效期，返回样本和人数。
   async preview(access: OrganizationAccess, dto: SelectionPreviewDto) {
     const scope = await access.departments(manage);
     const plan = await this.ownedPlan(access, dto.planId, scope);
@@ -261,6 +272,7 @@ export class PlanService {
       sample: members.slice(0, 20).map(({ id, displayName, deptId }) => ({ id, displayName, deptId })) };
   }
 
+  // 在操作授权范围内分页选人，部门条件可覆盖下级部门。
   async employees(access: OrganizationAccess, query: PlanRosterOptionsDto) {
     let scope = await access.sharedDepartments(manage, 'employee:read');
     if (query.planId) {
@@ -286,6 +298,7 @@ export class PlanService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 提供培训计划选人需要的部门和岗位筛选数据。
   async employeeFilters(access: OrganizationAccess) {
     const scope = await access.sharedDepartments(manage, 'employee:read');
     if (scope?.size === 0) return { departments: [], positions: [] };
@@ -298,6 +311,7 @@ export class PlanService {
     return { departments, positions };
   }
 
+  // 按现有计划模式返回可引用的课程版本或已发布模板。
   async definitions(access: OrganizationAccess, id: string, query: PlanEmployeeOptionsDto) {
     const plan = await this.ownedPlan(access, id, await access.departments(manage));
     if (plan.mode === 'QUICK') return this.courseOptions(access, query);
@@ -312,12 +326,14 @@ export class PlanService {
       'v.name_snapshot, v.version_no DESC, v.id', query);
   }
 
+  // 查询快速计划创建时可选的课程版本。
   async quickCourseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
     await access.requirePermission(manage);
     await access.requirePermission(directPublishPermission);
     return this.courseOptions(access, query);
   }
 
+  // 从当前可用的已发布课程版本中筛选候选。
   private async courseOptions(access: OrganizationAccess, query: PlanEmployeeOptionsDto) {
     await access.requirePermission('resource:read');
     const filter = new ListFilter(query, ['cv.title']);
@@ -327,6 +343,7 @@ export class PlanService {
       'cv.title, cv.version_no DESC, cv.id', query);
   }
 
+  // 根据计划名单与角色范围筛选可担任审批人或导师的账号。
   async assignees(access: OrganizationAccess, id: string, { kind, keyword, page = 1, pageSize = 20 }: PlanAssigneeOptionsDto) {
     const scope = await access.departments(manage);
     const plan = await this.ownedPlan(access, id, scope);
@@ -411,6 +428,7 @@ export class PlanService {
     return this.detail(access, await this.loadPlan(access, id), true, false);
   }
 
+  // 按当前状态、修订和操作者职责执行通过、驳回或撤回，并记录审批操作。
   async decide(access: OrganizationAccess, id: string, revision: number, action: 'APPROVE' | 'REJECT' | 'WITHDRAW',
     reason: string | null, requestId?: string) {
     const plan = await this.loadPlan(access, id, true);
@@ -442,6 +460,7 @@ export class PlanService {
     return this.detail(access, await this.loadPlan(access, id), withdraw, !withdraw);
   }
 
+  // 列出当前操作者有权处理的待接管计划。
   async transferCandidates(access: OrganizationAccess, { keyword, page = 1, pageSize = 20 }: PlanEmployeeOptionsDto) {
     const scope = await access.departments(transferPermission);
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
@@ -461,6 +480,7 @@ export class PlanService {
     });
   }
 
+  // 筛选覆盖相关部门且具备后续职责所需权限的负责人候选。
   async ownerOptions(access: OrganizationAccess, id: string, { keyword, page = 1, pageSize = 20 }: PlanEmployeeOptionsDto) {
     const scope = await access.departments(transferPermission);
     const plan = await this.loadPlan(access, id);
@@ -486,6 +506,7 @@ export class PlanService {
     });
   }
 
+  // 重新核对目标账号资格及当前修订，迁移负责人并记录接管原因。
   async transferOwner(access: OrganizationAccess, id: string, dto: TransferPlanOwnerDto, requestId: string) {
     const scope = await access.departments(transferPermission);
     // 与发布 Worker 按同一计划行串行化。只更新负责人和 revision，不触碰审批或作业事实。
@@ -509,6 +530,7 @@ export class PlanService {
     return this.detail(access, updated, dto.newOwnerId === access.actorId, await this.mayApproveRead(access, updated));
   }
 
+  // 在允许的状态和作业条件下结束计划，写入取消原因及审计。
   async cancel(access: OrganizationAccess, id: string, dto: PlanReasonDto, requestId: string) {
     const scope = await access.departments(cancelPermission);
     // 与下发、重试及 Worker 一律先锁计划，再锁关联作业。
@@ -526,6 +548,7 @@ export class PlanService {
     return this.detail(access, await this.loadPlan(access, id), true, false);
   }
 
+  // 按操作范围列出可替换导师的计划成员。
   async mentorAssignments(access: OrganizationAccess, query: MentorAssignmentListDto) {
     const scope = await access.departments(reassignMentorPermission);
     const filter = new ListFilter(query, ['p.name', 'e.display_name', 'e.employee_no']);
@@ -541,6 +564,7 @@ export class PlanService {
     'p.review_until,p.id,e.employee_no,m.id', query);
   }
 
+  // 为单个成员查找符合当前部门范围的导师候选。
   async replacementMentors(access: OrganizationAccess, id: string, memberId: string, { keyword, page = 1, pageSize = 20 }: PlanEmployeeOptionsDto) {
     const scope = await access.departments(reassignMentorPermission);
     const plan = await this.loadPlan(access, id);
@@ -560,6 +584,7 @@ export class PlanService {
     });
   }
 
+  // 更新指定成员的导师归属并记录审计，已有审核记录保留原审核人。
   async reassignMentor(access: OrganizationAccess, id: string, memberId: string, dto: ReassignMentorDto, requestId: string) {
     const scope = await access.departments(reassignMentorPermission);
     const plan = await this.loadPlan(access, id, true);
@@ -580,6 +605,7 @@ export class PlanService {
     return { id, memberId, revision, mentorUserId: dto.mentorUserId };
   }
 
+  // 读取候选换导师的成员，并限制计划归属和操作范围。
   private async requireMentorMember(access: OrganizationAccess, plan: Plan, memberId: string, scope: Scope, lock = false) {
     const [relationship]: { deptId: string }[] = await access.tx.query(`SELECT e.dept_id AS deptId FROM plan_members m
       JOIN employees e ON e.id=m.employee_id WHERE m.id=? AND m.plan_id=?`, [memberId, plan.id]);
@@ -602,6 +628,7 @@ export class PlanService {
     return member;
   }
 
+  // 判断候选导师的审核权限是否覆盖目标部门。
   private mentorCovers(grants: OwnerScopes, id: string, deptId: string) {
     const scope = grants.get(id)?.get(mentorPermission);
     return scope === null || scope?.has(deptId) === true;
@@ -613,6 +640,7 @@ export class PlanService {
       FROM async_jobs WHERE type='PLAN_PUBLISH' AND plan_id=?${lock ? ' FOR UPDATE' : ''}`, [id]);
   }
 
+  // 结合计划状态和已有下发作业，判断是否允许取消。
   private mayCancel(plan: Plan, jobs: { status: string }[]) {
     return plan.revision < 4294967295 && (plan.status === 'PUBLISH_FAILED' ? jobs.length === 1 && jobs[0].status === 'FAILED' :
       (plan.status === 'DRAFT' || plan.status === 'PENDING' || plan.status === 'APPROVED') && !jobs.length);
@@ -622,6 +650,7 @@ export class PlanService {
     return (await this.transferTargets(access, [plan])).get(plan.id) ?? [];
   }
 
+  // 批量计算计划接管涉及的目标部门，用于权限覆盖核对。
   private async transferTargets(access: OrganizationAccess, batch: Plan[]) {
     const frozen = batch.filter(({ status }) => status !== 'DRAFT').map(({ id }) => id);
     const explicit = batch.filter(({ status, config }) => status === 'DRAFT' && config.selection?.mode === 'EXPLICIT').map(({ id }) => id);
@@ -651,6 +680,7 @@ export class PlanService {
     return scope === null || targets.length > 0 && targets.every((id) => scope.has(id));
   }
 
+  // 集中读取候选账号的职责权限及部门覆盖。
   private async readPermissionScopes(access: OrganizationAccess, ids: string[], operations: string[]): Promise<OwnerScopes> {
     const result: OwnerScopes = new Map();
     if (!ids.length) return result;
@@ -685,6 +715,7 @@ export class PlanService {
     return result;
   }
 
+  // 结合计划状态、后续职责和目标部门判断候选是否能接管。
   private ownerEligible(grants: OwnerScopes, id: string, plan: Plan, targets: string[]) {
     const scopes = grants.get(id);
     const manageScope = scopes?.get(manage);
@@ -696,6 +727,7 @@ export class PlanService {
       [...manageScope].some((deptId) => operationScope === null || operationScope.has(deptId));
   }
 
+  // 校验当前操作者可按授权范围接管该计划。
   private async requireTransfer(access: OrganizationAccess, plan: Plan, scope: Scope, targets: string[]) {
     if (plan.ownerId === access.actorId || !this.coversDepartments(scope, targets)) forbidden();
     if (terminalPlan(plan.status)) conflict('已关闭或取消的计划不能接管');
@@ -729,6 +761,7 @@ export class PlanService {
     return ids;
   }
 
+  // 将审批身份、时间和状态条件用于待审或历史查询。
   private approvalFilter(access: OrganizationAccess, query: PlanApprovalListDto, scope: Scope, asOf: Date) {
     const filter = new ListFilter({}, []);
     if (query.group === 'HISTORY') {
@@ -763,10 +796,12 @@ export class PlanService {
       WHERE m.plan_id=training_plans.id AND e.dept_id NOT IN (${[...scope].map(() => '?').join(',')}))`, ...scope);
   }
 
+  // 复用审批列表的权限及状态条件统计待办。
   pendingApprovalCount(access: OrganizationAccess, query: PlanApprovalListDto, scope: Scope, asOf: Date) {
     return this.approvalFilter(access, { ...query, group: 'PENDING' }, scope, asOf).count(access.tx, 'training_plans');
   }
 
+  // 查询当前操作者可见的待审批或历史审批计划。
   async approvals(access: OrganizationAccess, query: PlanApprovalListDto) {
     const scope = await access.departments(approve);
     const now = await this.now(access);
@@ -778,6 +813,7 @@ export class PlanService {
       ? history.get(plan.id) : this.summary(plan, this.approvalCommands(access, plan, now))).filter(Boolean) };
   }
 
+  // 构造当前有权关闭且已达到关闭条件的计划筛选。
   pendingClosureFilter(access: OrganizationAccess, query: { planId?: string; deptId?: string }, manageScope: Scope, closeScope: Scope, asOf: Date) {
     const filter = new ListFilter({}, []);
     const scope = manageScope && closeScope ? new Set([...manageScope].filter((id) => closeScope.has(id))) : manageScope ?? closeScope;
@@ -789,6 +825,7 @@ export class PlanService {
     return filter;
   }
 
+  // 按角色和范围读取冻结成员，同时拼接进度与结业结果。
   async members(access: OrganizationAccess, id: string, query: PlanMembersDto) {
     const plan = await this.loadPlan(access, id);
     if (plan.ownerId === access.actorId) {
@@ -893,10 +930,12 @@ export class PlanService {
     return { replay: false, result: this.publishReceipt(await this.loadPlan(access, id), await this.findJob(access, jobId)) };
   }
 
+  // 为发布作业入口取得读取权限和可见数据范围。
   requireJobAccess(access: OrganizationAccess) {
     return access.sharedDepartments(manage, jobReadPermission);
   }
 
+  // 通过计划职责和范围约束查询下发作业列表。
   async jobs(access: OrganizationAccess, { page = 1, pageSize = 20, planId, status }: PublishJobsDto) {
     const scope = await this.requireJobAccess(access);
     if (scope?.size === 0) return { items: [], total: 0, page, pageSize };
@@ -934,6 +973,7 @@ export class PlanService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 读取有权查看的作业成员检查点，可按执行结果筛选。
   async jobItems(access: OrganizationAccess, id: string, { status, page, pageSize }: PublishJobItemsDto) {
     await this.requireOwnedJob(access, id);
     const filter = new ListFilter({}, []);
@@ -943,6 +983,7 @@ export class PlanService {
       'job_items', 'updated_at DESC', { page, pageSize });
   }
 
+  // 读取作业所属计划并执行计划与作业的范围检查。
   private async requireOwnedJob(access: OrganizationAccess, id: string) {
     const job = await this.findJob(access, id);
     const plan = await this.loadPlan(access, job.planId);
@@ -951,6 +992,7 @@ export class PlanService {
     return { job, plan };
   }
 
+  // 读取最新执行轮次、进度及允许的重试操作。
   async job(access: OrganizationAccess, id: string) {
     const { job, plan } = await this.requireOwnedJob(access, id);
     let mayRetry = false;
@@ -972,11 +1014,13 @@ export class PlanService {
     return { ...job, retryable: mayRetry, allowedCommands: mayRetry ? ['RETRY'] : [] };
   }
 
+  // 根据失败原因、计划状态、修订和截止时间计算重试资格。
   private canRetryJob(job: JobRecord, plan: Pick<Plan, 'status' | 'revision' | 'dueAt'>, now: Date) {
     return plan.status === 'PUBLISH_FAILED' && this.isRecoverable(job) && job.attempt < 4294967295 && plan.revision <= 4294967293
       && Boolean(process.env.ELTD_REDIS_URL?.trim() && plan.dueAt && plan.dueAt > now);
   }
 
+  // 根据培训模式取得重试涉及的业务权限范围。
   private async retryScope(access: OrganizationAccess, mode: PlanMode) {
     try {
       return await access.departments(mode === 'QUICK' ? directPublishPermission : publishPermission);
@@ -1024,6 +1068,7 @@ export class PlanService {
     return createHash('sha256').update(JSON.stringify(value)).digest();
   }
 
+  // 按账号、业务命令和资源查找已有回执，同时校验请求内容是否一致。
   private async idempotency(access: OrganizationAccess, command: string, id: string, key: string, payload: Buffer) {
     validate(typeof key === 'string' && /^[!-~]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
     const [row]: { payloadHash: Buffer; responseRef: string }[] = await access.tx.query(`SELECT payload_hash AS payloadHash,response_ref AS responseRef
@@ -1033,6 +1078,7 @@ export class PlanService {
     return row?.responseRef;
   }
 
+  // 在业务写事务内保存幂等记录，关联原作业 ID。
   private recordIdempotency(access: OrganizationAccess, command: string, resourceId: string, key: string, payload: Buffer, jobId: string) {
     return access.tx.query(`INSERT INTO idempotency_records
       (id,actor_id,command,resource_key,idempotency_key,payload_hash,response_ref,created_at) VALUES (?,?,?,?,?,?,?,UTC_TIMESTAMP(3))`,
@@ -1054,6 +1100,7 @@ export class PlanService {
     return job.status === 'FAILED' && ['TRANSIENT_DEPENDENCY_FAILURE','DISPATCH_EXHAUSTED'].includes(job.failureReason ?? '');
   }
 
+  // 统一检查下发及重试的培训截止条件。
   private requirePublishDeadline(plan: Plan, now: Date, jobId?: string) {
     if (plan.dueAt && now >= plan.dueAt) {
       const error = apiError(409, 'PUBLISH_DEADLINE_EXCEEDED', '培训已到截止时间，不能下发或重试');
@@ -1061,6 +1108,7 @@ export class PlanService {
     }
   }
 
+  // 从快速培训选定的课程版本生成计划私有的阅读任务定义。
   private async privateDefinition(access: OrganizationAccess, plan: Plan, courseIds: string[]) {
     const rows: { id: string; title: string }[] = await access.tx.query(`SELECT cv.id,cv.title FROM course_versions cv
       JOIN courses c ON c.id = cv.course_id WHERE cv.id IN (?) AND ${availableCourseVersion} ORDER BY cv.id FOR UPDATE`, [courseIds]);
@@ -1081,6 +1129,7 @@ export class PlanService {
     return rosterFilter(selection.filter, scope, selection.excludedIds);
   }
 
+  // 按当前组织和权限解析选择条件，生成待冻结成员信息。
   private async currentMembers(access: OrganizationAccess, plan: Plan, selection: PlanSelection) {
     const scope = await access.sharedDepartments(manage, 'employee:read');
     const members = await this.loadCurrentMembers(access, plan, selection);
@@ -1114,11 +1163,13 @@ export class PlanService {
     return members;
   }
 
+  // 对决定名单及快照一致性的字段生成摘要。
   private memberDigest(members: FrozenMember[]) {
     // 岗位名称只在冻结时保存，不改变既有预览的人员和岗位 ID 摘要。
     return this.digest(members.map(({ positionName: _positionName, ...member }) => member));
   }
 
+  // 校验指定角色账号的当前权限仍覆盖冻结成员。
   private async requireAssignee(access: OrganizationAccess, userId: string, permission: string, members: FrozenMember[]) {
     const [user] = await access.tx.query(`SELECT u.id FROM users u WHERE u.id = ? AND ${usableAccount}`, [userId]);
     validate(user, '审批人或导师账号已不可用');
@@ -1131,6 +1182,7 @@ export class PlanService {
     return clock.now;
   }
 
+  // 要求调用时仍处于培训截止之前。
   private requireBeforeDue(plan: Plan, now: Date) {
     if (!plan.dueAt || plan.dueAt <= now) throw apiError(409, 'REVIEW_WINDOW_CLOSED', '已达到培训截止时间，无法提交或审批');
   }
@@ -1140,6 +1192,7 @@ export class PlanService {
     return plan.revision + 1;
   }
 
+  // 保存审批动作、版本和操作轨迹，供审批历史查询。
   private async recordApproval(access: OrganizationAccess, plan: Plan, revision: number, action: ApprovalAction,
     reason: string | null, requestId?: string) {
     const eventId = randomUUID();
@@ -1166,6 +1219,7 @@ export class PlanService {
     return plan;
   }
 
+  // 取得当前负责人有权处理的计划并核对数据范围。
   private async ownedPlan(access: OrganizationAccess, id: string, scope: Scope): Promise<Plan> {
     const plan = await this.loadPlan(access, id);
     if (plan.ownerId !== access.actorId) notFound();
@@ -1174,6 +1228,7 @@ export class PlanService {
     return plan;
   }
 
+  // 根据计划是否已冻结使用适合当前状态的范围校验。
   private async requirePlanScope(access: OrganizationAccess, plan: Plan, scope: Scope) {
     if (!usesDraftScope(plan)) {
       await this.requireFrozenScope(access, plan.id, scope);
@@ -1194,6 +1249,7 @@ export class PlanService {
     return rows.map(({ deptId }) => deptId);
   }
 
+  // 验证冻结计划的成员部门均被当前授权覆盖。
   private async requireFrozenScope(access: OrganizationAccess, id: string, scope: Scope) {
     const rows: { deptId: string }[] = await access.tx.query(`SELECT e.dept_id AS deptId FROM plan_members m
       JOIN employees e ON e.id = m.employee_id WHERE m.plan_id = ?`, [id]);
@@ -1201,6 +1257,7 @@ export class PlanService {
     return rows.length;
   }
 
+  // 检查当前账号是否有资格查看指定计划的审批内容。
   private async requireApprovalRead(access: OrganizationAccess, plan: Plan) {
     if (usesDraftScope(plan) || plan.approverId !== access.actorId) {
       notFound();
@@ -1209,6 +1266,7 @@ export class PlanService {
     if (!await this.requireFrozenScope(access, plan.id, scope)) notFound();
   }
 
+  // 计算当前审批账号对指定计划的可读性。
   private async mayApproveRead(access: OrganizationAccess, plan: Plan) {
     try {
       await this.requireApprovalRead(access, plan);
@@ -1219,6 +1277,7 @@ export class PlanService {
     }
   }
 
+  // 检查显式成员 ID 的部门覆盖范围。
   private async requireSelectionScope(access: OrganizationAccess, ids: string[], scope: Scope) {
     const rows: { deptId: string }[] = await access.tx.query('SELECT dept_id AS deptId FROM employees WHERE id IN (?)', [ids]);
     if (rows.length !== ids.length || (scope && rows.some(({ deptId }) => !scope.has(deptId)))) forbidden();
@@ -1234,15 +1293,18 @@ export class PlanService {
     if (candidateScope && ![...scope].some((deptId) => candidateScope.has(deptId))) forbidden();
   }
 
+  // 比较请求修订与数据库修订，拒绝基于旧状态的写入。
   private checkRevision(plan: Plan, revision: number) {
     if (plan.revision !== revision) throw apiError(409, 'VERSION_CONFLICT', '计划草稿已更新，请重新加载', 40901);
   }
 
+  // 根据计划状态给负责人返回可显示的操作。
   private ownerCommands(plan: Plan) {
     if (plan.status === 'DRAFT') return plan.mode === 'PHASED' ? ['EDIT', 'SUBMIT'] : ['EDIT'];
     return ['PENDING', 'APPROVED'].includes(plan.status) ? ['WITHDRAW'] : [];
   }
 
+  // 根据审批人身份、状态和时间计算允许的审批操作。
   private approvalCommands(access: OrganizationAccess, plan: Plan, now: Date) {
     return plan.status === 'PENDING' && plan.revision < 4294967295 && plan.dueAt && plan.dueAt > now && plan.approverId === access.actorId
       && plan.ownerId !== access.actorId ? ['APPROVE', 'REJECT'] : [];
@@ -1252,6 +1314,7 @@ export class PlanService {
     return { id, name, mode, status, revision, ownerId, startAt, dueAt, reviewUntil, allowedCommands };
   }
 
+  // 按当前调用者的范围计算可返回的成员数量。
   private async visibleMemberCount(access: OrganizationAccess, plan: Plan) {
     if (plan.status === 'DRAFT') return 0;
     if (plan.cancelledFromStatus !== 'DRAFT') return this.requireFrozenScope(access, plan.id, null);
@@ -1264,6 +1327,7 @@ export class PlanService {
     }
   }
 
+  // 组装草稿、审批、冻结定义和发布进度，限制返回字段与操作入口。
   private async detail(access: OrganizationAccess, plan: Plan, owner: boolean, approver: boolean) {
     const { name, revision, startAt, dueAt, createdBy, templateVersionId, approverId, mentorId, activatedAt, closedAt } = plan;
     const base = { name, revision, startAt, dueAt, selection: plan.config.selection };

@@ -1,3 +1,4 @@
+// 部署维护者操作下发作业的受控 CLI。根据数据库状态、作业轮次、操作者及队列停机条件执行检查和恢复。
 import 'reflect-metadata';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'node:crypto';
@@ -13,6 +14,7 @@ class Refusal extends Error {
   constructor(readonly reason: string, readonly code: number = 2) { super(reason); }
 }
 
+// 等待 Redis 队列在有限时间内就绪。
 async function waitForQueue(queue: Queue<Dispatch>) {
   let timeout: NodeJS.Timeout | undefined;
   try {
@@ -23,6 +25,7 @@ async function waitForQueue(queue: Queue<Dispatch>) {
   }
 }
 
+// 读取计划和下发作业的状态快照，必要时按同一锁顺序获取写锁。
 async function readState(tx: EntityManager, id: string, lock = false): Promise<State> {
   const [peek] = await tx.query("SELECT plan_id AS planId FROM async_jobs WHERE id = ? AND type = 'PLAN_PUBLISH'", [id]);
   if (!peek) throw new Refusal('JOB_NOT_FOUND');
@@ -35,6 +38,7 @@ async function readState(tx: EntityManager, id: string, lock = false): Promise<S
   return { ...plan, ...job };
 }
 
+// 确认队列已暂停且目标作业不在活跃处理期间。
 async function requireIdle(queue: Queue<Dispatch>, state: State) {
   try {
     if (!await queue.isPaused()) throw new Refusal('QUEUE_MUST_BE_PAUSED');
@@ -48,6 +52,7 @@ async function requireIdle(queue: Queue<Dispatch>, state: State) {
   }
 }
 
+// 核对受控运维命令使用的系统管理员账号。
 async function requireOperator(tx: EntityManager, actorId: string) {
   const [actor] = await tx.query(`SELECT u.id FROM users u JOIN user_roles ur ON ur.user_id = u.id
     JOIN roles r ON r.id = ur.role_id AND r.code = 'admin' AND r.status = 'ACTIVE'
@@ -55,6 +60,7 @@ async function requireOperator(tx: EntityManager, actorId: string) {
   if (!actor) throw new Refusal('OPERATOR_NOT_AUTHORIZED', 3);
 }
 
+// 解析受控操作、核验前置条件，并区分检查与实际写入。
 async function run() {
   loadEltdEnv();
   const { values, positionals } = parseArgs({ allowPositionals: true, options: {
