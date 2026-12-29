@@ -1,3 +1,4 @@
+// 集中计算培训汇总与成员明细，同时为导出复用同一批成员选取条件和统计时点。
 import { Injectable } from '@nestjs/common';
 import { archivedProgress } from '../learning/archived-progress';
 import { OrganizationAccess } from '../organization/organization-access';
@@ -14,18 +15,21 @@ type MemberRow = MemberCounts & { id: string; planId: string; planName: string; 
 const memberFields = `id,planId,planName,planStatus,employeeId,employeeName,deptSnapshotId,deptSnapshotName,
   completedCount,totalCount,evidenceSummary,dueAt,reviewUntil,memberState`;
 
+// 统一转换统计明细的成员、进度和结果字段。
 function memberView({ completedCount, totalCount, evidenceSummary, ...item }: MemberRow) {
   return { ...item, ...(archivedProgress(evidenceSummary) ?? {
     completedCount: completedCount === null ? null : Number(completedCount), totalCount: totalCount === null ? null : Number(totalCount),
   }) };
 }
 
+// 把聚合查询的计数换成 API 指标，并处理零分母。
 function metrics(counts: Counts) {
   return { ...counts, completionRate: counts.memberCount ? counts.graduatedCount / counts.memberCount : null };
 }
 
 @Injectable()
 export class AnalyticsService {
+  // 按当前权限范围统计总体及分部门结果。
   async summary(access: OrganizationAccess, query: AnalyticsFilterDto) {
     const scope = await access.departments(permission);
     const asOf = await this.now(access);
@@ -50,6 +54,7 @@ export class AnalyticsService {
     return { asOf, overall: metrics(overall), rows };
   }
 
+  // 按统计时间和指标筛选分页返回成员明细。
   async members(access: OrganizationAccess, { page = 1, pageSize = 20, metric = 'ALL', ...query }: AnalyticsMembersDto) {
     const scope = await access.departments(permission);
     const asOf = await this.now(access);
@@ -62,6 +67,7 @@ export class AnalyticsService {
     return { asOf, items: (items as MemberRow[]).map(memberView), total: Number(total), page, pageSize };
   }
 
+  // 检查统计所选成员中是否存在超出允许导出范围的人员。
   async exportHasOutsideScope(access: OrganizationAccess, filter: ResultExportFilterDto, asOf: Date,
     scope: Set<string> | null, permitted: Set<string> | null) {
     if (permitted === null || scope !== null && [...scope].every((id) => permitted.has(id))) return false;
@@ -71,6 +77,7 @@ export class AnalyticsService {
     return Boolean(outside);
   }
 
+  // 按稳定顺序读取一批用于导出的成员数据。
   async exportRows(access: OrganizationAccess, filter: ResultExportFilterDto, scope: Set<string> | null, asOf: Date, after: string | null) {
     const { from, args } = this.selected(filter, scope, asOf);
     const rows: MemberRow[] = await access.tx.query(`SELECT ${memberFields} ${from}${after ? ' AND id>?' : ''} ORDER BY id LIMIT 500`,
@@ -78,6 +85,7 @@ export class AnalyticsService {
     return rows.map(memberView);
   }
 
+  // 在统一统计成员范围内应用计划、部门和指标过滤。
   private selected({ metric = 'ALL', ...query }: ResultExportFilterDto, scope: Set<string> | null, asOf: Date) {
     const population = this.population(query, scope, asOf);
     const predicate = metric === 'ALL' ? '1=1' : metric === 'OVERDUE' ? `memberState IN ${overdueStates}` : 'memberState=?';
@@ -85,6 +93,7 @@ export class AnalyticsService {
       args: metric === 'ALL' || metric === 'OVERDUE' ? population.args : [...population.args, metric] };
   }
 
+  // 按当前统计范围搜索可用计划选项。
   async planOptions(access: OrganizationAccess, { page = 1, pageSize = 20, keyword }: AnalyticsPlansDto) {
     const scope = await access.departments(permission);
     const scoped = this.scopeClause(scope);
@@ -98,6 +107,7 @@ export class AnalyticsService {
     return { items, total: Number(total), page, pageSize };
   }
 
+  // 从计划成员、学习实例和归档结果构造共同统计样本。
   private population({ planId, deptId }: AnalyticsFilterDto, scope: Set<string> | null, asOf: Date) {
     const scoped = this.scopeClause(scope);
     // 归属用于权限，部门快照用于报表分组。同一套事实供汇总、筛选和后续导出复用。
@@ -116,11 +126,13 @@ export class AnalyticsService {
     };
   }
 
+  // 将部门范围转换为查询条件和参数。
   private scopeClause(scope: Set<string> | null) {
     if (scope === null) return { sql: '', args: [] };
     return { sql: scope.size ? ' AND e.dept_id IN (?)' : ' AND 1=0', args: scope.size ? [[...scope]] : [] };
   }
 
+  // 取数据库时间作为本次统计和到期判断的基准。
   private async now(access: OrganizationAccess): Promise<Date> {
     return (await access.tx.query('SELECT UTC_TIMESTAMP(3) AS now'))[0].now;
   }

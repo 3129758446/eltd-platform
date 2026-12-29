@@ -1,3 +1,4 @@
+// 处理统计结果生成、文件登记和过期清理。生成及登记均按作业轮次和实时授权校验。
 import { HttpException, Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { mkdir, open, rename, stat, unlink } from 'node:fs/promises';
@@ -20,6 +21,7 @@ const header = ['培训计划', '员工姓名', '冻结部门', '已完成任务
 const labels: Record<string, string> = { GRADUATED: '已结业', IN_PROGRESS: '进行中', NOT_RECORDED: '暂无结果',
   OVERDUE_REVIEW_OPEN: '逾期 · 审核窗口开放', OVERDUE_AWAITING_ARCHIVE: '逾期 · 待归档', NOT_GRADUATED: '已归档未结业' };
 
+// 将字段编码为 CSV，处理表格可能将内容解析为公式的情况。
 function csvLine(values: (string | number | null)[]) {
   return values.map((value) => {
     let cell = String(value ?? '');
@@ -41,6 +43,7 @@ export class ResultExportWorker implements OnModuleInit, OnModuleDestroy {
     this.queue = new DurableFileQueue(database, 'RESULT_EXPORT', exportQueueName, (ref) => this.generate(ref));
   }
 
+  // 启动结果导出队列及过期文件清理轮询。
   onModuleInit() {
     if (!this.queue.start()) return;
     const clean = () => {
@@ -52,6 +55,7 @@ export class ResultExportWorker implements OnModuleInit, OnModuleDestroy {
     this.interval.unref();
   }
 
+  // 停止清理轮询，并等待作业队列和清理任务结束。
   async onModuleDestroy() {
     if (this.interval) clearInterval(this.interval);
     await Promise.all([this.queue.stop(), this.cleaning]);
@@ -146,6 +150,7 @@ export class ResultExportWorker implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  // 清理已过期的结果文件和符合条件的孤立对象。
   private async cleanup() {
     const db = await this.database.initialize();
     const directory = await eltdFileDirectory(this.database, 'result-exports');

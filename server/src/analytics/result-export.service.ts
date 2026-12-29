@@ -1,3 +1,4 @@
+// 接收导出命令、管理导出作业可见性与重试资格，并在下载时按实际成员清单重新核对权限。
 import { Injectable } from '@nestjs/common';
 import { createHash, randomUUID } from 'node:crypto';
 import { apiError } from '../auth/auth.errors';
@@ -24,6 +25,7 @@ const intersect = (left: Scope, right: Scope): Scope => left === null ? right : 
 export class ResultExportService {
   constructor(private readonly analytics: AnalyticsService) {}
 
+  // 校验幂等键与统计结果覆盖范围，持久化导出筛选和读取范围后返回回执。
   async submit(access: OrganizationAccess, dto: ResultExportFilterDto, key: string | undefined, requestId: string) {
     validate(typeof key === 'string' && /^[A-Za-z0-9._:-]{1,128}$/.test(key), '请提供有效的 Idempotency-Key');
     const { read, allowed } = await this.exportScope(access);
@@ -52,6 +54,7 @@ export class ResultExportService {
     return { jobId: job.id, status: job.status, attempt: job.attempt };
   }
 
+  // 分页查询自己或按系统管理权限可见的导出作业。
   async list(access: OrganizationAccess, { page = 1, pageSize = 20 }: PageDto) {
     const allowed = await this.jobScope(access);
     const visibility = await this.visibility(access, allowed);
@@ -64,6 +67,7 @@ export class ResultExportService {
     return { items: (rows as ExportJob[]).map((job) => this.view(job, access.actorId)), total: Number(total), page, pageSize };
   }
 
+  // 重新检查有效范围，再返回作业状态和允许访问的文件引用。
   async detail(access: OrganizationAccess, id: string) {
     const allowed = await this.jobScope(access);
     const job = await this.get(access, id);
@@ -74,6 +78,7 @@ export class ResultExportService {
     return { ...this.view(job, access.actorId), resultFileId: fileId, fileName: fileId ? job.fileName : null };
   }
 
+  // 仅允许申请人按原筛选和预期轮次恢复可重试的失败作业。
   async retry(access: OrganizationAccess, id: string, expectedAttempt: number, requestId: string) {
     const { allowed } = await this.exportScope(access);
     const job = await this.get(access, id, true);
@@ -87,6 +92,7 @@ export class ResultExportService {
     return this.receipt({ ...job, status: 'RETRY_PENDING', attempt: job.attempt + 1 });
   }
 
+  // 核对导出已成功、文件有效和导出成员仍在调用者权限内。
   async requireDownload(access: OrganizationAccess, fileId: string) {
     const allowed = await this.jobScope(access);
     const [job]: ExportJob[] = await access.tx.query(`SELECT ${jobFields} FROM ${jobs}
@@ -97,26 +103,31 @@ export class ResultExportService {
     if (!await this.manifestCovered(access, job.id, allowed)) forbidden();
   }
 
+  // 计算统计读取和导出权限的有效部门交集。
   async exportScope(access: OrganizationAccess) {
     const [read, write] = await Promise.all([access.departments('analytics:read'), access.departments('analytics:export')]);
     return { read, allowed: intersect(read, write) };
   }
 
+  // 在生成文件时复查申请账号是否有效及其最新导出范围。
   async workerScope(access: OrganizationAccess) {
     const [user] = await access.tx.query(`SELECT 1 FROM users u WHERE u.id=? AND ${usableAccount}`, [access.actorId]);
     if (!user) forbidden();
     return (await this.exportScope(access)).allowed;
   }
 
+  // 在统计导出范围上再叠加作业读取权限。
   private async jobScope(access: OrganizationAccess) {
     const [{ allowed }, jobs] = await Promise.all([this.exportScope(access), access.departments(jobReadPermission)]);
     return intersect(allowed, jobs);
   }
 
+  // 还原申请时保存的统计读取范围上限。
   readDepartmentCap(input: ExportInput): Scope {
     return input.readDepartments === null ? null : new Set(input.readDepartments);
   }
 
+  // 逐项核对筛选结果，避免导出操作超出已允许的范围。
   async requireCoverage(access: OrganizationAccess, filter: ResultExportFilterDto, read: Scope, allowed: Scope, asOf?: Date) {
     const now = asOf ?? (await access.tx.query('SELECT UTC_TIMESTAMP(3) AS now'))[0].now;
     if (await this.analytics.exportHasOutsideScope(access, filter, now, read, allowed)) forbidden();
@@ -129,6 +140,7 @@ export class ResultExportService {
     return job;
   }
 
+  // 按失败类别及轮次上限判断作业是否可重试。
   private retryable(job: ExportJob) {
     return job.status === 'FAILED' && recoverable.includes(job.failureReason ?? '') && job.attempt < 4294967295;
   }
@@ -139,6 +151,7 @@ export class ResultExportService {
       retryable: job.requesterId === actorId && this.retryable(job) };
   }
 
+  // 构造申请人及授权管理员的列表与详情访问规则。
   private async visibility(access: OrganizationAccess, allowed: Scope) {
     const ownFilter = { sql: 'j.requester_id=? AND ' + this.completedInScope(allowed), args: [access.actorId, ...(allowed?.size ? [[...allowed]] : [])] };
     if (allowed?.size === 0) return { sql: 'FALSE', args: [] };
@@ -151,6 +164,7 @@ export class ResultExportService {
       args: [...ownFilter.args, [...others]] };
   }
 
+  // 依据已落库的成员清单和实时归属，约束成功作业的可见范围。
   private completedInScope(scope: Scope) {
     if (scope === null) return 'TRUE';
     return `(j.status<>'SUCCEEDED' OR (
@@ -165,6 +179,7 @@ export class ResultExportService {
     if (!found) notFound();
   }
 
+  // 验证导出文件实际包含的人员均处于当前授权范围。
   private async manifestCovered(access: OrganizationAccess, jobId: string, scope: Scope) {
     if (scope === null) return true;
     if (!scope.size) return false;
