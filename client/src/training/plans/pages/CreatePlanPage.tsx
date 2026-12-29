@@ -1,10 +1,10 @@
 // 收集计划名称和模式，创建草稿后进入详情。
 import { Button, Card, Form, Input, Select, Space } from 'antd';
 import { useNavigate } from 'react-router-dom';
-import { useCreatePlanMutation } from '../../../api/plans';
-import type { PlanMode } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { PlanError } from '../components/PlanError';
+import { useCreatePlanMutation } from '@/api/plans';
+import type { PlanMode } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { root, modes } from '../model/plan-display';
 
 export default function CreatePlan() {
@@ -13,7 +13,7 @@ export default function CreatePlan() {
   return <Space orientation="vertical">
     <BackButton to={root} label="返回培训计划" />
     <Card title="新建培训计划">
-      <PlanError error={result.error} />
+      <QueryError error={result.error} />
       <Form<{ name: string; mode: PlanMode }> layout="vertical" initialValues={{ mode: 'PHASED' }} disabled={result.isLoading}
         onFinish={async (values) => {
           const response = await create(values);

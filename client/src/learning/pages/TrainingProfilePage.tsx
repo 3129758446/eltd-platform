@@ -2,13 +2,12 @@
 import { Button, Drawer, Pagination, Space, Table, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { Navigate, useParams } from 'react-router-dom';
-import { useTrainingProfileQuery } from '../../api/profile';
-import { BackButton } from '../../app/BackButton';
-import { QueryError } from '../../components/QueryError';
+import { profileQueryOptions, useTrainingProfileQuery } from '@/api/profile';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { Evidence } from '../components/ProfileTaskEvidence';
-import { timeLabel } from '../../utils/date-time';
+import { timeLabel } from '@/utils/date-time';
 import { statusLabel } from '../model/learning-state';
-import { refreshOnOpen, dateLabel } from '../model/profile-display';
 
 const employeeList = '/admin/organization?tab=employees';
 
@@ -16,7 +15,7 @@ const employeeList = '/admin/organization?tab=employees';
 function Profile({ employeeId }: { employeeId?: string }) {
   const [page, setPage] = useState(1);
   const [planId, setPlanId] = useState<string>();
-  const query = useTrainingProfileQuery({ employeeId, page }, refreshOnOpen);
+  const query = useTrainingProfileQuery({ employeeId, page }, profileQueryOptions);
   // 请求正在复验权限时先隐藏旧档案和证据，避免先闪现历史数据再提示 403。
   const data = query.error || query.isFetching ? undefined : query.currentData;
   const selected = data?.items.find(({ plan }) => plan.id === planId);
@@ -39,7 +38,7 @@ function Profile({ employeeId }: { employeeId?: string }) {
         { title: '状态', render: (_, { plan }) => <Tag>{statusLabel[plan.outcome ?? plan.status]}</Tag> },
         { title: '进度', render: (_, { plan }) => `${plan.completedCount} / ${plan.totalCount}` },
         { title: '培训截止', render: (_, { plan }) => timeLabel(plan.dueAt) },
-        { title: '结果记录时间', render: (_, row) => dateLabel(row.recordedAt) },
+        { title: '结果记录时间', render: (_, row) => timeLabel(row.recordedAt) },
         { title: '已完成培训', render: (_, row) => row.completedTags.length ?
           <Space wrap>{row.completedTags.map((tag) => <Tag key={tag}>{tag}</Tag>)}</Space> : '—' },
         { title: '证据', render: (_, { plan }) => <Button type="link" onClick={() => setPlanId(plan.id)}>查看任务证据</Button> },

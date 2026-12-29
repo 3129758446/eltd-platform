@@ -1,7 +1,7 @@
 // 按入口权限分流培训计划子页面并按需加载。
 import { Alert } from 'antd';
 import { lazy } from 'react';
-import { useGetCurrentUserQuery } from '../../api';
+import { useGetCurrentUserQuery } from '@/api';
 
 const PlanList = lazy(() => import('./pages/PlanListPage'));
 const CreatePlan = lazy(() => import('./pages/CreatePlanPage'));

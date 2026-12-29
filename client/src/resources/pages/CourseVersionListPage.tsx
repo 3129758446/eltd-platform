@@ -7,10 +7,10 @@ import {
   useCourseQuery,
   useCourseVersionsQuery,
   useCreateCourseVersionMutation,
-} from '../../api/resources';
-import type { VersionSummary } from '../../api/resources';
-import { BackButton } from '../../app/BackButton';
-import { QueryError } from '../../components/QueryError';
+} from '@/api/resources';
+import type { VersionSummary } from '@/api/resources';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { coursesPath, versionPath, statusLabels } from '../model/course-version-display';
 
 export default function CourseVersionList({ editable }: { editable: boolean }) {

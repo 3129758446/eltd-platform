@@ -2,9 +2,9 @@
 import { Button, Input, Pagination, Select, Space, Table } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { usePlansQuery } from '../../../api/plans';
-import type { PlanMode } from '../../../api/plans';
-import { PlanError } from '../components/PlanError';
+import { usePlansQuery } from '@/api/plans';
+import type { PlanMode } from '@/api/plans';
+import { QueryError } from '@/components/QueryError';
 import { root, modes, statuses } from '../model/plan-display';
 
 export default function PlanList({ canApprove, canTransfer, canDirectPublish }: {
@@ -24,7 +24,7 @@ export default function PlanList({ canApprove, canTransfer, canDirectPublish }: 
       {canApprove && <Link to={root + '/approvals'}>计划审批</Link>}
       {canTransfer && <Link to={root + '/transfers'}>待接管计划</Link>}
     </Space>
-    <PlanError error={result.error} />
+    <QueryError error={result.error} />
     <Table rowKey="id" dataSource={result.error ? [] : result.currentData?.items} loading={result.isFetching} pagination={false}
       locale={!keyword && !mode && !result.error && !result.isFetching && result.currentData?.total === 0
         ? { emptyText: <Link to={root + '/new'}>还没有培训计划，创建第一条计划</Link> } : undefined}

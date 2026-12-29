@@ -1,10 +1,10 @@
 // 查询并分页展示授权范围内的审计记录。
 import { Input, Space, Table } from 'antd';
 import { useState } from 'react';
-import { useAuditLogsQuery } from '../../api/organization';
-import type { AuditEvent } from '../../api/organization';
-import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../utils/date-time';
+import { useAuditLogsQuery } from '@/api/organization';
+import type { AuditEvent } from '@/api/organization';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 
 export function AuditLogTab() {
   const [query, setQuery] = useState<{ page: number; pageSize: number; action?: string }>({ page: 1, pageSize: 20 });

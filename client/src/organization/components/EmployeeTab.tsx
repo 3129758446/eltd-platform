@@ -2,12 +2,12 @@
 import { Input, Space, Table, Button, Form, Select, Popconfirm, Tag } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useDepartmentTreeQuery, useDeleteEmployeeMutation, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation } from '../../api/organization';
-import type { Employee, EmployeeQuery, EmployeeRow } from '../../api/organization';
-import { FormEditor } from '../../components/FormEditor';
-import { ListFilters } from '../../components/ListFilters';
-import { QueryError } from '../../components/QueryError';
-import { confirmDeactivation, statusLabel, statusOptions } from '../../utils/active-status';
+import { useDepartmentTreeQuery, useDeleteEmployeeMutation, useEmployeesQuery, usePositionOptionsQuery, useSaveEmployeeMutation } from '@/api/organization';
+import type { Employee, EmployeeQuery, EmployeeRow } from '@/api/organization';
+import { FormEditor } from '@/components/FormEditor';
+import { ListFilters } from '@/components/ListFilters';
+import { QueryError } from '@/components/QueryError';
+import { confirmDeactivation, statusLabel, statusOptions } from '@/utils/active-status';
 import { departmentOptions } from '../model/department-options';
 import { RoleGrantsDialog } from './RoleGrantsDialog';
 

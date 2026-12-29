@@ -1,7 +1,7 @@
 import { AppstoreOutlined, ArrowRightOutlined, BookOutlined, CheckCircleOutlined, LockOutlined, UserOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Typography } from 'antd';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { useLoginMutation } from '../api';
+import { useLoginMutation } from '@/api';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
 
 export function Login() {

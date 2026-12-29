@@ -2,15 +2,15 @@
 import { PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select, Space, Table, message } from 'antd';
 import { useState } from 'react';
-import { useGetCurrentUserQuery } from '../../api';
-import type { ListQuery, Status } from '../../api/organization';
-import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '../../api/resources';
-import type { CourseCategory } from '../../api/resources';
-import { FormEditor } from '../../components/FormEditor';
-import { ListFilters } from '../../components/ListFilters';
-import { QueryError } from '../../components/QueryError';
-import { StatusTag } from '../../components/StatusTag';
-import { confirmDeactivation, statusOptions } from '../../utils/active-status';
+import { useGetCurrentUserQuery } from '@/api';
+import type { ListQuery, Status } from '@/api/types';
+import { useCourseCategoriesQuery, useSaveCourseCategoryMutation } from '@/api/resources';
+import type { CourseCategory } from '@/api/resources';
+import { FormEditor } from '@/components/FormEditor';
+import { ListFilters } from '@/components/ListFilters';
+import { QueryError } from '@/components/QueryError';
+import { StatusTag } from '@/components/StatusTag';
+import { confirmDeactivation, statusOptions } from '@/utils/active-status';
 
 function CategoryTable({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });

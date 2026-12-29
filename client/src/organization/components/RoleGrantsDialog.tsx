@@ -1,10 +1,10 @@
 // 编辑单个员工账号的角色和数据范围，按修订提交替换。
 import { Input, Space, Button, Form, Select, Card, Spin } from 'antd';
 import { useState } from 'react';
-import { useDepartmentTreeQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery } from '../../api/organization';
-import type { RoleGrants } from '../../api/organization';
-import { FormEditor } from '../../components/FormEditor';
-import { QueryError } from '../../components/QueryError';
+import { useDepartmentTreeQuery, useReplaceRoleGrantsMutation, useRoleGrantsQuery, useRolesQuery } from '@/api/organization';
+import type { RoleGrants } from '@/api/organization';
+import { FormEditor } from '@/components/FormEditor';
+import { QueryError } from '@/components/QueryError';
 import { departmentOptions } from '../model/department-options';
 
 const scopeOptions = [

@@ -1,7 +1,7 @@
 // 按账号权限组装组织人员标签，并处理档案返回的员工列表入口。
 import { Alert, Tabs } from 'antd';
 import { useSearchParams } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../api';
+import { useGetCurrentUserQuery } from '@/api';
 import { AuditLogTab } from '../components/AuditLogTab';
 import { DepartmentTab } from '../components/DepartmentTab';
 import { EmployeeTab } from '../components/EmployeeTab';

@@ -1,7 +1,7 @@
 // 管理模板编辑会话、规范化实体、撤销重做以及草稿校验。
 import { createAction, createEntityAdapter, createSelector, createSlice, current } from '@reduxjs/toolkit';
 import type { Draft, PayloadAction } from '@reduxjs/toolkit';
-import type { TaskDefinition, TemplateFields, TemplateStage, TemplateVersion } from '../../../api/templates';
+import type { TaskDefinition, TemplateFields, TemplateStage, TemplateVersion } from '@/api/templates';
 
 type Task = Omit<Extract<TaskDefinition, { type: 'READ' }>, 'sortOrder'> |
   Omit<Extract<TaskDefinition, { type: 'PRACTICE' }>, 'sortOrder'>;

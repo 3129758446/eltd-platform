@@ -2,12 +2,12 @@
 import { Alert, Button, Card, Pagination, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../api';
-import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '../../api/analytics';
-import type { AnalyticsMetric, DepartmentSummary } from '../../api/analytics';
-import { useCreateResultExportMutation } from '../../api/result-exports';
-import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../utils/date-time';
+import { useGetCurrentUserQuery } from '@/api';
+import { useAnalyticsMembersQuery, useAnalyticsPlanOptionsQuery, useTrainingAnalyticsQuery } from '@/api/analytics';
+import type { AnalyticsMetric, DepartmentSummary } from '@/api/analytics';
+import { useCreateResultExportMutation } from '@/api/result-exports';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 import { refreshStatistics, metricLabels, percent } from '../model/analytics-display';
 
 export default function TrainingAnalytics() {

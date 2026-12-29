@@ -2,7 +2,7 @@
 import { Alert } from 'antd';
 import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../api';
+import { useGetCurrentUserQuery } from '@/api';
 
 const TemplateList = lazy(() => import('./pages/TemplateListPage'));
 const History = lazy(() => import('./pages/TemplateHistoryPage'));

@@ -5,19 +5,19 @@ import { useBlocker } from 'react-router-dom';
 import {
   usePlanDefinitionOptionsQuery, usePreviewSelectionMutation, usePublishTrainingPlanMutation,
   useSavePlanDraftMutation, useSubmitPlanMutation,
-} from '../../../api/plans';
-import type { Draft, PlanDetail } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../utils/date-time';
-import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
-import { WorkspaceDraftContext } from '../../../app/workspace-draft';
+} from '@/api/plans';
+import type { Draft, PlanDetail } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { timeLabel } from '@/utils/date-time';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { WorkspaceDraftContext } from '@/app/workspace-draft';
 import { draftDate, formFields } from '../model/draft-form';
 import type { DraftFields } from '../model/draft-form';
 import { root } from '../model/plan-display';
 import { AssigneeSelect } from './AssigneeSelect';
 import { CancelPlan } from './CancelPlan';
 import { PlanEmployeePicker } from './PlanEmployeePicker';
-import { PlanError } from './PlanError';
+import { QueryError } from '@/components/QueryError';
 
 // 草稿保存、名单预览与提交使用同一计划修订。名单条件变更后必须重新预览。
 export function DraftEditor({ initial, reload, onTransition }: {
@@ -75,11 +75,11 @@ export function DraftEditor({ initial, reload, onTransition }: {
     <CancelPlan plan={plan} disabled={busy} dirty={dirty} onTransition={onTransition} onConflict={() => {
       if (!dirty) void reload().then(accept).catch(setLoadError);
     }} />
-    <PlanError error={saving.error ?? loadError} />
-    <PlanError error={previewState.error} />
-    <PlanError error={submitting.error} />
-    <PlanError error={publishing.error} />
-    <PlanError error={definitions.error} />
+    <QueryError error={saving.error ?? loadError} />
+    <QueryError error={previewState.error} />
+    <QueryError error={submitting.error} />
+    <QueryError error={publishing.error} />
+    <QueryError error={definitions.error} />
     <Form<DraftFields> form={form} layout="vertical" initialValues={formFields(plan.draft)} disabled={busy}
       onValuesChange={() => { markDirty(true); previewState.reset(); submitting.reset(); publishing.reset(); }} onFinish={saveDraft}>
       <Form.Item name="name" label="计划名称" rules={[{ required: true, whitespace: true }]}><Input maxLength={120} /></Form.Item>

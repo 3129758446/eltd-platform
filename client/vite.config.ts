@@ -1,3 +1,5 @@
+// 为前端开发与生产构建配置同一套路径别名。
+import { fileURLToPath, URL } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
 
@@ -6,6 +8,7 @@ const devHost = '127.0.0.1';
 const devPort = 5174;
 
 export default defineConfig({
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
   plugins: [
     react(),
     {

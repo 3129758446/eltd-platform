@@ -2,10 +2,10 @@
 import { Button, Space, Spin } from 'antd';
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useLazyTemplateVersionQuery } from '../../../api/templates';
-import type { TemplateVersion } from '../../../api/templates';
+import { useLazyTemplateVersionQuery } from '@/api/templates';
+import type { TemplateVersion } from '@/api/templates';
 import { TemplateEditor } from '../components/TemplateEditor';
-import { RequestError } from '../components/TemplateRequestError';
+import { QueryError } from '@/components/QueryError';
 import { root } from '../model/template-paths';
 
 // 读取返回 401、403 或 404 时停止渲染编辑器，以免继续展示旧内容。
@@ -23,11 +23,11 @@ function VersionDetails({ id, ownerId, edit, publish }: { id: string; ownerId: s
 
   const error = query.error;
   const inaccessible = error && 'status' in error && [401, 403, 404].includes(Number(error.status));
-  if (inaccessible) return <RequestError error={error} />;
+  if (inaccessible) return <QueryError error={error} />;
   if (initial) return <TemplateEditor initial={initial} ownerId={ownerId} edit={edit} publish={publish} historyPath={root + '/' + initial.templateId} />;
   if (!error || query.isFetching) return <Spin />;
   return <Space orientation="vertical">
-    <RequestError error={error} />
+    <QueryError error={error} />
     <Button onClick={() => { void reload().then(setInitial).catch(() => undefined); }}>重试</Button>
   </Space>;
 }

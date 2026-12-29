@@ -1,9 +1,9 @@
 // 负责模板下载、选择工作簿以及上传后提交同一个导入命令。
 import { Button, Space, Typography, Upload } from 'antd';
 import { useRef, useState } from 'react';
-import { useCreateEmployeeImportMutation, useDownloadEmployeeTemplateMutation,
-  useUploadEmployeeWorkbookMutation } from '../../api/employee-import';
-import { QueryError } from '../../components/QueryError';
+import { useCreateEmployeeImportMutation, useDownloadEmployeeTemplateMutation } from '@/api/employee-import';
+import { useUploadFileMutation } from '@/api/files';
+import { QueryError } from '@/components/QueryError';
 
 export function EmployeeImportUpload({ refreshing, refresh, listError, onCreated }: {
   refreshing: boolean; refresh: () => unknown; listError: unknown; onCreated: (id: string) => void;
@@ -13,7 +13,7 @@ export function EmployeeImportUpload({ refreshing, refresh, listError, onCreated
   const inFlight = useRef(false);
   const command = useRef<{ fileId: string; key: string }>(undefined);
   const [template, templateState] = useDownloadEmployeeTemplateMutation();
-  const [upload, uploadState] = useUploadEmployeeWorkbookMutation();
+  const [upload, uploadState] = useUploadFileMutation();
   const [submit, submitState] = useCreateEmployeeImportMutation();
   const start = async () => {
     // 使用同步锁阻止重复点击在状态重绘之前再次上传和提交。
@@ -22,7 +22,7 @@ export function EmployeeImportUpload({ refreshing, refresh, listError, onCreated
     setSubmitting(true);
     try {
       if (!command.current) {
-        const result = await upload(file);
+        const result = await upload({ file, purpose: 'EMPLOYEE_IMPORT' });
         if (!result.data) return;
         // 文件与幂等键一起保留，提交响应丢失时核对同一作业。
         command.current = { fileId: result.data.id, key: crypto.randomUUID() };

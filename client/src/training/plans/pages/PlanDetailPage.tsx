@@ -2,12 +2,12 @@
 import { Button, Space, Spin } from 'antd';
 import { useCallback, useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../../api';
-import { useLazyPlanQuery } from '../../../api/plans';
-import type { PlanDetail } from '../../../api/plans';
+import { useGetCurrentUserQuery } from '@/api';
+import { useLazyPlanQuery } from '@/api/plans';
+import type { PlanDetail } from '@/api/plans';
 import { FrozenPlan } from '../components/FrozenPlan';
 import { DraftEditor } from '../components/PlanDraftEditor';
-import { PlanError } from '../components/PlanError';
+import { QueryError } from '@/components/QueryError';
 
 function PlanDetails({ id }: { id: string }) {
   const [load, query] = useLazyPlanQuery();
@@ -24,10 +24,10 @@ function PlanDetails({ id }: { id: string }) {
     return () => { active = false; };
   }, [applyPlan, reload]);
   if (query.error && 'status' in query.error && [401, 403, 404].includes(Number(query.error.status))) {
-    return <PlanError error={query.error} />;
+    return <QueryError error={query.error} />;
   }
   if (!initial) return query.error ? <Space orientation="vertical">
-    <PlanError error={query.error} />
+    <QueryError error={query.error} />
     <Button loading={query.isFetching} onClick={() => { void reload().then(applyPlan).catch(() => undefined); }}>重试</Button>
   </Space> : <Spin />;
   return initial.draft ? <DraftEditor initial={{ ...initial, draft: initial.draft }} reload={reload}

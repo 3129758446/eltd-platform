@@ -2,12 +2,11 @@
 import { ArrowRightOutlined, AuditOutlined, ClockCircleOutlined, FileDoneOutlined, FolderOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Flex, Skeleton, Space, Typography } from 'antd';
 import { Link } from 'react-router-dom';
-import { useWorkbenchTodosQuery } from '../../api/workbench';
-import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../utils/date-time';
-import { PlanScopeFilters } from '../../training/plans/components/PlanScopeFilters';
-import { workbenchPolling } from '../model/workbench-scope';
-import type { WorkbenchFilters } from '../model/workbench-scope';
+import { useWorkbenchTodosQuery, workbenchPolling } from '@/api/workbench';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
+import { PlanScopeFilters } from '@/training/plans/components/PlanScopeFilters';
+import type { WorkbenchFilters } from '@/api/workbench';
 
 export function WorkbenchOverview({ filters, suffix, approve, review, manage, close }: {
   filters: WorkbenchFilters; suffix: string; approve: boolean; review: boolean; manage: boolean; close: boolean;

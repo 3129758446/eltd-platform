@@ -1,5 +1,5 @@
 // 定义角色表单的业务权限依赖与系统角色识别规则。
-import type { Role } from '../../api/organization';
+import type { Role } from '@/api/organization';
 
 const systemRoleCodes = new Set(['admin', 'eltd:training-hr', 'eltd:department-lead', 'eltd:mentor', 'eltd:employee']);
 

@@ -2,10 +2,10 @@
 import { Alert, Button, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation } from '../../../api/plans';
-import type { PlanDetail } from '../../../api/plans';
+import { usePlanOwnerOptionsQuery, useTransferPlanOwnerMutation } from '@/api/plans';
+import type { PlanDetail } from '@/api/plans';
 import { root } from '../model/plan-display';
-import { PlanError } from './PlanError';
+import { QueryError } from '@/components/QueryError';
 
 // 接管后的可见范围可能变化，提交结果后重新校验计划访问权限。
 export function TransferOwner({ plan, actorId, onTransition, reload }: {
@@ -38,7 +38,7 @@ export function TransferOwner({ plan, actorId, onTransition, reload }: {
         }
       }}>
       <Space orientation="vertical" style={{ width: '100%' }}>
-        <PlanError error={options.error ?? state.error} />
+        <QueryError error={options.error ?? state.error} />
         <Input.Search aria-label="搜索新负责人" placeholder="按姓名或账号搜索" maxLength={100}
           onSearch={(text) => { setKeyword(text.trim()); setPage(1); }} />
         {candidate && <Typography.Text>已选新负责人 {candidate.displayName}</Typography.Text>}

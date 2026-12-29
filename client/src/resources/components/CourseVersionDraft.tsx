@@ -2,10 +2,10 @@
 import { Alert, Button, Form, Input, Space, InputNumber, Modal, Popconfirm, Typography } from 'antd';
 import { useState, useContext, useEffect } from 'react';
 import { useBlocker } from 'react-router-dom';
-import { useChangeCoursePublicationMutation, useSaveCourseDraftMutation } from '../../api/resources';
-import type { CourseDraft, CourseVersion } from '../../api/resources';
-import { QueryError } from '../../components/QueryError';
-import { WorkspaceDraftContext } from '../../app/workspace-draft';
+import { useChangeCoursePublicationMutation, useSaveCourseDraftMutation } from '@/api/resources';
+import type { CourseDraft, CourseVersion } from '@/api/resources';
+import { QueryError } from '@/components/QueryError';
+import { WorkspaceDraftContext } from '@/app/workspace-draft';
 import { CourseAttachments } from './CourseAttachments';
 import { Markdown } from './CourseMarkdown';
 

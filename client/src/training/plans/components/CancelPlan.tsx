@@ -1,9 +1,9 @@
 // 确认取消培训计划，并按当前修订执行取消。
 import { Button, Input, Modal, Space, Typography } from 'antd';
 import { useState } from 'react';
-import { useCancelTrainingPlanMutation } from '../../../api/plans';
-import type { PlanDetail } from '../../../api/plans';
-import { PlanError } from './PlanError';
+import { useCancelTrainingPlanMutation } from '@/api/plans';
+import type { PlanDetail } from '@/api/plans';
+import { QueryError } from '@/components/QueryError';
 
 export function CancelPlan({ plan, disabled, dirty, onTransition, onConflict }: {
   plan: PlanDetail; disabled: boolean; dirty?: boolean; onTransition: (plan: PlanDetail) => void; onConflict: () => void;
@@ -28,7 +28,7 @@ export function CancelPlan({ plan, disabled, dirty, onTransition, onConflict }: 
         <Typography.Text>取消后无法重新开启。{dirty && '未保存的修改会被放弃。'}</Typography.Text>
         <Input.TextArea aria-label="取消原因" placeholder="填写取消原因" maxLength={500} value={reason}
           disabled={state.isLoading} onChange={(event) => setReason(event.target.value)} />
-        <PlanError error={state.error} />
+        <QueryError error={state.error} />
       </Space>
     </Modal>
   </>;

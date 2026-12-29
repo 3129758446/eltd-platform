@@ -1,5 +1,5 @@
 // 维护培训计划路径、模式、状态与操作文案。
-import type { PlanMode } from '../../../api/plans';
+import type { PlanMode } from '@/api/plans';
 
 export const root = '/admin/plans';
 

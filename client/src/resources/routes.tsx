@@ -2,7 +2,7 @@
 import { Alert } from 'antd';
 import { lazy } from 'react';
 import { Route, Routes } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../api';
+import { useGetCurrentUserQuery } from '@/api';
 
 const CourseList = lazy(() => import('./pages/CourseListPage'));
 const CourseVersionList = lazy(() => import('./pages/CourseVersionListPage'));

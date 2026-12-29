@@ -1,11 +1,11 @@
 // 装配 Redux Store、模板保存中间件与授权缓存监听。
 import { configureStore } from '@reduxjs/toolkit';
 import { setupListeners } from '@reduxjs/toolkit/query';
-import { eltdApi } from '../api';
-import { eltdSession } from '../api/session';
-import { templatesApi } from '../api/templates';
-import { createTemplateEditorSaving } from '../training/templates/model/template-editor-saving';
-import { templateEditorReducer } from '../training/templates/model/template-editor-state';
+import { eltdApi } from '@/api';
+import { eltdSession } from '@/api/session';
+import { templatesApi } from '@/api/templates';
+import { createTemplateEditorSaving } from '@/training/templates/model/template-editor-saving';
+import { templateEditorReducer } from '@/training/templates/model/template-editor-state';
 import { authorization } from './authorization-listener';
 
 // 保存前核对会话代次与草稿归属，防止切换账号后发送旧草稿。

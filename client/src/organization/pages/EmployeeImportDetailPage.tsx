@@ -1,11 +1,11 @@
 // 展示指定导入作业的当前轮次、进度、失败报告和重试入口。
 import { Button, Descriptions, Popconfirm, Space, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
-import { useEmployeeImportQuery, useRetryEmployeeImportMutation } from '../../api/employee-import';
-import { JobToolbar } from '../../components/JobToolbar';
-import { FileDownloadButton } from '../../components/FileDownloadButton';
-import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../utils/date-time';
+import { useEmployeeImportQuery, useRetryEmployeeImportMutation } from '@/api/employee-import';
+import { JobToolbar } from '@/components/JobToolbar';
+import { FileDownloadButton } from '@/components/FileDownloadButton';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 import { importFailureReasons, importJobPolling, importJobsPath, importJobStates } from '../model/employee-import-display';
 
 function ImportDetail({ id }: { id: string }) {
@@ -25,7 +25,7 @@ function ImportDetail({ id }: { id: string }) {
         { key: 'total', label: '总行数', children: job.expectedCount ?? '—' },
         { key: 'success', label: '成功', children: job.successCount },
         { key: 'failed', label: '失败', children: job.failedCount },
-        { key: 'finished', label: '完成时间', children: job.finishedAt ? timeLabel(job.finishedAt) : '—' },
+        { key: 'finished', label: '完成时间', children: timeLabel(job.finishedAt) },
       ]} />
       {job.failureReason && <Typography.Text type="danger">{importFailureReasons[job.failureReason] ?? '导入作业失败'}</Typography.Text>}
       {job.errorFileId && <FileDownloadButton file={{ id: job.errorFileId, originalName: '员工导入失败明细.xlsx' }} />}

@@ -1,5 +1,5 @@
 // 为培训统计定义指标名称、比例格式和读取周期。
-import type { AnalyticsMetric } from '../../api/analytics';
+import type { AnalyticsMetric } from '@/api/analytics';
 
 const refreshOnOpen = { refetchOnMountOrArgChange: true } as const;
 

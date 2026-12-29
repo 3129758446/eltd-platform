@@ -1,12 +1,13 @@
 // 展示岗位数量、状态和岗位维护表单。
 import { Input, Space, Table, Button, Form, Select } from 'antd';
 import { useState } from 'react';
-import { usePositionsQuery, useSavePositionMutation } from '../../api/organization';
-import type { ListQuery, Position, PositionRow } from '../../api/organization';
-import { FormEditor } from '../../components/FormEditor';
-import { ListFilters } from '../../components/ListFilters';
-import { QueryError } from '../../components/QueryError';
-import { confirmDeactivation, statusLabel, statusOptions } from '../../utils/active-status';
+import { usePositionsQuery, useSavePositionMutation } from '@/api/organization';
+import type { Position, PositionRow } from '@/api/organization';
+import type { ListQuery } from '@/api/types';
+import { FormEditor } from '@/components/FormEditor';
+import { ListFilters } from '@/components/ListFilters';
+import { QueryError } from '@/components/QueryError';
+import { confirmDeactivation, statusLabel, statusOptions } from '@/utils/active-status';
 
 export function PositionTab({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery>({ page: 1, pageSize: 20 });

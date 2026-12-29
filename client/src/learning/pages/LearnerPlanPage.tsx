@@ -1,11 +1,11 @@
 // 展示本人的计划详情、进度与学习任务。
 import { Card, Descriptions, List, Space, Spin, Tag, Typography } from 'antd';
 import { Link, useParams } from 'react-router-dom';
-import { useLearnerPlanQuery } from '../../api/learning';
-import { BackButton } from '../../app/BackButton';
-import { QueryError } from '../../components/QueryError';
+import { useLearnerPlanQuery } from '@/api/learning';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { ProgressValue } from '../components/LearningProgress';
-import { timeLabel } from '../../utils/date-time';
+import { timeLabel } from '@/utils/date-time';
 import { statusLabel, useBoundary } from '../model/learning-state';
 
 export default function PlanDetails() {

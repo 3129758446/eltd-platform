@@ -4,8 +4,8 @@ import { Alert, Avatar, Button, Drawer, Grid, Layout, Modal, Space, Spin, Typogr
 import { Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useDispatch } from 'react-redux';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { eltdApi, useGetCurrentUserQuery, useLogoutMutation } from '../api';
-import { eltdSession } from '../api/session';
+import { eltdApi, useGetCurrentUserQuery, useLogoutMutation } from '@/api';
+import { eltdSession } from '@/api/session';
 import { WorkspaceDraftContext } from './workspace-draft';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench, getJobAccess } from './access';
 import { PersonalAccount } from './PersonalAccount';
@@ -89,6 +89,7 @@ export function Workspace({ title, learning = false, review = false, workbench =
     returnToLogin();
   };
 
+  // 业务页面在内容区加载，侧栏导航与会话操作保持可用。
   return (
     <Layout className={collapsed ? 'eltd-workspace eltd-workspace-collapsed' : 'eltd-workspace'}>
       <aside className="eltd-sidebar">
@@ -136,7 +137,6 @@ export function Workspace({ title, learning = false, review = false, workbench =
             </Space>
           </nav>}
           {allowed ? <WorkspaceDraftContext.Provider key={user.authorizationVersion ?? user.id} value={draftState}>
-            {/* 加载业务页面时保留导航和会话操作。 */}
             <Suspense fallback={<Spin />}><Outlet /></Suspense>
           </WorkspaceDraftContext.Provider> : <Alert type="warning" showIcon title="没有此工作台的访问权限" />}
           <Modal open={confirmLogout !== null} title="确认退出登录？"

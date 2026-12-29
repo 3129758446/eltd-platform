@@ -2,7 +2,7 @@
 import { AppstoreOutlined, ApartmentOutlined, BarChartOutlined, BookOutlined, CalendarOutlined, DashboardOutlined,
   FileDoneOutlined, FolderOpenOutlined, IdcardOutlined, ReadOutlined, SolutionOutlined, TeamOutlined,
   UnorderedListOutlined } from '@ant-design/icons';
-import type { CurrentUser } from '../api/session';
+import type { CurrentUser } from '@/api/session';
 import { canManage, canReplaceMentors, canUsePlans, canUseWorkbench } from './access';
 import type { getJobAccess } from './access';
 

@@ -1,11 +1,11 @@
 // 展示只读版本正文及附件，并提供获授权的发布、下架操作。
 import { Alert, Button, Form, Input, Space, Popconfirm, Typography } from 'antd';
 import { useState } from 'react';
-import { useChangeCoursePublicationMutation } from '../../api/resources';
-import type { CourseVersion } from '../../api/resources';
-import { timeLabel } from '../../utils/date-time';
-import { FormEditor } from '../../components/FormEditor';
-import { QueryError } from '../../components/QueryError';
+import { useChangeCoursePublicationMutation } from '@/api/resources';
+import type { CourseVersion } from '@/api/resources';
+import { timeLabel } from '@/utils/date-time';
+import { FormEditor } from '@/components/FormEditor';
+import { QueryError } from '@/components/QueryError';
 import { CourseAttachments } from './CourseAttachments';
 import { Markdown } from './CourseMarkdown';
 

@@ -1,5 +1,5 @@
 // 在培训计划草稿与本地时间表单之间转换字段。
-import type { Draft, PlanSelection } from '../../../api/plans';
+import type { Draft, PlanSelection } from '@/api/plans';
 
 export type DraftFields = {
   name: string; startAt?: string; dueAt?: string; selection: PlanSelection | null;

@@ -1,7 +1,7 @@
 import { Alert, Button, Descriptions, Form, Input, Modal, Space } from 'antd';
 import { useState } from 'react';
-import { useChangePasswordMutation } from '../api';
-import type { CurrentUser } from '../api/session';
+import { useChangePasswordMutation } from '@/api';
+import type { CurrentUser } from '@/api/session';
 
 type PasswordFields = { oldPassword: string; newPassword: string; confirmPassword: string };
 

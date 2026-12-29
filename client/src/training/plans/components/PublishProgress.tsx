@@ -2,10 +2,10 @@
 import { Alert, Button, Card, Space, Typography } from 'antd';
 import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import { usePublishJobQuery, usePublishJobState, useRetryPublishJobMutation } from '../../../api/plans';
-import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
-import { failureLabels, jobStatuses } from '../../jobs/model/publish-job-labels';
-import { PlanError } from './PlanError';
+import { usePublishJobQuery, usePublishJobState, useRetryPublishJobMutation } from '@/api/plans';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { failureLabels, jobStatuses } from '@/training/jobs/model/publish-job-labels';
+import { QueryError } from '@/components/QueryError';
 
 // 轮询在到达终态后停止。重试沿用当前作业轮次对应的幂等键。
 export function PublishProgress({ id, onStatus }: { id: string; onStatus: (status: string) => void }) {
@@ -23,7 +23,7 @@ export function PublishProgress({ id, onStatus }: { id: string; onStatus: (statu
   return <Card title="下发进度" loading={query.isLoading}>
     <Space orientation="vertical">
       {job && <Link to={'/admin/jobs/' + id}>查看作业详情</Link>}
-      <PlanError error={query.error ?? retryState.error} />
+      <QueryError error={query.error ?? retryState.error} />
       <Button disabled={query.isFetching || retryState.isLoading} onClick={() => { void query.refetch(); }}>刷新下发进度</Button>
       {job && <>
         <Typography.Text>{jobStatuses[job.status] ?? job.status} · {job.successCount} / {job.expectedCount ?? '—'} 人</Typography.Text>

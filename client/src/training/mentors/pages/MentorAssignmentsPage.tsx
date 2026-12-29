@@ -2,12 +2,12 @@
 import { Alert, Button, Input, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../../api';
-import { useMentorAssignmentsQuery } from '../../../api/plans';
-import type { MentorAssignment } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { QueryError } from '../../../components/QueryError';
-import { timeLabel } from '../../../utils/date-time';
+import { useGetCurrentUserQuery } from '@/api';
+import { useMentorAssignmentsQuery } from '@/api/plans';
+import type { MentorAssignment } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 import { ReplaceMentor } from '../components/ReplaceMentorDialog';
 
 // 计划筛选改变时重建列表，清除上一计划的页码、关键词和当前选择。

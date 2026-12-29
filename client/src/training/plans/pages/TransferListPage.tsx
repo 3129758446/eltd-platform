@@ -2,9 +2,9 @@
 import { Button, Input, Pagination, Space, Table } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { usePlanTransferCandidatesQuery } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { PlanError } from '../components/PlanError';
+import { usePlanTransferCandidatesQuery } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { root, statuses } from '../model/plan-display';
 
 export default function TransferList({ canCreate, canApprove }: { canCreate: boolean; canApprove: boolean }) {
@@ -19,7 +19,7 @@ export default function TransferList({ canCreate, canApprove }: { canCreate: boo
         onSearch={(value) => { setKeyword(value.trim()); setPage(1); }} />
       <Button onClick={() => { void result.refetch(); }} loading={result.isFetching}>刷新待接管计划</Button>
     </Space>
-    <PlanError error={result.error} />
+    <QueryError error={result.error} />
     <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
       columns={[
         { title: '计划名称', render: (_, plan) => <Link to={root + '/' + plan.id}>{plan.name}</Link> },

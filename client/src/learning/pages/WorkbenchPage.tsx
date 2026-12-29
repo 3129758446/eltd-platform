@@ -1,7 +1,7 @@
 // 读取待办路由范围，根据当前权限选择总览或明细。
 import { useParams, useSearchParams } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../api';
-import { BackButton } from '../../app/BackButton';
+import { useGetCurrentUserQuery } from '@/api';
+import { BackButton } from '@/app/BackButton';
 import { WorkbenchDetails } from '../components/WorkbenchDetails';
 import { WorkbenchOverview } from '../components/WorkbenchOverview';
 

@@ -1,8 +1,8 @@
 // 监听权限版本变化和接口拒绝，清理失效的 RTK Query 数据。
 import { createListenerMiddleware, isRejectedWithValue } from '@reduxjs/toolkit';
-import { eltdApi } from '../api';
-import { eltdSession } from '../api/session';
-import type { CurrentUser } from '../api/session';
+import { eltdApi } from '@/api';
+import { eltdSession } from '@/api/session';
+import type { CurrentUser } from '@/api/session';
 import type { AppDispatch, RootState } from './index';
 
 export const authorization = createListenerMiddleware();

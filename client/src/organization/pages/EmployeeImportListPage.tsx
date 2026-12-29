@@ -2,8 +2,8 @@
 import { Pagination, Space, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useEmployeeImportsQuery } from '../../api/employee-import';
-import { timeLabel } from '../../utils/date-time';
+import { useEmployeeImportsQuery } from '@/api/employee-import';
+import { timeLabel } from '@/utils/date-time';
 import { EmployeeImportUpload } from '../components/EmployeeImportUpload';
 import { importJobPolling, importJobsPath, importJobStates } from '../model/employee-import-display';
 
@@ -22,7 +22,7 @@ export default function EmployeeImportListPage() {
       { title: '成功', dataIndex: 'successCount' },
       { title: '失败', dataIndex: 'failedCount' },
       { title: '创建时间', render: (_, row) => timeLabel(row.createdAt) },
-      { title: '完成时间', render: (_, row) => row.finishedAt ? timeLabel(row.finishedAt) : '—' },
+      { title: '完成时间', render: (_, row) => timeLabel(row.finishedAt) },
     ]} />
     <Pagination current={page} pageSize={20} total={result?.total ?? 0} onChange={setPage} showSizeChanger={false} />
   </Space>;

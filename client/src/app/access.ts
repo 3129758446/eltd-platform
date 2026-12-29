@@ -1,5 +1,5 @@
 // 判断会话可进入哪些工作区和作业类型。
-import type { CurrentUser } from '../api/session';
+import type { CurrentUser } from '@/api/session';
 
 // 会话里的权限决定入口是否可见。部门范围和数据归属由接口校验。
 export function canManage(user: CurrentUser) {

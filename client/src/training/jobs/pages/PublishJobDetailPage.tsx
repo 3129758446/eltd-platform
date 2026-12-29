@@ -2,11 +2,11 @@
 import { Alert, Button, Card, Descriptions, Pagination, Popconfirm, Select, Space, Spin, Table, Typography } from 'antd';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { usePublishJobItemsQuery, usePublishJobQuery, useRetryPublishJobMutation } from '../../../api/plans';
-import { JobToolbar } from '../../../components/JobToolbar';
-import { QueryError } from '../../../components/QueryError';
-import { timeLabel } from '../../../utils/date-time';
-import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
+import { usePublishJobItemsQuery, usePublishJobQuery, useRetryPublishJobMutation } from '@/api/plans';
+import { JobToolbar } from '@/components/JobToolbar';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
 import { activeStatuses, itemOptions, publishJobPolling, publishJobsPath, publishProgress } from '../model/publish-job-display';
 import { failureLabels, jobStatuses } from '../model/publish-job-labels';
 

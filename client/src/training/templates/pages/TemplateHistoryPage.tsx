@@ -2,9 +2,9 @@
 import { Pagination, Space, Table } from 'antd';
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { useTemplateVersionsQuery } from '../../../api/templates';
-import { BackButton } from '../../../app/BackButton';
-import { RequestError } from '../components/TemplateRequestError';
+import { useTemplateVersionsQuery } from '@/api/templates';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { root, versionPath } from '../model/template-paths';
 
 export default function History() {
@@ -13,7 +13,7 @@ export default function History() {
   const query = useTemplateVersionsQuery({ id, page }, { refetchOnMountOrArgChange: true });
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <BackButton to={root} label="返回模板列表" />
-    <RequestError error={query.error} />
+    <QueryError error={query.error} />
     <Table rowKey="id" loading={query.isFetching} dataSource={query.error ? [] : query.currentData?.items} pagination={false}
       columns={[
         { title: '版本', render: (_, version) => <Link to={versionPath(version.id)}>v{version.versionNo} {version.name}</Link> },

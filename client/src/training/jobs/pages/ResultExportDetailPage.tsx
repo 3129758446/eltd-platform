@@ -1,11 +1,12 @@
 // 查看导出轮次、有效期和受控下载，并处理导出重试。
 import { Button, Descriptions, Popconfirm, Space, Typography } from 'antd';
 import { useParams } from 'react-router-dom';
-import { useResultExportQuery, useRetryResultExportMutation } from '../../../api/result-exports';
-import { FileDownloadButton } from '../../../components/FileDownloadButton';
-import { JobToolbar } from '../../../components/JobToolbar';
-import { QueryError } from '../../../components/QueryError';
-import { resultExportPolling, resultExportFailureReasons, resultExportDate, resultExportsPath, resultExportStates } from '../model/result-export-display';
+import { useResultExportQuery, useRetryResultExportMutation } from '@/api/result-exports';
+import { FileDownloadButton } from '@/components/FileDownloadButton';
+import { JobToolbar } from '@/components/JobToolbar';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
+import { resultExportPolling, resultExportFailureReasons, resultExportsPath, resultExportStates } from '../model/result-export-display';
 
 function ResultExportDetail({ id }: { id: string }) {
   const result = useResultExportQuery(id, resultExportPolling);
@@ -21,8 +22,8 @@ function ResultExportDetail({ id }: { id: string }) {
         { key: 'status', label: '状态', children: resultExportStates[job.status] ?? job.status },
         { key: 'attempt', label: '执行轮次', children: job.attempt },
         { key: 'success', label: '已导出记录', children: job.successCount },
-        { key: 'finished', label: '完成时间', children: resultExportDate(job.finishedAt) },
-        { key: 'expires', label: '下载有效期', children: resultExportDate(job.expiresAt) },
+        { key: 'finished', label: '完成时间', children: timeLabel(job.finishedAt) },
+        { key: 'expires', label: '下载有效期', children: timeLabel(job.expiresAt) },
       ]} />
       {job.failureReason && <Typography.Text type="danger">{resultExportFailureReasons[job.failureReason] ?? '导出作业失败'}</Typography.Text>}
       {job.resultFileId && job.fileName && <FileDownloadButton file={{ id: job.resultFileId, originalName: job.fileName }} />}

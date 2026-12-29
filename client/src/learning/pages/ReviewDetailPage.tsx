@@ -2,11 +2,11 @@
 import { Button, Card, Descriptions, Input, Modal, Space, Spin, Tag, Typography } from 'antd';
 import { useState } from 'react';
 import { useParams, useSearchParams } from 'react-router-dom';
-import { useDecidePracticeMutation, usePracticeSubmissionQuery } from '../../api/learning';
-import { BackButton } from '../../app/BackButton';
-import { FileDownloadButton } from '../../components/FileDownloadButton';
-import { QueryError } from '../../components/QueryError';
-import { timeLabel } from '../../utils/date-time';
+import { useDecidePracticeMutation, usePracticeSubmissionQuery } from '@/api/learning';
+import { BackButton } from '@/app/BackButton';
+import { FileDownloadButton } from '@/components/FileDownloadButton';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 import { statusLabel, useBoundary } from '../model/learning-state';
 import { root } from '../model/review-queue';
 

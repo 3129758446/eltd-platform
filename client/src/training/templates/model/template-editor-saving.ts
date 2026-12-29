@@ -1,7 +1,7 @@
 // 协调模板自动保存、冲突确认、发布与跨账号请求隔离。
 import { createListenerMiddleware, isAnyOf } from '@reduxjs/toolkit';
 import type { ThunkDispatch, UnknownAction } from '@reduxjs/toolkit';
-import type { TemplateVersion } from '../../../api/templates';
+import type { TemplateVersion } from '@/api/templates';
 import { canonicalVersion, editorActions as actions, selectEditor, toDraft, validateDraft } from './template-editor-state.ts';
 import type { EditorRoot, EditorSession } from './template-editor-state.ts';
 

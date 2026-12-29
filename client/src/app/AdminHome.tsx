@@ -1,7 +1,7 @@
 import { ApartmentOutlined, BookOutlined, CalendarOutlined, DashboardOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Card, Col, Row, Space, Tag, Typography } from 'antd';
 import { Link } from 'react-router-dom';
-import { useGetCurrentUserQuery, useGetReadinessQuery } from '../api';
+import { useGetCurrentUserQuery, useGetReadinessQuery } from '@/api';
 import { canUsePlans, canUseWorkbench } from './access';
 
 export default function AdminHome() {

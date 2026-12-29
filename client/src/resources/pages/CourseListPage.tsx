@@ -3,14 +3,14 @@ import { PlusOutlined } from '@ant-design/icons';
 import { Alert, Button, Form, Input, Select, Space, Table, message } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import type { ListQuery, Status } from '../../api/organization';
-import { useCategoryOptionsQuery, useCoursesQuery, useSaveCourseMutation } from '../../api/resources';
-import type { Course } from '../../api/resources';
-import { FormEditor } from '../../components/FormEditor';
-import { ListFilters } from '../../components/ListFilters';
-import { QueryError } from '../../components/QueryError';
-import { StatusTag } from '../../components/StatusTag';
-import { confirmDeactivation, statusOptions } from '../../utils/active-status';
+import type { ListQuery, Status } from '@/api/types';
+import { useCategoryOptionsQuery, useCoursesQuery, useSaveCourseMutation } from '@/api/resources';
+import type { Course } from '@/api/resources';
+import { FormEditor } from '@/components/FormEditor';
+import { ListFilters } from '@/components/ListFilters';
+import { QueryError } from '@/components/QueryError';
+import { StatusTag } from '@/components/StatusTag';
+import { confirmDeactivation, statusOptions } from '@/utils/active-status';
 
 export default function CourseList({ editable }: { editable: boolean }) {
   const [query, setQuery] = useState<ListQuery & { categoryId?: string }>({ page: 1, pageSize: 20 });

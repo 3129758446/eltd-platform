@@ -2,9 +2,9 @@
 import { Button, Form, Input, Modal, Pagination, Select, Space, Table } from 'antd';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { useCreateTemplateMutation, useTemplatePositionOptionsQuery, useTemplatesQuery } from '../../../api/templates';
-import type { TemplateFields } from '../../../api/templates';
-import { RequestError } from '../components/TemplateRequestError';
+import { useCreateTemplateMutation, useTemplatePositionOptionsQuery, useTemplatesQuery } from '@/api/templates';
+import type { TemplateFields } from '@/api/templates';
+import { QueryError } from '@/components/QueryError';
 import { root, versionPath } from '../model/template-paths';
 
 export default function TemplateList({ edit }: { edit: boolean }) {
@@ -29,8 +29,8 @@ export default function TemplateList({ edit }: { edit: boolean }) {
         onChange={(value) => { setPositionId(value); setPage(1); }} />
       {edit && <Button onClick={() => setOpen(true)} type="primary">新建模板</Button>}
     </Space>
-    <RequestError error={query.error} />
-    <RequestError error={positions.error} />
+    <QueryError error={query.error} />
+    <QueryError error={positions.error} />
     <Table rowKey="id" loading={query.isFetching} dataSource={query.error ? [] : query.currentData?.items} pagination={false}
       columns={[
         { title: '模板', render: (_, item) => <Link to={root + '/' + item.id}>{item.name}</Link> },
@@ -42,7 +42,7 @@ export default function TemplateList({ edit }: { edit: boolean }) {
     <Pagination current={page} total={query.currentData?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
     <Modal title="新建培养模板" open={open} onCancel={close} onOk={form.submit} confirmLoading={state.isLoading}
       closable={!state.isLoading} mask={{ closable: !state.isLoading }} cancelButtonProps={{ disabled: state.isLoading }}>
-      <RequestError error={state.error} />
+      <QueryError error={state.error} />
       <Form form={form} layout="vertical" preserve={false} onFinish={async (values) => {
         const result = await create({ ...values, positionId: values.positionId ?? null, description: values.description ?? '' });
         if (result.data) { close(); navigate(versionPath(result.data.versionId)); }

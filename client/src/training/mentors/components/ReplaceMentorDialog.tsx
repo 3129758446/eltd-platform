@@ -1,9 +1,9 @@
 // 读取符合条件的导师，并提交指定成员的替换命令。
 import { Alert, Input, Modal, Pagination, Space, Table, Typography } from 'antd';
 import { useState } from 'react';
-import { useReassignMentorMutation, useReplacementMentorsQuery } from '../../../api/plans';
-import type { MentorAssignment } from '../../../api/plans';
-import { QueryError } from '../../../components/QueryError';
+import { useReassignMentorMutation, useReplacementMentorsQuery } from '@/api/plans';
+import type { MentorAssignment } from '@/api/plans';
+import { QueryError } from '@/components/QueryError';
 
 // 候选范围变化或修订过期时禁止提交，服务端仍会核对当前导师和候选资格。
 export function ReplaceMentor({ member, stale, onClose }: { member: MentorAssignment; stale: boolean; onClose: () => void }) {

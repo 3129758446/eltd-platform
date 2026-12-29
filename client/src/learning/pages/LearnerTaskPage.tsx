@@ -8,13 +8,14 @@ import {
   useLearnerSubmissionsQuery,
   useLearnerTaskQuery,
   useSubmitPracticeMutation,
-  useUploadPracticeMutation,
-} from '../../api/learning';
-import { BackButton } from '../../app/BackButton';
-import { FileDownloadButton } from '../../components/FileDownloadButton';
-import { QueryError } from '../../components/QueryError';
-import { useIdempotencyKey } from '../../hooks/useIdempotencyKey';
-import { WorkspaceDraftContext } from '../../app/workspace-draft';
+} from '@/api/learning';
+import { useUploadFileMutation } from '@/api/files';
+import type { FileInfo } from '@/api/files';
+import { BackButton } from '@/app/BackButton';
+import { FileDownloadButton } from '@/components/FileDownloadButton';
+import { QueryError } from '@/components/QueryError';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { WorkspaceDraftContext } from '@/app/workspace-draft';
 import { ProgressValue } from '../components/LearningProgress';
 import { History } from '../components/PracticeSubmissionHistory';
 import { statusLabel, useBoundary } from '../model/learning-state';
@@ -27,9 +28,9 @@ function TaskDetails({ id }: { id: string }) {
   const history = useLearnerSubmissionsQuery({ id, page: historyPage }, { skip: task?.type !== 'PRACTICE', refetchOnMountOrArgChange: true });
   const [change, changing] = useChangeLearningTaskMutation();
   const [submit, submitting] = useSubmitPracticeMutation();
-  const [upload, uploading] = useUploadPracticeMutation();
+  const [upload, uploading] = useUploadFileMutation();
   const [content, setContent] = useState('');
-  const [attachment, setAttachment] = useState<{ id: string; originalName: string }>();
+  const [attachment, setAttachment] = useState<FileInfo>();
   const workspace = useContext(WorkspaceDraftContext);
   const dirty = Boolean(content || attachment);
   const blocker = useBlocker(({ currentLocation, nextLocation }) =>
@@ -94,7 +95,7 @@ function TaskDetails({ id }: { id: string }) {
         {attachment && <Space>{attachment.originalName}<Button disabled={busy} onClick={() => setAttachment(undefined)}>移除</Button></Space>}
         <Upload accept=".pdf,.png,.jpg,.jpeg" showUploadList={false} disabled={busy || !task.allowedCommands.includes('SUBMIT_PRACTICE')}
           beforeUpload={(file) => {
-            void upload(file).then((response) => { if (response.data) setAttachment(response.data); });
+            void upload({ file, purpose: 'PRACTICE_ATTACHMENT' }).then((response) => { if (response.data) setAttachment(response.data); });
             return Upload.LIST_IGNORE;
           }}><Button disabled={busy || !task.allowedCommands.includes('SUBMIT_PRACTICE')}>上传实践附件</Button></Upload>
         <Button type="primary" loading={submitting.isLoading} disabled={busy || !content.trim() || !task.allowedCommands.includes('SUBMIT_PRACTICE')}

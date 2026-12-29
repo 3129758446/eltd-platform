@@ -1,10 +1,10 @@
 // 按审批分组和 URL 筛选展示当前账号的审批计划。
 import { Button, Input, Pagination, Select, Space, Table } from 'antd';
 import { Link } from 'react-router-dom';
-import { usePlanApprovalsQuery } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../utils/date-time';
-import { PlanError } from '../components/PlanError';
+import { usePlanApprovalsQuery } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { timeLabel } from '@/utils/date-time';
+import { QueryError } from '@/components/QueryError';
 import { PlanScopeFilters } from '../components/PlanScopeFilters';
 import { root, statuses } from '../model/plan-display';
 import { usePlanListLocation } from '../model/plan-list-location';
@@ -27,7 +27,7 @@ export default function ApprovalList({ canCreate, canTransfer }: { canCreate: bo
         onSearch={(value) => setFilter('keyword', value.trim())} />
     </Space>
     <PlanScopeFilters planName={result.error ? undefined : result.currentData?.items.find(({ id }) => id === planId)?.name} />
-    <PlanError error={result.error} />
+    <QueryError error={result.error} />
     <Table rowKey="id" pagination={false} loading={result.isFetching} dataSource={result.error ? [] : result.currentData?.items}
       columns={[
         { title: '计划', render: (_, plan) => plan.status === 'DRAFT' ? plan.name : <Link to={root + '/' + plan.id}>{plan.name}</Link> },

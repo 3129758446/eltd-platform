@@ -1,11 +1,11 @@
 // 展示部门树、部门人数和部门维护操作。
 import { Input, Space, Table, Button, Form, Select } from 'antd';
 import { useState } from 'react';
-import { useDepartmentTreeQuery, useSaveDepartmentMutation } from '../../api/organization';
-import type { Department, DepartmentNode } from '../../api/organization';
-import { FormEditor } from '../../components/FormEditor';
-import { QueryError } from '../../components/QueryError';
-import { confirmDeactivation, statusLabel, statusOptions } from '../../utils/active-status';
+import { useDepartmentTreeQuery, useSaveDepartmentMutation } from '@/api/organization';
+import type { Department, DepartmentNode } from '@/api/organization';
+import { FormEditor } from '@/components/FormEditor';
+import { QueryError } from '@/components/QueryError';
+import { confirmDeactivation, statusLabel, statusOptions } from '@/utils/active-status';
 import { departmentOptions } from '../model/department-options';
 
 export function DepartmentTab({ editable }: { editable: boolean }) {

@@ -534,13 +534,24 @@ async function verifyCourseVersionMigration(browser, origin) {
   const calls = [];
   let finishUpload;
   const uploading = new Promise((resolve) => { finishUpload = resolve; });
+  let denyMetadata = false;
+  let finishMetadata;
+  const metadataRecheck = new Promise((resolve) => { finishMetadata = resolve; });
   const respond = async (url, request, send, route) => {
-    if (url === '/api/v1/course-categories') return send(pageData([category]));
+    if (url === '/api/v1/course-categories') {
+      const page = Number(new URL(request.url()).searchParams.get('page'));
+      const item = page === 1 ? { id: 'earlier-category', name: '第一页分类', status: 'ACTIVE' } : category;
+      return send({ ...pageData([item]), total: 2, page });
+    }
     if (url === '/api/v1/courses/' + course.id) return send(course);
     if (url === '/api/v1/courses/' + course.id + '/versions') return send(pageData([version]));
     if (url === api) return send(version);
     if (url === files && request.method() === 'POST') { await uploading; return send(file); }
-    if (url === files + '/' + file.id) return send(file);
+    if (url === files + '/' + file.id) {
+      if (!denyMetadata) return send(file);
+      await metadataRecheck;
+      return route.fulfill({ status: 404, json: { code: 404, msg: '附件不可用', data: null, requestId: 'course-migration' } });
+    }
     if (url === files + '/' + file.id + '/download') return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4 test' });
     if ([api + '/draft', api + '/publish', api + '/unpublish'].includes(url)) {
       const data = request.postDataJSON();
@@ -573,12 +584,21 @@ async function verifyCourseVersionMigration(browser, origin) {
     assert.equal((await download).suggestedFilename(), file.originalName);
     await save.click();
     await editor.getByText('已保存 · 修订 2').waitFor();
+    // 重新打开草稿时，旧附件名称和下载按钮等待服务端重新确认。
+    await editor.getByRole('link', { name: '返回版本列表' }).click();
+    denyMetadata = true;
+    await editor.getByRole('link', { name: '编辑草稿' }).click();
+    await editor.getByText('读取附件…').waitFor();
+    assert.equal(await editor.getByText(file.originalName, { exact: true }).count(), 0);
+    finishMetadata();
+    await editor.getByText('附件不可用').waitFor();
+    assert.equal(await editor.getByRole('button', { name: /^下\s*载$/ }).count(), 0);
     await editor.getByRole('button', { name: '移除附件' }).click();
     await editor.getByRole('button', { name: '确认移除' }).click();
     await save.click();
     await editor.getByText('已保存 · 修订 3').waitFor();
     assert.deepEqual(calls.map(({ data }) => data.fileIds), [[file.id], []]);
-  } finally { finishUpload(); await editor.close(); }
+  } finally { finishUpload(); finishMetadata(); await editor.close(); }
 
   const publisher = await browser.newPage();
   publisher.setDefaultTimeout(12000);

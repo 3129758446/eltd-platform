@@ -2,10 +2,11 @@
 import { Pagination, Space, Table, Tag } from 'antd';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useResultExportsQuery } from '../../../api/result-exports';
-import { JobToolbar } from '../../../components/JobToolbar';
-import { QueryError } from '../../../components/QueryError';
-import { resultExportPolling, resultExportDate, resultExportsPath, resultExportStates } from '../model/result-export-display';
+import { useResultExportsQuery } from '@/api/result-exports';
+import { JobToolbar } from '@/components/JobToolbar';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
+import { resultExportPolling, resultExportsPath, resultExportStates } from '../model/result-export-display';
 
 export default function ResultExportListPage() {
   const [page, setPage] = useState(1);
@@ -18,8 +19,8 @@ export default function ResultExportListPage() {
       { title: '作业', render: (_, row) => <Link to={resultExportsPath + '/' + row.id}>查看导出作业</Link> },
       { title: '状态', render: (_, row) => <Tag>{resultExportStates[row.status] ?? row.status}</Tag> },
       { title: '已导出记录', dataIndex: 'successCount' },
-      { title: '创建时间', render: (_, row) => resultExportDate(row.createdAt) },
-      { title: '完成时间', render: (_, row) => resultExportDate(row.finishedAt) },
+      { title: '创建时间', render: (_, row) => timeLabel(row.createdAt) },
+      { title: '完成时间', render: (_, row) => timeLabel(row.finishedAt) },
     ]} />
     <Pagination current={page} total={data?.total ?? 0} pageSize={20} showSizeChanger={false} onChange={setPage} />
   </Space>;

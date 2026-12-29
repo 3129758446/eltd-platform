@@ -1,12 +1,13 @@
 // 展示并维护角色定义，保护系统预置角色。
 import { Alert, Input, Space, Table, Button, Form, Select } from 'antd';
 import { useState } from 'react';
-import { usePermissionsQuery, useRolesQuery, useSaveRoleMutation } from '../../api/organization';
-import type { ListQuery, Role } from '../../api/organization';
-import { FormEditor } from '../../components/FormEditor';
-import { ListFilters } from '../../components/ListFilters';
-import { QueryError } from '../../components/QueryError';
-import { confirmDeactivation, statusLabel, statusOptions } from '../../utils/active-status';
+import { usePermissionsQuery, useRolesQuery, useSaveRoleMutation } from '@/api/organization';
+import type { Role } from '@/api/organization';
+import type { ListQuery } from '@/api/types';
+import { FormEditor } from '@/components/FormEditor';
+import { ListFilters } from '@/components/ListFilters';
+import { QueryError } from '@/components/QueryError';
+import { confirmDeactivation, statusLabel, statusOptions } from '@/utils/active-status';
 import { isSystemRole, adminPermissions, permissionDependencies } from '../model/role-permissions';
 
 export function RoleTab() {

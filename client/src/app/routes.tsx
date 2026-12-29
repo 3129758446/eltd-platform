@@ -4,28 +4,28 @@ import { createBrowserRouter, createRoutesFromElements, Navigate, Route, RouterP
 import { Login } from './Login';
 import { RouteError } from './RouteError';
 import { Workspace } from './Workspace';
-import PlanRoutes from '../training/plans/routes';
-import TemplateRoutes from '../training/templates/routes';
-import CourseRoutes from '../resources/routes';
+import PlanRoutes from '@/training/plans/routes';
+import TemplateRoutes from '@/training/templates/routes';
+import CourseRoutes from '@/resources/routes';
 
-const Organization = lazy(() => import('../organization/pages/OrganizationPage'));
+const Organization = lazy(() => import('@/organization/pages/OrganizationPage'));
 const AdminHome = lazy(() => import('./AdminHome'));
-const CourseCategories = lazy(() => import('../resources/pages/CourseCategoryPage'));
-const MentorAssignments = lazy(() => import('../training/mentors/pages/MentorAssignmentsPage'));
-const PublishJobList = lazy(() => import('../training/jobs/pages/PublishJobListPage'));
-const PublishJobDetail = lazy(() => import('../training/jobs/pages/PublishJobDetailPage'));
-const MyPlans = lazy(() => import('../learning/pages/MyLearningPage'));
-const LearnerPlan = lazy(() => import('../learning/pages/LearnerPlanPage'));
-const LearnerTask = lazy(() => import('../learning/pages/LearnerTaskPage'));
-const ReviewQueue = lazy(() => import('../learning/pages/ReviewQueuePage'));
-const ReviewDetails = lazy(() => import('../learning/pages/ReviewDetailPage'));
-const Workbench = lazy(() => import('../learning/pages/WorkbenchPage'));
-const TrainingProfile = lazy(() => import('../learning/pages/TrainingProfilePage'));
-const TrainingAnalytics = lazy(() => import('../learning/pages/TrainingAnalyticsPage'));
-const ResultExportList = lazy(() => import('../training/jobs/pages/ResultExportListPage'));
-const ResultExportDetail = lazy(() => import('../training/jobs/pages/ResultExportDetailPage'));
-const EmployeeImportList = lazy(() => import('../organization/pages/EmployeeImportListPage'));
-const EmployeeImportDetail = lazy(() => import('../organization/pages/EmployeeImportDetailPage'));
+const CourseCategories = lazy(() => import('@/resources/pages/CourseCategoryPage'));
+const MentorAssignments = lazy(() => import('@/training/mentors/pages/MentorAssignmentsPage'));
+const PublishJobList = lazy(() => import('@/training/jobs/pages/PublishJobListPage'));
+const PublishJobDetail = lazy(() => import('@/training/jobs/pages/PublishJobDetailPage'));
+const MyPlans = lazy(() => import('@/learning/pages/MyLearningPage'));
+const LearnerPlan = lazy(() => import('@/learning/pages/LearnerPlanPage'));
+const LearnerTask = lazy(() => import('@/learning/pages/LearnerTaskPage'));
+const ReviewQueue = lazy(() => import('@/learning/pages/ReviewQueuePage'));
+const ReviewDetails = lazy(() => import('@/learning/pages/ReviewDetailPage'));
+const Workbench = lazy(() => import('@/learning/pages/WorkbenchPage'));
+const TrainingProfile = lazy(() => import('@/learning/pages/TrainingProfilePage'));
+const TrainingAnalytics = lazy(() => import('@/learning/pages/TrainingAnalyticsPage'));
+const ResultExportList = lazy(() => import('@/training/jobs/pages/ResultExportListPage'));
+const ResultExportDetail = lazy(() => import('@/training/jobs/pages/ResultExportDetailPage'));
+const EmployeeImportList = lazy(() => import('@/organization/pages/EmployeeImportListPage'));
+const EmployeeImportDetail = lazy(() => import('@/organization/pages/EmployeeImportDetailPage'));
 
 // 路由按工作台分组，业务页面按需加载；现有外部链接仍使用原路径。
 const routes = createRoutesFromElements(

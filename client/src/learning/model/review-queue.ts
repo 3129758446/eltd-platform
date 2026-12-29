@@ -1,5 +1,5 @@
 // 定义导师审核路径与列表分组。
-import type { ReviewGroup } from '../../api/learning';
+import type { ReviewGroup } from '@/api/learning';
 
 export const root = '/admin/reviews';
 

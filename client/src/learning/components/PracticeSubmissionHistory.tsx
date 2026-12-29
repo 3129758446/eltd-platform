@@ -1,8 +1,8 @@
 // 展示实践提交、附件和导师审核历史。
 import { Card, List, Space, Typography } from 'antd';
-import type { Submission } from '../../api/learning';
-import { FileDownloadButton } from '../../components/FileDownloadButton';
-import { timeLabel } from '../../utils/date-time';
+import type { Submission } from '@/api/learning';
+import { FileDownloadButton } from '@/components/FileDownloadButton';
+import { timeLabel } from '@/utils/date-time';
 
 export function History({ records }: { records: Submission[] }) {
   return <Card title="实践提交记录">

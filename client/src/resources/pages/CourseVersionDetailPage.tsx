@@ -2,9 +2,9 @@
 import { Alert, Space, Spin, Typography } from 'antd';
 import { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
-import { useCategoryOptionsQuery, useCourseQuery, useLazyCourseVersionQuery } from '../../api/resources';
-import { BackButton } from '../../app/BackButton';
-import { QueryError } from '../../components/QueryError';
+import { useCategoryOptionsQuery, useCourseQuery, useLazyCourseVersionQuery } from '@/api/resources';
+import { BackButton } from '@/app/BackButton';
+import { QueryError } from '@/components/QueryError';
 import { DraftEditor } from '../components/CourseVersionDraft';
 import { PublishedVersion } from '../components/CourseVersionReadOnly';
 import { versionPath, statusLabels } from '../model/course-version-display';

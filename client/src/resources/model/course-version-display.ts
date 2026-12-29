@@ -1,5 +1,5 @@
 // 定义课程版本路径及状态文案。
-import type { VersionSummary } from '../../api/resources';
+import type { VersionSummary } from '@/api/resources';
 
 export const coursesPath = '/admin/resources/courses';
 

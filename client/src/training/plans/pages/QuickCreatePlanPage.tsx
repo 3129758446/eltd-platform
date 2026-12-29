@@ -5,14 +5,14 @@ import { Link, useBlocker, useNavigate } from 'react-router-dom';
 import {
   useCreatePlanMutation, usePreviewSelectionMutation, usePublishTrainingPlanMutation, useQuickCourseOptionsQuery,
   useSavePlanDraftMutation,
-} from '../../../api/plans';
-import type { PlanDetail, PlanSelection } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../utils/date-time';
-import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
-import { WorkspaceDraftContext } from '../../../app/workspace-draft';
+} from '@/api/plans';
+import type { PlanDetail, PlanSelection } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { timeLabel } from '@/utils/date-time';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
+import { WorkspaceDraftContext } from '@/app/workspace-draft';
 import { PlanEmployeePicker } from '../components/PlanEmployeePicker';
-import { PlanError } from '../components/PlanError';
+import { QueryError } from '@/components/QueryError';
 import { inputDate } from '../model/draft-form';
 import { root } from '../model/plan-display';
 
@@ -77,8 +77,8 @@ export default function QuickCreatePlan() {
   return <Space orientation="vertical" style={{ width: '100%' }}>
     <BackButton to={root} label="返回培训计划" />
     <Typography.Title level={3}>新建快速培训</Typography.Title>
-    <PlanError error={creating.error ?? saving.error ?? previewing.error} />
-    <PlanError error={courses.error} />
+    <QueryError error={creating.error ?? saving.error ?? previewing.error} />
+    <QueryError error={courses.error} />
     <Form<QuickFields> layout="vertical" initialValues={dates} disabled={busy || review} onFinish={prepare}
       onValuesChange={() => {
         dirty.current = true;
@@ -123,7 +123,7 @@ export default function QuickCreatePlan() {
           sending.current = false;
         }
       }}>
-      <PlanError error={publishing.error} />
+      <QueryError error={publishing.error} />
       {selection && <>
         <Typography.Text>名单有效至 {timeLabel(selection.expiresAt)}</Typography.Text>
         <List size="small" dataSource={selection.sample} renderItem={(employee) => <List.Item>{employee.displayName}</List.Item>} />

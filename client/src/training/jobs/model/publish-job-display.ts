@@ -1,5 +1,5 @@
 // 为计划下发作业定义状态选项、轮询和下发人数显示。
-import type { PublishJob } from '../../../api/plans';
+import type { PublishJob } from '@/api/plans';
 import { jobStatuses } from './publish-job-labels';
 
 export const publishJobsPath = '/admin/jobs';

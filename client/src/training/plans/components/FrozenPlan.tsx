@@ -2,16 +2,16 @@
 import { Button, Card, Input, List, Modal, Pagination, Popconfirm, Space, Table, Typography } from 'antd';
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useGetCurrentUserQuery } from '../../../api';
-import { useCloseTrainingPlanMutation } from '../../../api/learning';
-import { useDecidePlanMutation, usePlanMembersQuery, usePublishTrainingPlanMutation } from '../../../api/plans';
-import type { PlanDetail } from '../../../api/plans';
-import { BackButton } from '../../../app/BackButton';
-import { timeLabel } from '../../../utils/date-time';
-import { useIdempotencyKey } from '../../../hooks/useIdempotencyKey';
+import { useGetCurrentUserQuery } from '@/api';
+import { useCloseTrainingPlanMutation } from '@/api/learning';
+import { useDecidePlanMutation, usePlanMembersQuery, usePublishTrainingPlanMutation } from '@/api/plans';
+import type { PlanDetail } from '@/api/plans';
+import { BackButton } from '@/app/BackButton';
+import { timeLabel } from '@/utils/date-time';
+import { useIdempotencyKey } from '@/hooks/useIdempotencyKey';
 import { root, statuses, actions } from '../model/plan-display';
 import { CancelPlan } from './CancelPlan';
-import { PlanError } from './PlanError';
+import { QueryError } from '@/components/QueryError';
 import { PublishProgress } from './PublishProgress';
 import { TransferOwner } from './TransferOwner';
 
@@ -53,7 +53,7 @@ export function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         <Link to={'/admin/mentor-assignments?planId=' + plan.id}>替换成员导师</Link>}
     </Space>
     <Typography.Title level={3}>{plan.name} · {statuses[plan.status] ?? plan.status}</Typography.Title>
-    <PlanError error={refreshError} />
+    <QueryError error={refreshError} />
     <Card title="计划摘要">
       <Space orientation="vertical">
         <Typography.Text>冻结成员 {plan.memberCount} 人</Typography.Text>
@@ -75,7 +75,7 @@ export function FrozenPlan({ plan, onTransition, canApprove, reload }: {
       成功 {plan.publishProgress.successCount} 人，失败 {plan.publishProgress.failedCount} 人
     </Card>}
     {plan.memberCount > 0 && canReadMembers && <Card title="冻结名单">
-      <PlanError error={members.error} />
+      <QueryError error={members.error} />
       <Table rowKey="id" pagination={false} loading={members.isFetching} dataSource={members.error ? [] : members.currentData?.items}
         columns={[
           { title: '员工', dataIndex: 'employeeName' },
@@ -93,8 +93,8 @@ export function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         </Space>
       </List.Item>} />
     </Card>
-    <PlanError error={publishing.error} />
-    <PlanError error={closing.error} />
+    <QueryError error={publishing.error} />
+    <QueryError error={closing.error} />
     {owner && plan.jobId && actor?.permissionCodes.includes('job:read') && <PublishProgress key={plan.jobId} id={plan.jobId} onStatus={syncJobStatus} />}
     {plan.allowedCommands.includes('PUBLISH') && <Popconfirm title="确认下发已经批准的培训计划？" onConfirm={async () => {
       const result = await publish({ id: plan.id, revision: plan.revision, key: keyFor(String(plan.revision)) });
@@ -123,7 +123,7 @@ export function FrozenPlan({ plan, onTransition, canApprove, reload }: {
         if (result.data) { close(); onTransition(result.data); }
         else if ('status' in result.error && result.error.status === 409) refresh();
       }}>
-      <PlanError error={state.error} />
+      <QueryError error={state.error} />
       {reasonNeeded && <Input.TextArea aria-label="原因" placeholder="请填写原因" maxLength={500} value={reason}
         disabled={state.isLoading} onChange={(event) => setReason(event.target.value)} />}
     </Modal>

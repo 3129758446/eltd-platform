@@ -1,20 +1,24 @@
+// 将 RTK Query 请求交给 Axios，处理响应解包、取消、会话续期和有限重放。
 import { AxiosHeaders, isAxiosError } from 'axios';
 import type { AxiosInstance, AxiosRequestConfig } from 'axios';
 import type { BaseQueryFn } from '@reduxjs/toolkit/query';
 
+// 业务端点定义的 HTTP 请求。下载端点可声明 Blob 响应。
 type Request = Pick<AxiosRequestConfig, 'url' | 'method' | 'params' | 'data'> & {
   headers?: Record<string, string>;
   skipRefresh?: boolean;
   responseType?: 'blob';
 };
 
-type EltdApiError = {
+// 保留 HTTP 状态、服务端业务原因和请求标识，供提示和错误分流。
+export type EltdApiError = {
   status: number | 'FETCH_ERROR' | 'INVALID_RESPONSE' | 'CANCELLED';
   message: string;
   reason?: string;
   requestId?: string;
 };
 
+// 由会话模块提供的令牌、身份状态和续期能力。
 type Session = {
   getAccessToken: () => string | null;
   needsRefresh?: () => boolean;
@@ -23,8 +27,10 @@ type Session = {
   refresh: () => Promise<string | null>;
 };
 
+// JSON 接口返回的统一信封，文件下载单独处理。
 type Envelope = { code: number; msg: string; data: unknown; requestId: string };
 
+// 检查基础信封字段，业务 data 的具体类型由端点定义。
 function isEnvelope(value: unknown): value is Envelope {
   return typeof value === 'object' && value !== null
     && 'code' in value && typeof value.code === 'number'
@@ -33,12 +39,14 @@ function isEnvelope(value: unknown): value is Envelope {
     && 'data' in value;
 }
 
+// 提取业务原因，如修订冲突、权限变化或账号切换。
 function reasonFrom(data: unknown) {
   return typeof data === 'object' && data !== null
     && 'reason' in data && typeof data.reason === 'string'
     ? data.reason : undefined;
 }
 
+// 将取消、连接失败和服务端错误统一成端点可读取的结构。
 function normalizeError(error: unknown, signal: AbortSignal): EltdApiError {
   if (signal.aborted) return { status: 'CANCELLED', message: '请求已取消' };
   if (!isAxiosError(error) || !error.response) {
@@ -49,7 +57,7 @@ function normalizeError(error: unknown, signal: AbortSignal): EltdApiError {
   return { status, message: data.msg, reason: reasonFrom(data.data), requestId: data.requestId };
 }
 
-// 同一会话共享令牌刷新；只有可安全重放的请求才会在刷新后重发。
+// 同一会话共享续期，读取及带幂等键的写请求可以在 401 后重发一次。
 export function createAxiosBaseQuery(
   http: AxiosInstance,
   session?: Session,
@@ -69,6 +77,7 @@ export function createAxiosBaseQuery(
     const changed = () => !skipRefresh && (session?.accountChanged?.() || session?.getGeneration?.() !== generation);
     const sessionChanged = { error: { status: 401, reason: 'SESSION_CHANGED', message: '浏览器账号已切换，请重新登录' } };
     let token = session?.getAccessToken();
+    // 发出前和响应后核对会话代次，防止旧账号的在途结果更新当前缓存。
     const send = async (accessToken?: string | null) => {
       if (changed()) return sessionChanged;
       if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`);
@@ -82,6 +91,7 @@ export function createAxiosBaseQuery(
     };
 
     if (changed()) return sessionChanged;
+    // 写入前先续期，避免第一次就发送给即将失效的会话。
     if (!read && !skipRefresh && session?.needsRefresh?.()) {
       try {
         token = await refreshOnce(session);

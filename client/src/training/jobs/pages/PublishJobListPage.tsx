@@ -2,9 +2,9 @@
 import { Button, Card, Pagination, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useBatchRetryPublishJobsMutation, usePublishJobsQuery } from '../../../api/plans';
-import { QueryError } from '../../../components/QueryError';
-import { timeLabel } from '../../../utils/date-time';
+import { useBatchRetryPublishJobsMutation, usePublishJobsQuery } from '@/api/plans';
+import { QueryError } from '@/components/QueryError';
+import { timeLabel } from '@/utils/date-time';
 import { publishJobPolling, publishJobsPath, publishProgress, statusOptions } from '../model/publish-job-display';
 import { failureLabels, jobStatuses } from '../model/publish-job-labels';
 
